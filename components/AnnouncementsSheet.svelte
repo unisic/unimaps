@@ -11,7 +11,7 @@
   import SwitchRow from "@/components/ui/SwitchRow.svelte";
   import { newsPushOn, setNewsPush } from "@/lib/client/alerts";
   import { announcementsOf, refreshAnnouncementsIfStale } from "@/lib/client/announcements";
-  import { getPageCity } from "@/lib/client/city";
+  import { CITY, getPageCity } from "@/lib/client/city";
 
   /** Carrier service announcements (delays, detours). Mounted only while open,
    *  like StopView/TripView. */
@@ -57,7 +57,7 @@
         <div class="min-w-0 flex-1">
           <h2 class="truncate text-[17px] font-semibold leading-tight tracking-tight text-text">Utrudnienia</h2>
           <p class="mt-0.5 text-[12px] text-text-faint">
-            {city === "gzm" ? "Komunikaty ZTM (transportgzm.pl)" : "Komunikaty przewoźnika"}
+            {CITY[city].news ?? "Komunikaty przewoźnika"}
           </p>
         </div>
         <IconButton label="Zamknij komunikaty" onClick={onClose}>
@@ -70,14 +70,17 @@
     class="kb-scroll h-full overflow-y-auto px-4 animate-fade"
     style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)"
   >
-    <div class="mb-3 rounded-xl bg-tint/4">
-      <SwitchRow
-        checked={push}
-        onToggle={() => void togglePush()}
-        label="Powiadamiaj o utrudnieniach"
-        hint={pushHint ?? "Powiadomienie o nowym komunikacie, także przy zamkniętej aplikacji."}
-      />
-    </div>
+    <!-- the server pushes news for bb and the cities with `news` only (/api/push/news) -->
+    {#if !CITY[city].rail}
+      <div class="mb-3 rounded-xl bg-tint/4">
+        <SwitchRow
+          checked={push}
+          onToggle={() => void togglePush()}
+          label="Powiadamiaj o utrudnieniach"
+          hint={pushHint ?? "Powiadomienie o nowym komunikacie, także przy zamkniętej aplikacji."}
+        />
+      </div>
+    {/if}
     {#if status === "error"}
       <ErrorState onRetry={ann.refresh} />
     {:else if status === "ready" && ann.items.length === 0}
