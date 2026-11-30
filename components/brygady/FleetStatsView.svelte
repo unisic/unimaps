@@ -36,23 +36,60 @@
 
   type LineSort = "line" | "delay";
 
+  const LINE_SORTS: Array<{ id: LineSort; label: string }> = [
+    { id: "line", label: "Numer" },
+    { id: "delay", label: "Opóźnienie" },
+  ];
+
+  /* rows shown before "Pokaż wszystkie": the old lists scrolled inside their card instead */
+  const LINES_HEAD = 8;
+  const MODELS_HEAD = 12;
+
+  const SECTION = "flex flex-col gap-3";
+  const PANEL = "rounded-2xl border border-hairline bg-surface p-3.5";
+  const NOTE = "text-[12.5px] text-text-mute";
+  const ROW =
+    "flex min-h-14 w-full items-center gap-2.5 border-b border-hairline px-3 py-1.5 text-left transition-colors last:border-b-0 hover:bg-surface-2 focus-visible:-outline-offset-2";
+  const SIDE = "min-w-[52px] shrink-0 text-[15px] font-semibold tabular-nums text-text";
+
   function vehicleWord(n: number): string {
     return pluralPl(n, "pojazd", "pojazdy", "pojazdów");
   }
 </script>
 
 <script lang="ts">
+  import type { Snippet } from "svelte";
+
   import LineBadge from "@/components/ui/LineBadge.svelte";
+  import Segmented from "@/components/ui/Segmented.svelte";
   import type { FleetApiResponse, FleetCity } from "@/lib/client/fleet";
   import { useFleetTimeline } from "@/lib/client/fleet.svelte";
+  import { lineAgency, sideAgency } from "@/lib/shared/cities";
   import { classifyDelay, compareLineNames, foldText, median, type FleetFuelType, type FleetLengthCategory } from "@/lib/shared/fleet";
 
   import BarList from "./BarList.svelte";
   import type { BarRow } from "./charts";
-  import { DELAY_FILL, FLEET_CITY, fleetCount, FUEL_LABEL_PLURAL, fmtDelayMin, fmtInt, fmtKm, LENGTH_LABEL_PLURAL, SERIES_FILL, TRACK_FILL } from "./common";
+  import {
+    DELAY_FILL,
+    DELAY_TEXT,
+    FLEET_CITY,
+    fleetCount,
+    FUEL_LABEL_PLURAL,
+    fmtDelayMin,
+    fmtInt,
+    fmtKm,
+    LENGTH_LABEL_PLURAL,
+    LINK,
+    LIST,
+    PILL,
+    SERIES_FILL,
+    TRACK_FILL,
+  } from "./common";
   import DelayLegend from "./DelayLegend.svelte";
+  import { labelOf } from "./gallery";
+  import { CHEVRON_RIGHT } from "./icons";
   import PunctualityTimeline from "./PunctualityTimeline.svelte";
-  import SectionCard from "./SectionCard.svelte";
+  import Svg from "./Svg.svelte";
   import TwoPartLegend from "./TwoPartLegend.svelte";
 
   let {
@@ -71,7 +108,19 @@
   const timeline = useFleetTimeline(() => true, city);
   const brand = $derived(FLEET_CITY[city]);
   let lineSort = $state<LineSort>("line");
+  let allLines = $state(false);
+  let allModels = $state(false);
   const vehicles = $derived(data.vehicles);
+  /* a merged city's line belongs to one organiser (rybnik: line names never repeat across its two feeds) */
+  const lineOrg = $derived(new Map(vehicles.map((v) => [v.lineName, lineAgency(city, sideAgency(city, v.sideNumber), v.lineName)])));
+  const quiet = $derived(vehicles.length > 0 && !vehicles.some((v) => v.status === "active"));
+
+  // bars grow on mount only: a poll or a sort moves rows in the DOM, which would replay a CSS animation
+  let fresh = $state(true);
+  $effect(() => {
+    const t = setTimeout(() => (fresh = false), 700);
+    return () => clearTimeout(t);
+  });
 
   const histogram = $derived.by(() => {
     const delays = vehicles.filter(isRunning).map((v) => v.delaySec as number);
@@ -185,200 +234,254 @@
     const cancelled = vehicles
       .filter((v) => v.cancelledCoursesToday > 0)
       .sort((a, b) => b.cancelledCoursesToday - a.cancelledCoursesToday || a.sideNumber.localeCompare(b.sideNumber, "pl", { numeric: true }));
-    return { topKm, cancelled };
+    return { topKm, cancelled, cancelledCourses: cancelled.reduce((n, v) => n + v.cancelledCoursesToday, 0) };
   });
 
   const maxBin = $derived(Math.max(1, ...histogram.counts));
 </script>
 
-{#snippet lineSortActions()}
-  {#if lines.length > 1}
-    <div role="group" aria-label="Sortowanie linii" class="flex rounded-lg bg-surface-2 p-0.5 text-[12px] font-medium">
-      {#each [["line", "Numer"], ["delay", "Opóźnienie"]] as const as [k, label] (k)}
-        <button
-          type="button"
-          aria-pressed={lineSort === k}
-          onclick={() => (lineSort = k)}
-          class="min-h-8 rounded-md px-2.5 transition-colors {lineSort === k ? 'bg-surface-3 text-text' : 'text-text-mute hover:text-text'}"
-        >
-          {label}
-        </button>
-      {/each}
+{#snippet heading(id: string, title: string, n: number | null, aside: string | Snippet = "")}
+  <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 lg:min-h-10">
+    <h2 {id} class="text-[15px] font-semibold text-text">
+      {title}
+      {#if n !== null}<span class="font-normal tabular-nums text-text-faint">{fmtInt(n)}</span>{/if}
+    </h2>
+    {#if typeof aside !== "string"}
+      {@render aside()}
+    {:else if aside}
+      <span class="shrink-0 text-[12px] text-text-faint">{aside}</span>
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet empty(title: string, text = "", action?: Snippet)}
+  <div class="rounded-2xl border border-dashed border-tint/15 px-4 py-10 text-center">
+    <p class="text-[15px] font-medium text-text">{title}</p>
+    {#if text}<p class="mx-auto mt-1 max-w-md text-[13px] text-text-mute">{text}</p>{/if}
+    {@render action?.()}
+  </div>
+{/snippet}
+
+{#snippet retryTimeline()}
+  <button type="button" onclick={() => void timeline.mutate()} class="mt-4 {PILL}">Spróbuj ponownie</button>
+{/snippet}
+
+{#snippet lineSortControl()}
+  <div class="w-48">
+    <Segmented label="Sortowanie linii" value={lineSort} options={LINE_SORTS} onChange={(k) => (lineSort = k)} />
+  </div>
+{/snippet}
+
+{#snippet fold(open: boolean, total: number, toggle: () => void)}
+  <button type="button" aria-expanded={open} onclick={toggle} class="self-start {LINK}">
+    {open ? "Pokaż mniej" : `Pokaż wszystkie (${fmtInt(total)})`}
+  </button>
+{/snippet}
+
+{#snippet track(pct: number | null, cls: string)}
+  <span class="block h-1.5 overflow-hidden rounded-full {cls}" style:background={TRACK_FILL}>
+    {#if pct !== null}
+      <span class="stat-bar block h-full rounded-full" style:width="{pct}%" style:background={SERIES_FILL}></span>
+    {/if}
+  </span>
+{/snippet}
+
+{#snippet facet(title: string, rows: BarRow[])}
+  {#if rows.length > 0}
+    <div class="flex flex-col gap-2 {PANEL}">
+      <h3 class="text-[13px] font-semibold text-text">{title}</h3>
+      <BarList {rows} labelClassName="w-36 sm:w-40" />
     </div>
   {/if}
 {/snippet}
 
-<div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-  <div class="lg:col-span-2">
-    <SectionCard
-      id="sec-timeline"
-      title="Punktualność w ciągu dnia"
-      subtitle="{brand.Vehs} {brand.short} w trasie, próbka co 5 minut. Przerwa w wykresie oznacza brak danych (noc albo restart serwera)."
-    >
-      {#if timeline.data}
-        {#if timeline.data.points.length > 0}
+{#if quiet}
+  <p class="mb-4 rounded-xl border border-hairline bg-surface px-3.5 py-2.5 text-[13px] text-text-mute">
+    Żaden {brand.veh}
+    {brand.short} nie jest teraz w trasie, nocą to normalne. Przebieg dnia i skład floty są poniżej.
+  </p>
+{/if}
+
+<div class="stats stagger grid grid-cols-1 gap-x-6 gap-y-7 lg:grid-cols-2" data-fresh={fresh || undefined}>
+  <section aria-labelledby="sec-timeline" class="{SECTION} lg:col-span-2">
+    {@render heading("sec-timeline", "Punktualność w ciągu dnia", null, "próbka co 5 min")}
+    <p class={NOTE}>{brand.Vehs} {brand.short} w trasie. Przerwa w wykresie to brak danych (noc albo restart serwera).</p>
+    {#if timeline.data}
+      {#if timeline.data.points.length > 0}
+        <div class={PANEL}>
           <PunctualityTimeline points={timeline.data.points} slotSecs={timeline.data.slotSecs} fleetName={brand.short} />
-        {:else}
-          <p class="rounded-xl bg-surface-2 px-4 py-8 text-center text-[13px] text-text-mute">
-            Brak próbek z dzisiaj. Wykres zapełnia się, gdy {brand.vehs} {brand.short} są w trasie.
-          </p>
-        {/if}
-      {:else if timeline.error}
-        <div class="rounded-xl bg-surface-2 px-4 py-8 text-center text-[13px]">
-          <p class="text-danger">Nie udało się pobrać przebiegu dnia.</p>
-          <button
-            type="button"
-            onclick={() => void timeline.mutate()}
-            class="mt-3 min-h-9 rounded-full bg-surface-3 px-4 text-[12.5px] font-semibold text-text hover:bg-tint/12"
-          >
-            Spróbuj ponownie
-          </button>
         </div>
       {:else}
-        <div class="skeleton h-[230px] w-full" aria-label="Ładowanie wykresu"></div>
+        {@render empty("Brak próbek z dzisiaj", `Wykres zapełnia się, gdy ${brand.vehs} ${brand.short} są w trasie.`)}
       {/if}
-    </SectionCard>
-  </div>
+    {:else if timeline.error}
+      {@render empty("Nie udało się pobrać przebiegu dnia", "", retryTimeline)}
+    {:else}
+      <div class="skeleton h-[230px] w-full" role="status" aria-label="Ładowanie wykresu"></div>
+    {/if}
+  </section>
 
-  <SectionCard
-    id="sec-hist"
-    title="Opóźnienia teraz"
-    subtitle={histogram.n > 0
-      ? `${histogram.n} ${vehicleWord(histogram.n)} w trasie z pomiarem opóźnienia`
-      : `Brak ${brand.vehsGen} w trasie z pomiarem opóźnienia`}
-  >
+  <section aria-labelledby="sec-hist" class={SECTION}>
+    {@render heading(
+      "sec-hist",
+      "Opóźnienia teraz",
+      null,
+      histogram.n > 0 ? `${fmtInt(histogram.n)} ${vehicleWord(histogram.n)} z pomiarem` : "",
+    )}
     {#if histogram.n > 0}
-      <div class="mb-3">
+      <div class="flex flex-col gap-3 {PANEL}">
         <DelayLegend />
+        <BarList
+          max={maxBin}
+          rows={BINS.map((b, i) => ({
+            key: b.key,
+            label: b.label,
+            value: histogram.counts[i],
+            color: DELAY_FILL[b.cls],
+            valueText: histogram.counts[i],
+            ariaLabel: `${b.label}: ${histogram.counts[i]}`,
+          }))}
+          labelClassName="w-36 sm:w-44"
+        />
       </div>
-      <BarList
-        max={maxBin}
-        rows={BINS.map((b, i) => ({
-          key: b.key,
-          label: b.label,
-          value: histogram.counts[i],
-          color: DELAY_FILL[b.cls],
-          valueText: histogram.counts[i],
-          ariaLabel: `${b.label}: ${histogram.counts[i]}`,
-        }))}
-        labelClassName="w-36 sm:w-44"
-      />
     {:else}
-      <p class="py-6 text-center text-[13px] text-text-mute">Wróć, gdy {brand.vehs} wyjadą na trasy.</p>
+      {@render empty(`Brak ${brand.vehsGen} w trasie z pomiarem opóźnienia`, `Wróć, gdy ${brand.vehs} wyjadą na trasy.`)}
     {/if}
-  </SectionCard>
+  </section>
 
-  <SectionCard id="sec-lines" title="Linie w ruchu" subtitle="Kliknij linię, aby zobaczyć jej pojazdy." actions={lineSortActions}>
+  <section aria-labelledby="sec-lines" class={SECTION}>
+    {@render heading("sec-lines", "Linie w ruchu", lines.length, lines.length > 1 ? lineSortControl : "")}
     {#if sortedLines.length > 0}
-      <div aria-hidden="true" class="grid grid-cols-[3rem_3rem_5rem_minmax(0,1fr)] gap-2 sm:gap-3 px-1.5 pb-1.5 text-[11.5px] font-medium text-text-faint">
-        <span>Linia</span>
-        <span class="text-right">Pojazdy</span>
-        <span class="text-right">Mediana</span>
-        <span class="truncate">Punktualnie</span>
-      </div>
-      <ul class="kb-scroll max-h-[22rem] overflow-y-auto">
-        {#each sortedLines as r (r.line)}
-          <li>
-            <button
-              type="button"
-              onclick={() => onPickLine(r.line)}
-              aria-label="Linia {r.line}: {r.vehicles} {vehicleWord(r.vehicles)} w trasie{r.medianSec !== null
-                ? `, mediana opóźnienia ${fmtDelayMin(r.medianSec)}`
-                : ''}{r.onTimePct !== null ? `, punktualnie ${r.onTimePct}%` : ''}. Pokaż pojazdy."
-              class="grid min-h-10 w-full grid-cols-[3rem_3rem_5rem_minmax(0,1fr)] items-center gap-2 sm:gap-3 rounded-lg px-1.5 text-left text-[12.5px] transition-colors hover:bg-tint/5"
-            >
-              <LineBadge line={r.line} operator={brand.operator} />
-              <span class="text-right text-text tabular-nums">{r.vehicles}</span>
-              <span class="text-right text-text tabular-nums">{r.medianSec !== null ? fmtDelayMin(r.medianSec) : "–"}</span>
+      <p class={NOTE}>Pasek to udział punktualnych pojazdów, obok mediana opóźnienia. Wybierz linię, aby zobaczyć jej pojazdy.</p>
+      <div class={LIST}>
+        {#each allLines ? sortedLines : sortedLines.slice(0, LINES_HEAD) as r (r.line)}
+          <button
+            type="button"
+            onclick={() => onPickLine(r.line)}
+            aria-label="Linia {r.line}: {r.vehicles} {vehicleWord(r.vehicles)} w trasie{r.medianSec !== null
+              ? `, mediana opóźnienia ${fmtDelayMin(r.medianSec)}`
+              : ''}{r.onTimePct !== null ? `, punktualnie ${r.onTimePct}%` : ''}. Pokaż pojazdy."
+            class={ROW}
+          >
+            <span class="flex w-12 shrink-0"><LineBadge line={r.line} operator={brand.operator} {city} agency={lineOrg.get(r.line)} /></span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-[13px] text-text"><span class="tabular-nums">{r.vehicles}</span> {vehicleWord(r.vehicles)}</span>
               <span class="flex items-center gap-2">
-                <span class="relative h-2 flex-1 overflow-hidden rounded-full" style:background={TRACK_FILL}>
-                  {#if r.onTimePct !== null}
-                    <span class="absolute inset-y-0 left-0 rounded-full" style:width="{r.onTimePct}%" style:background={SERIES_FILL}></span>
-                  {/if}
+                {@render track(r.onTimePct, "flex-1")}
+                <span class="w-9 shrink-0 text-right text-[12px] tabular-nums text-text-mute">{r.onTimePct !== null ? `${r.onTimePct}%` : "–"}</span>
+              </span>
+            </span>
+            <span class="flex w-[4.5rem] shrink-0 justify-end">
+              {#if r.medianSec !== null}
+                <span class="rounded-md bg-tint/6 px-1.5 py-0.5 text-[12px] font-semibold tabular-nums {DELAY_TEXT[classifyDelay(r.medianSec)]}">
+                  {fmtDelayMin(r.medianSec)}
                 </span>
-                <span class="w-9 text-right text-text tabular-nums">{r.onTimePct !== null ? `${r.onTimePct}%` : "–"}</span>
-              </span>
-            </button>
-          </li>
+              {:else}
+                <span class="text-[12px] text-text-faint">–</span>
+              {/if}
+            </span>
+            <Svg icon={CHEVRON_RIGHT} size={18} class="shrink-0 text-text-faint" />
+          </button>
         {/each}
-      </ul>
+      </div>
+      {#if sortedLines.length > LINES_HEAD}
+        {@render fold(allLines, sortedLines.length, () => (allLines = !allLines))}
+      {/if}
     {:else}
-      <p class="py-6 text-center text-[13px] text-text-mute">
-        Żadna linia {brand.short} nie ma teraz {brand.vehGen} w trasie.
-      </p>
+      {@render empty(`Żadna linia ${brand.short} nie ma teraz ${brand.vehGen} w trasie.`)}
     {/if}
-  </SectionCard>
+  </section>
 
-  <SectionCard id="sec-fleet" title="Skład floty" subtitle="{fleetCount(city, data.stats.totalFleet)}, ile z nich jest teraz w trasie">
-    <div class="mb-3">
+  <section aria-labelledby="sec-fleet" class={SECTION}>
+    {@render heading("sec-fleet", "Skład floty", null, fleetCount(city, data.stats.totalFleet))}
+    {#if vehicles.length > 0}
       <TwoPartLegend partLabel="W trasie" restLabel="Nie kursuje teraz" />
-    </div>
-    {#if composition.fuel.length > 0}
-      <h3 class="mb-1 text-[12px] font-semibold text-text-mute">Napęd</h3>
-      <BarList rows={composition.fuel} labelClassName="w-36 sm:w-40" />
+      {@render facet("Napęd", composition.fuel)}
+      {@render facet("Długość", composition.length)}
+      {@render facet("Przewoźnik", composition.companies)}
+    {:else}
+      {@render empty("Brak pojazdów na liście.")}
     {/if}
-    {#if composition.length.length > 0}
-      <h3 class="mb-1 mt-4 text-[12px] font-semibold text-text-mute">Długość</h3>
-      <BarList rows={composition.length} labelClassName="w-36 sm:w-40" />
-    {/if}
-    {#if composition.companies.length > 0}
-      <h3 class="mb-1 text-[12px] font-semibold text-text-mute">Przewoźnik</h3>
-      <BarList rows={composition.companies} labelClassName="w-36 sm:w-40" />
-    {/if}
-  </SectionCard>
+  </section>
 
-  <SectionCard id="sec-models" title="Modele" subtitle="Liczba pojazdów danego modelu i rocznik">
-    <div class="mb-3">
+  <section aria-labelledby="sec-models" class={SECTION}>
+    {@render heading("sec-models", "Modele", composition.models.length, "od najliczniejszych")}
+    {#if composition.models.length > 0}
       <TwoPartLegend partLabel="W trasie" restLabel="Nie kursuje teraz" />
-    </div>
-    <div class="kb-scroll lg:max-h-[22rem] lg:overflow-y-auto lg:pr-1">
-      <BarList rows={composition.models} labelClassName="w-40 sm:w-52" />
-    </div>
-  </SectionCard>
+      <div class={PANEL}>
+        <BarList rows={allModels ? composition.models : composition.models.slice(0, MODELS_HEAD)} labelClassName="w-40 sm:w-52" />
+      </div>
+      {#if composition.models.length > MODELS_HEAD}
+        {@render fold(allModels, composition.models.length, () => (allModels = !allModels))}
+      {/if}
+    {:else}
+      {@render empty("Brak pojazdów na liście.")}
+    {/if}
+  </section>
 
-  <SectionCard id="sec-km" title="Najwięcej kilometrów dziś" subtitle="Długość przejechanych kursów według odległości między przystankami {brand.distSource}">
+  <section aria-labelledby="sec-km" class={SECTION}>
+    {@render heading("sec-km", "Najwięcej kilometrów dziś", null)}
+    <p class={NOTE}>Długość przejechanych kursów, odległości między przystankami {brand.distSource}.</p>
     {#if day.topKm.length > 0}
-      <BarList
-        rows={day.topKm.map((v) => ({
-          key: v.sideNumber,
-          label: { text: `#${v.label ?? v.sideNumber}`, class: "font-semibold text-text tabular-nums", sub: v.company ?? v.model },
-          value: v.kmToday,
-          valueText: fmtKm(v.kmToday),
-          onClick: () => onOpenVehicle(v.sideNumber),
-          ariaLabel: `Pojazd ${v.label ?? v.sideNumber}, ${v.company ?? v.model}: ${fmtKm(v.kmToday)}. Otwórz kartę pojazdu.`,
-        }))}
-        labelClassName="w-28 sm:w-40"
-      />
-    {:else}
-      <p class="py-6 text-center text-[13px] text-text-mute">Dziś nie zakończono jeszcze żadnego odcinka kursu.</p>
-    {/if}
-  </SectionCard>
-
-  <SectionCard
-    id="sec-cancelled"
-    title="Przerwane kursy"
-    subtitle="Pojazd zniknął z systemu przed przystankiem końcowym przy opóźnieniu ponad 10 min (awaria, utrata GPS albo zjazd)."
-  >
-    {#if day.cancelled.length > 0}
-      <ul class="divide-y divide-hairline">
-        {#each day.cancelled as v (v.sideNumber)}
-          <li>
-            <button
-              type="button"
-              onclick={() => onOpenVehicle(v.sideNumber)}
-              class="flex min-h-11 w-full items-center gap-3 rounded-lg px-1.5 text-left transition-colors hover:bg-tint/5"
-            >
-              <span class="w-14 shrink-0 font-semibold text-text tabular-nums">#{v.label ?? v.sideNumber}</span>
-              <span class="min-w-0 flex-1 truncate text-[12.5px] text-text-mute">{v.company ?? v.model}</span>
-              <span class="shrink-0 text-[12.5px] font-semibold text-danger tabular-nums">
-                {v.cancelledCoursesToday} {pluralPl(v.cancelledCoursesToday, "kurs", "kursy", "kursów")}
-              </span>
-            </button>
-          </li>
+      <div class={LIST}>
+        {#each day.topKm as v (v.sideNumber)}
+          <button
+            type="button"
+            onclick={() => onOpenVehicle(v.sideNumber)}
+            aria-label="Pojazd {labelOf(v)}, {v.company ?? v.model}: {fmtKm(v.kmToday)}. Otwórz kartę pojazdu."
+            class={ROW}
+          >
+            <span class={SIDE}>#{labelOf(v)}</span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-[13px] text-text">{v.company ?? v.model}</span>
+              {@render track((v.kmToday / day.topKm[0].kmToday) * 100, "mt-1")}
+            </span>
+            <span class="w-16 shrink-0 text-right text-[13px] font-semibold tabular-nums text-text">{fmtKm(v.kmToday)}</span>
+            <Svg icon={CHEVRON_RIGHT} size={18} class="shrink-0 text-text-faint" />
+          </button>
         {/each}
-      </ul>
+      </div>
     {:else}
-      <p class="py-6 text-center text-[13px] text-text-mute">Dziś nie odnotowano przerwanego kursu.</p>
+      {@render empty("Dziś nie zakończono jeszcze żadnego odcinka kursu.")}
     {/if}
-  </SectionCard>
+  </section>
+
+  <section aria-labelledby="sec-cancelled" class={SECTION}>
+    {@render heading("sec-cancelled", "Przerwane kursy", day.cancelledCourses)}
+    <p class={NOTE}>Pojazd zniknął przed przystankiem końcowym przy opóźnieniu ponad 10 min (awaria, utrata GPS albo zjazd).</p>
+    {#if day.cancelled.length > 0}
+      <div class={LIST}>
+        {#each day.cancelled as v (v.sideNumber)}
+          <button type="button" onclick={() => onOpenVehicle(v.sideNumber)} class={ROW}>
+            <span class={SIDE}>#{labelOf(v)}</span>
+            <span class="min-w-0 flex-1 truncate text-[13px] text-text-mute">{v.company ?? v.model}</span>
+            <span class="shrink-0 text-[13px] font-semibold tabular-nums text-danger">
+              {v.cancelledCoursesToday}
+              {pluralPl(v.cancelledCoursesToday, "kurs", "kursy", "kursów")}
+            </span>
+            <Svg icon={CHEVRON_RIGHT} size={18} class="shrink-0 text-text-faint" />
+          </button>
+        {/each}
+      </div>
+    {:else}
+      {@render empty("Dziś nie odnotowano przerwanego kursu.")}
+    {/if}
+  </section>
 </div>
+
+<style>
+  /* .stagger (globals.css) times six children, this grid has seven */
+  .stats > section:nth-child(7) {
+    animation-delay: 0.2s;
+  }
+  .stats[data-fresh] :global(.stat-bar) {
+    transform-origin: left;
+    animation: bar-grow 0.3s var(--ease-out-soft) 0.15s backwards;
+  }
+  @keyframes bar-grow {
+    from {
+      opacity: 0;
+      transform: scaleX(0.4);
+    }
+  }
+</style>

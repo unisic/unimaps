@@ -38,7 +38,6 @@ export interface BarRow {
   color?: string;
   valueText: string | number;
   title?: string;
-  onClick?: () => void;
   ariaLabel?: string;
 }
 
