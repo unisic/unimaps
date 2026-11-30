@@ -2,13 +2,16 @@
   import L from "leaflet";
   import { onDestroy } from "svelte";
 
-  import { el, KeyedLayers } from "@/components/leafletLayers";
-  import { legPoints, routeKey } from "@/lib/client/journey";
+  import { CaretRightIcon } from "@/components/icon-paths";
+  import { KeyedLayers, svgIcon } from "@/components/leafletLayers";
+  import { calloutAnchors, legPoints, routeKey } from "@/lib/client/journey";
+  import { makeJourneyCalloutIcon } from "@/lib/client/leafletIcons";
   import { prefersReducedMotion } from "@/lib/client/motion";
-  import type { ConnectionItinerary, JourneyLegResolved } from "@/lib/client/types";
+  import type { ConnectionItinerary, JourneyLegResolved, LatLng } from "@/lib/client/types";
 
-  /** Every route of a search, muted, under the chosen one (JourneyLayer): a click opens that route's journey. The
-   *  chosen route is drawn here too, hidden under its own casing, so a hover down the list redraws nothing here. */
+  /** Every route of a search, paler, under the chosen one (JourneyLayer), each with a callout of its travel time: a
+   *  click on either opens that route's journey. The chosen route is drawn here too, hidden under its own casing, so
+   *  a hover down the list redraws nothing here and only restyles the callouts. */
   let {
     map,
     routes,
@@ -25,7 +28,6 @@
     onPick: (it: ConnectionItinerary) => void;
   } = $props();
 
-  const TIP: L.TooltipOptions = { direction: "top", sticky: true, className: "kb-tooltip" };
   const ROUND = { lineCap: "round", lineJoin: "round" } as const;
   const CASING: L.PolylineOptions = { ...ROUND, color: "#0d1013", className: "route-casing", weight: 7, opacity: 0.6, interactive: false };
   const LINE: L.PolylineOptions = { ...ROUND, className: "journey-alt", weight: 4, opacity: 0.6, interactive: false };
@@ -59,36 +61,85 @@
   /* per route key, rebuilt each pass: the layers outlive a result list, the handlers read the current one */
   const pick = new Map<string, ConnectionItinerary>();
   const lines = new Map<string, L.Polyline[]>();
-  const hot = (key: string, on: boolean) => lines.get(key)?.forEach((l) => l.setStyle(on ? LINE_HOT : LINE));
+  const callouts = new Map<string, L.Marker>();
+  const hot = (key: string, on: boolean) => {
+    lines.get(key)?.forEach((l) => l.setStyle(on ? LINE_HOT : LINE));
+    callouts.get(key)?.getElement()?.classList.toggle("is-hot", on);
+  };
+  const choose = (key: string) => {
+    const cur = pick.get(key);
+    if (cur) onPick(cur);
+  };
+  const mins = (it: ConnectionItinerary) => `${it.totalDurationMins} min`;
 
-  function tip(key: string): HTMLElement {
-    const it = pick.get(key);
-    if (!it) return el("div", "");
-    return el(
-      "div",
-      "",
-      el("div", "font-medium", it.legs.map((l) => l.line).join(" › ")),
-      el("div", "tabular-nums text-text-mute", `${it.departureTime} → ${it.arrivalTime} · ${it.totalDurationMins} min`),
-    );
+  function callout(key: string, it: ConnectionItinerary, at: LatLng, order: number): L.Marker {
+    const m = L.marker(at, { icon: makeJourneyCalloutIcon(mins(it)), zIndexOffset: 400 });
+    return m
+      .on("click", () => choose(key))
+      .on("keypress", ({ originalEvent: e }) => {
+        // Leaflet makes the icon a focusable button but fires no click from the keyboard
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        choose(key);
+      })
+      .on("mouseover", () => hot(key, true))
+      .on("mouseout", () => hot(key, false))
+      .once("add", () => {
+        const e = m.getElement();
+        if (!e) return;
+        // Leaflet forwards no focus events: a callout reached from the keyboard lights its route like a hover
+        e.addEventListener("focus", () => hot(key, e.matches(":focus-visible")));
+        e.addEventListener("blur", () => hot(key, false));
+        // the bubble, not the icon Leaflet positions with its own transform; it grows from the tail (CSS origin),
+        // one route after another, once the lines started fading in
+        e.firstElementChild?.animate(
+          prefersReducedMotion() ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: "scale(0.9)" }, { opacity: 1, transform: "none" }],
+          { duration: 220, delay: 150 + order * 40, easing: EASE_OUT, fill: "backwards" },
+        );
+      });
+  }
+
+  /* a callout's text and state, set in place: a new icon would rebuild its DOM, replay the entrance and cut the
+     colour transition short */
+  function mark(m: L.Marker, it: ConnectionItinerary, chosen: boolean): void {
+    const e = m.getElement();
+    const [time, names] = e?.firstElementChild?.children ?? [];
+    if (!e || !time || !names) return;
+    const chain = it.legs.map((l) => l.line);
+    const label = `Trasa ${chain.join(", ")}: odjazd ${it.departureTime}, przyjazd ${it.arrivalTime}, ${mins(it)}`;
+    time.textContent = mins(it);
+    // a route's lines never change (routeKey holds them): built once, the icons carry no text
+    if (names.textContent !== chain.join(""))
+      names.replaceChildren(...chain.flatMap((name, i) => (i ? [svgIcon(CaretRightIcon, "shrink-0 text-[0.85em]"), name] : [name])));
+    e.title = label;
+    e.setAttribute("aria-label", label);
+    e.setAttribute("aria-current", String(chosen));
+    e.classList.toggle("is-chosen", chosen);
+    // over the journey's pins (300 at most), the chosen one over every other callout
+    m.setZIndexOffset(chosen ? 1000 : 400);
   }
 
   $effect(() => {
-    pick.clear();
-    for (const { it } of routes) {
-      const key = routeKey(it);
-      pick.set(key, active && routeKey(active) === key ? active : it);
-    }
-  });
-
-  $effect(() => {
     const fade = !prefersReducedMotion();
+    const shapes = routes.map((r) => r.legs.map(legPoints));
+    const anchors = calloutAnchors(shapes);
     lines.clear();
-    for (const { it, legs } of routes) {
+    callouts.clear();
+    routes.forEach(({ it, legs }, r) => {
       const key = routeKey(it);
       const own: L.Polyline[] = [];
       lines.set(key, own);
+      const at = anchors[r];
+      if (at) {
+        const m = layers.put(
+          `${key}#callout`,
+          () => callout(key, it, at, r),
+          (c) => c.setLatLng(at),
+        );
+        callouts.set(key, m);
+      }
       legs.forEach((leg, i) => {
-        const pts = legPoints(leg);
+        const pts = shapes[r][i];
         if (pts.length < 2) return;
         const made: L.Polyline[] = [];
         const put = (part: string, style: L.PolylineOptions, init?: (p: L.Polyline) => L.Polyline) =>
@@ -101,17 +152,18 @@
             },
             (p) => p.setLatLngs(pts),
           );
+        // no tooltip here: its focus listeners made the path take focus on a click, and the outline boxed the leg
         const hit = put("hit", HIT, (p) =>
           p
-            .bindTooltip(() => tip(key), TIP)
-            .on("click", () => {
-              const cur = pick.get(key);
-              if (cur) onPick(cur);
-            })
+            .on("click", () => choose(key))
             .on("mouseover", () => hot(key, true))
             .on("mouseout", () => hot(key, false)),
         );
-        own.push(put("line", LINE));
+        const line = put("line", LINE);
+        own.push(line);
+        // the leg's own colour, paled in CSS (.journey-alt): the stroke attribute Leaflet writes cannot hold var()
+        const path = line.getElement();
+        if (path instanceof SVGElement) path.style.setProperty("--alt-c", leg.lineColor);
         put("casing", CASING);
         // under everything drawn already (the chosen route above all); each goes to the back, so the casing ends lowest
         for (const p of made) {
@@ -121,7 +173,20 @@
             p.getElement()?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, delay: 150, easing: EASE_OUT, fill: "backwards" });
         }
       });
-    }
+    });
     layers.sweep();
+  });
+
+  /* after the pass above, which makes the callouts: the departure a route opens, and its callout's text and state */
+  $effect(() => {
+    const activeKey = active ? routeKey(active) : null;
+    pick.clear();
+    for (const { it } of routes) {
+      const key = routeKey(it);
+      const cur = active && activeKey === key ? active : it;
+      pick.set(key, cur);
+      const m = callouts.get(key);
+      if (m) mark(m, cur, activeKey === key);
+    }
   });
 </script>

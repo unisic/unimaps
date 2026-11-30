@@ -11,8 +11,17 @@
 @theme {
   --font-sans: "Geist", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif;
 
+  /* ---- ground and text of each tone, once: a theme reads its own below, the map the tone of the basemap it
+     shows (--map-*, leaflet skin), whatever the theme is ---- */
+  --tone-dark-bg: #0f0e15;
+  --tone-dark-text: #ebe9f1;
+  --tone-dark-mute: #a29eae;
+  --tone-light-bg: #f3f2f7;
+  --tone-light-text: #1c1a23;
+  --tone-light-mute: #5c5869;
+
   /* ---- surfaces: dark neutrals with a faint violet cast (the Unisic logo's #17153B family) ---- */
-  --color-bg: #0f0e15;
+  --color-bg: var(--tone-dark-bg);
   --color-surface: #17161f;
   --color-surface-2: #201f2a;
   --color-surface-3: #2b2a37;
@@ -21,8 +30,8 @@
   --color-tint: #ffffff;
 
   /* ---- text ---- */
-  --color-text: #ebe9f1;
-  --color-text-mute: #a29eae;
+  --color-text: var(--tone-dark-text);
+  --color-text-mute: var(--tone-dark-mute);
   /* WCAG AA on bg/surface/surface-2 (5.53 / 5.17 / 4.69:1) */
   --color-text-faint: #8c879b;
 
@@ -99,14 +108,14 @@
    system setting); without it the app stays dark. Same AA guarantee for text on bg/surface/surface-2. */
 :root[data-theme="light"] {
   color-scheme: light;
-  --color-bg: #f3f2f7;
+  --color-bg: var(--tone-light-bg);
   --color-surface: #ffffff;
   --color-surface-2: #efedf4;
   --color-surface-3: #e3e0ea;
   --color-hairline: rgba(0, 0, 0, 0.09);
   --color-tint: #000000;
-  --color-text: #1c1a23;
-  --color-text-mute: #5c5869;
+  --color-text: var(--tone-light-text);
+  --color-text-mute: var(--tone-light-mute);
   --color-text-faint: #686377;
   --color-primary: #5143b8;
   --color-primary-dim: rgba(81, 67, 184, 0.1);
@@ -234,8 +243,8 @@ body {
 }
 .veh-arrow svg { display: block; width: 100%; height: 100%; fill: currentColor; }
 
-/* operator logo (KB brand.svg / MZK mzk-logo.svg / GZM gzm-logo.svg), rendered pure white on the
-   pill colour: brightness(0) blackens it keeping alpha, invert(1) flips to white. max-width: Leaflet lifts
+/* operator logo (KB brand.svg / MZK mzk-logo.svg / GZM gzm-logo.svg / a merged city's `agencies` logo), rendered
+   pure white on the pill colour: brightness(0) blackens it keeping alpha, invert(1) flips to white. max-width: Leaflet lifts
    preflight's img max-width: 100% only inside its own panes; in TripLayer's tripVehicle pane it made the logo's
    min-content 0, the pill sized without it and the line number spilled out */
 .veh-bus {
@@ -407,28 +416,42 @@ body {
 
 /* ---------- leaflet skin (both themes) ---------- */
 
+/* what is drawn on the map contrasts with the basemap, and the basemap is its own choice (kb:baseLayer), not the
+   theme's: MapApp writes the style it shows as data-basemap, and the map's ground, text and muted text take that
+   tone. Chips with their own background (tooltips, popups, markers, pills) stay on the theme tokens */
+.leaflet-container { --map-bg: var(--color-bg); --map-text: var(--color-text); --map-mute: var(--color-text-mute); }
+.leaflet-container[data-basemap="dark"] { --map-bg: var(--tone-dark-bg); --map-text: var(--tone-dark-text); --map-mute: var(--tone-dark-mute); }
+.leaflet-container[data-basemap="kb"] { --map-bg: var(--tone-light-bg); --map-text: var(--tone-light-text); --map-mute: var(--tone-light-mute); }
+
 /* route casings and walk dots take the map's contrast colour: a dark rim on the dark basemap, a light
    one on the light basemap. A CSS stroke beats the stroke attribute Leaflet's SVG renderer writes. */
-.leaflet-overlay-pane .route-casing { stroke: var(--color-bg); }
-.leaflet-overlay-pane .route-walk { stroke: var(--color-text); }
-.leaflet-overlay-pane .route-stop { fill: var(--color-bg); }
-/* the other routes of a search under the chosen one: muted, in the map's text colour */
-.leaflet-overlay-pane .journey-alt { stroke: var(--color-text-mute); }
+.leaflet-overlay-pane .route-casing { stroke: var(--map-bg); }
+.leaflet-overlay-pane .route-walk { stroke: var(--map-text); }
+.leaflet-overlay-pane .route-stop { fill: var(--map-bg); }
+/* the other routes of a search under the chosen one: each leg a paler version of its own line colour (--alt-c, set
+   on the path), the map's muted text colour where color-mix is missing; a hover brightens it */
+.leaflet-overlay-pane .journey-alt { stroke: var(--map-mute); transition: stroke-opacity 160ms ease; }
+@supports (color: color-mix(in oklab, red, blue)) {
+  .leaflet-overlay-pane .journey-alt { stroke: color-mix(in oklab, var(--alt-c, var(--map-mute)) 60%, var(--map-mute)); }
+}
+/* a path with a tooltip takes focus on a click (Leaflet's focus listeners) and the browser's ring boxes its whole
+   bounding rectangle: route paths show no ring, the journey callouts are the focusable controls */
+.leaflet-overlay-pane path:focus { outline: none; }
 
 /* stop names under an opened trip's stops: text in the route's colour (--route-c, set on the label pane) on a halo in
-   the map's contrast colour; the dark theme lifts the colour toward white, a dark line colour would sink into the halo */
+   the map's contrast colour; the dark basemap lifts the colour toward white, a dark line colour would sink into the halo */
 .leaflet-tooltip.route-stop-label {
   background: none;
   border: 0;
   box-shadow: none;
   padding: 0;
-  color: color-mix(in oklab, var(--route-c, var(--color-text)) 50%, white);
+  color: color-mix(in oklab, var(--route-c, var(--map-text)) 50%, white);
   font-size: 12px;
   font-weight: 700;
   line-height: 1.2;
-  text-shadow: 0 0 2px var(--color-bg), 0 0 2px var(--color-bg), 0 0 3px var(--color-bg);
+  text-shadow: 0 0 2px var(--map-bg), 0 0 2px var(--map-bg), 0 0 3px var(--map-bg);
 }
-:root[data-theme="light"] .leaflet-tooltip.route-stop-label { color: var(--route-c, var(--color-text)); }
+.leaflet-container[data-basemap="kb"] .leaflet-tooltip.route-stop-label { color: var(--route-c, var(--map-text)); }
 .leaflet-tooltip.route-stop-label::before { content: none; }
 /* a name fades in when drawn and when the decluttering shows or hides it: on the text, Leaflet writes the label's own
    opacity inline. The keyframe has no `to`, so a name drawn already covered stays at 0 instead of flashing */
@@ -572,42 +595,29 @@ body {
   pointer-events: auto;
 }
 
-/* circular origin / destination transit nodes */
+/* a journey's first and last stop: one of the route's stop dots a size up, white in a ring of its leg's colour
+   (--node-c, set by the icon), inside the rim a casing gives a line */
 .journey-node-pin {
   position: absolute;
   top: 50%;
   left: 50%;
   transform: translate(-50%, -50%);
-  width: 22px;
-  height: 22px;
+  width: 18px;
+  height: 18px;
   border-radius: 999px;
-  background: var(--color-surface);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 3px 10px rgba(0, 0, 0, 0.5);
+  border: 4px solid var(--node-c);
+  background: #fff;
+  box-shadow: 0 0 0 2px var(--map-bg, var(--color-bg));
   transition: transform 0.15s var(--ease-spring);
   box-sizing: border-box;
 }
-
-.journey-node-start {
-  border: 2.5px solid #10b981;
-}
-.journey-node-start .journey-node-inner {
-  width: 8px;
-  height: 8px;
+/* the destination: a 6 px dot in the 10 px of white */
+.journey-node-end::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
   border-radius: 999px;
-  background: #10b981;
-}
-
-.journey-node-end {
-  border: 2.5px solid var(--color-primary);
-}
-.journey-node-end .journey-node-inner {
-  width: 8px;
-  height: 8px;
-  border-radius: 999px;
-  background: var(--color-primary);
+  background: var(--node-c);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -658,6 +668,77 @@ body {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   box-sizing: border-box;
+}
+
+/* a route's travel time over its lines (JourneyAltLayer): a bubble hanging over its anchor on the route, the tail's
+   tip on it. The marker has no size; the bubble scales about the tip */
+.journey-callout {
+  position: absolute;
+  left: 0;
+  bottom: 7px;
+  translate: -50% 0;
+  transform-origin: 50% calc(100% + 7px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 36px;
+  padding: 3px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--color-hairline);
+  background-color: var(--color-surface);
+  box-shadow: var(--shadow-float);
+  color: var(--color-text);
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  box-sizing: border-box;
+  transition: transform 160ms var(--ease-out-soft), background-color 200ms ease, color 200ms ease, border-color 200ms ease;
+}
+/* the tail: a square on the bubble's lower edge, turned a quarter, its lower two sides bordered; it follows the
+   bubble's colours through inherit, and sits under the text its upper corner reaches */
+.journey-callout::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  translate: -50% 0;
+  rotate: 45deg;
+  background-color: inherit;
+  border-right: 1px solid;
+  border-bottom: 1px solid;
+  border-color: inherit;
+  box-sizing: border-box;
+}
+.journey-callout-time {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.journey-callout-lines {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+.journey-callout-marker.is-chosen .journey-callout {
+  background-color: var(--color-brand);
+  border-color: var(--color-brand);
+  color: var(--color-on-brand);
+}
+.journey-callout-marker:active .journey-callout { transform: scale(0.97); }
+/* the ring goes around the bubble: the marker itself is a point */
+.journey-callout-marker:focus-visible { outline: none; }
+.journey-callout-marker:focus-visible .journey-callout { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+/* is-hot: the pointer is on the callout or on its route */
+@media (hover: hover) and (pointer: fine) {
+  .journey-callout-marker.is-hot:not(.is-chosen) .journey-callout { border-color: var(--color-primary); }
 }
 
 .journey-trans-icon {
