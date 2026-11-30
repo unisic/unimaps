@@ -3,9 +3,9 @@
   import { fly } from "svelte/transition";
 
   import Icon from "@/components/Icon.svelte";
-  import { PersonSimpleWalkIcon } from "@/components/icon-paths";
+  import { ArrowRightIcon, PersonSimpleWalkIcon } from "@/components/icon-paths";
   import { delayClass, delayTxt, minsToLeave, operatorColor } from "@/lib/client/format";
-  import { journeySegments } from "@/lib/client/journey";
+  import { journeySegments, legCity } from "@/lib/client/journey";
   import { prefersReducedMotion } from "@/lib/client/motion";
   import type { ConnectionItinerary } from "@/lib/client/types";
 
@@ -44,7 +44,7 @@
   <span class="flex items-end justify-between gap-3">
     <span class="flex min-w-0 items-baseline gap-1.5 tabular-nums">
       <span class="text-[19px] font-semibold tracking-tight text-text">{board?.departureTime ?? it.departureTime}</span>
-      <span class="text-[13px] text-text-faint" aria-hidden="true">→</span>
+      <Icon icon={ArrowRightIcon} class="shrink-0 text-[12px] text-text-faint" />
       <span class="sr-only">przyjazd</span>
       <span class="text-[15px] font-medium text-text-mute">{alight?.arrivalTime ?? it.arrivalTime}</span>
       {#if it.arrivesNextDay}<span class="text-[12px] font-medium text-late" title="Przyjazd następnego dnia">+1 d.</span>{/if}
@@ -71,7 +71,7 @@
         <span
           class="flex min-w-[34px] items-center justify-center overflow-hidden rounded-md px-1 text-[12px] font-semibold tabular-nums text-white"
           style:flex-grow={s.mins}
-          style:background={operatorColor(s.leg.operator, s.leg.line)}
+          style:background={operatorColor(s.leg.operator, s.leg.line, legCity(s.leg), s.leg.agency)}
           title="Linia {s.leg.line}, {s.mins} min">{s.leg.line}</span
         >
       {:else if s.kind === "walk"}
