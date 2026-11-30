@@ -12,6 +12,7 @@
   import { displayStopName, isBusStation } from "@/lib/client/format";
   import { makeStopIcon } from "@/lib/client/leafletIcons";
   import type { Stop } from "@/lib/client/types";
+  import { agencyStyle } from "@/lib/shared/cities";
   import { gzmStopKey } from "@/lib/shared/gzm-stop-key";
 
   /**
@@ -44,15 +45,15 @@
     const iconCache = new Map<string, L.DivIcon>();
 
     const iconFor = (s: Stop): L.DivIcon => {
-      const isStation = isBusStation(s.name, s);
+      const isStation = s.rail || isBusStation(s.name, s);
       const dirs = isStation ? [] : (s.dirs ?? []);
       const op = s.operator ?? "KB";
       // a zbiorkom name ends in the pole's post number ("Katowice Dworzec 02"); BB names never carry one
       const pole = op === "GZM" ? s.name.slice(gzmStopKey(s.name).length).trim() : "";
-      const key = `${isStation ? "stn" : "stop"}-${op}-${dirs.length ? dirs.join(",") : "-"}-${pole}`;
+      const key = `${s.rail ? "rail" : isStation ? "stn" : "stop"}-${op}-${s.agency ?? ""}-${dirs.length ? dirs.join(",") : "-"}-${pole}`;
       let ic = iconCache.get(key);
       if (!ic) {
-        ic = makeStopIcon(dirs, isStation, op, pole);
+        ic = makeStopIcon(dirs, isStation, op, pole, s.rail, s.agency);
         iconCache.set(key, ic);
       }
       return ic;
@@ -89,7 +90,7 @@
               : s.operator === "MZK"
                 ? " · MZK"
                 : s.operator === "GZM"
-                  ? ` · ${CITY[getPageCity()].name}`
+                  ? ` · ${agencyStyle(getPageCity(), s.agency)?.name ?? CITY[getPageCity()].name}`
                   : " · KB";
           label.textContent = `${displayStopName(s.name)}${s.symbol ? ` (${s.symbol})` : ""}${opBadge}`;
           m.bindTooltip(label, { direction: "top", offset: [0, -14], opacity: 1, className: "kb-tooltip" });
