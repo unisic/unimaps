@@ -6,7 +6,7 @@
   import type { Facet } from "./gallery";
 
   /*
-   * The "Pojazdy" tab as a catalogue: the fleet grouped by model, every vehicle a photo tile.
+   * The "Pojazdy" tab as a catalogue: the fleet grouped by model, every vehicle a number-plate tile.
    * From 900 px a facet rail beside one shelf per model; below it status views, facet sheets and a page
    * per model. The view (`filters`) is the parent's and lives in the URL; the search box is a jump to one
    * vehicle, never a filter.
@@ -77,11 +77,8 @@
 
   const isTram = (v: FleetSummaryItem | undefined) => v?.company === TRAM_COMPANY;
 
-  const LIST = "flex flex-col overflow-hidden rounded-2xl border border-hairline bg-surface";
   const GRID = "grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4";
   const STRIP_ROW = "-mx-4 flex gap-2.5 overflow-x-auto px-4 pb-1 [scrollbar-width:none]";
-  const PILL = "min-h-10 rounded-full bg-surface-3 px-4 text-[13px] font-semibold text-text hover:bg-tint/12";
-  const LINK = "min-h-9 rounded-lg px-2 text-[13px] font-medium text-primary hover:bg-primary-dim";
 </script>
 
 <script lang="ts">
@@ -89,13 +86,14 @@
   import { MediaQuery } from "svelte/reactivity";
 
   import Icon from "@/components/Icon.svelte";
-  import { BusIcon, TramIcon } from "@/components/icon-paths";
+  import { ArrowRightIcon, BusIcon, DropIcon, LeafIcon, LightningIcon, TramIcon } from "@/components/icon-paths";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import ShareLink from "@/components/ui/ShareLink.svelte";
   import type { FleetCity } from "@/lib/client/fleet";
-  import { foldText, ptThumbUrl } from "@/lib/shared/fleet";
+  import { foldText } from "@/lib/shared/fleet";
+  import { lineAgency, sideAgency } from "@/lib/shared/cities";
 
-  import { clockFromEpoch, FLEET_CITY, fmtInt, pluralPl, SERIES_FILL } from "./common";
+  import { accentOf, clockFromEpoch, FLEET_CITY, fmtInt, LINK, LIST, PILL, pluralPl, SERIES_FILL } from "./common";
   import DelayBadge from "./DelayBadge.svelte";
   import { DEFAULT_FILTERS, filtersToParams, hasActiveFilters } from "./fleetFilters";
   import {
@@ -272,7 +270,7 @@
   );
   const quiet = $derived(vehicles.length > 0 && counts.active + counts.waiting === 0 && !hasActiveFilters(filters));
   const rareRule = $derived(
-    `${city === "gzm" ? "widać dziś" : `${brand.short} ma`} najwyżej ${RARE_MAX} ${pluralPl(RARE_MAX, "sztukę", "sztuki", "sztuk")}`,
+    `${city !== "bb" ? "widać dziś" : `${brand.short} ma`} najwyżej ${RARE_MAX} ${pluralPl(RARE_MAX, "sztukę", "sztuki", "sztuk")}`,
   );
 
   const found = $derived(rankHits(vehicles, q, desktop ? HITS : HITS_PHONE));
@@ -334,31 +332,20 @@
     value === "mixed" ? "różny" : value ? labels[value] : NO_DATA;
 </script>
 
-<!-- A phototrans thumbnail, hotlinked like the card's photos; lazy, so only tiles near the viewport fetch
-     one. A photo phototrans has since removed hides itself and leaves the glyph. -->
-{#snippet photo(thumb: string | undefined, tram: boolean, cls: string, glyph: number)}
+<!-- The number board: the carrier's colour on the edge, the fleet number large. The button's aria-label
+     already names both, so the board stays out of the accessible name. -->
+{#snippet plate(v: FleetSummaryItem)}
+  {@const drive = v.fuelType === "electric" ? LightningIcon : v.fuelType === "hybrid" ? LeafIcon : v.fuelType === "hydrogen" ? DropIcon : null}
   <span
-    class="relative grid shrink-0 place-items-center overflow-hidden text-text-faint {cls} {thumb
-      ? 'bg-surface-3'
-      : 'border-b border-dashed border-tint/10 bg-surface-2'}"
+    aria-hidden="true"
+    style:box-shadow="inset 3px 0 0 {accentOf(city, v.company, v.sideNumber)}"
+    class="flex shrink-0 flex-col justify-between border-b border-hairline bg-surface-2 px-3 pb-2 pt-2.5 {desktop ? 'h-[92px]' : 'h-[76px]'}"
   >
-    <Icon icon={tram ? TramIcon : BusIcon} size={glyph} />
-    {#if thumb}
-      <img
-        src={ptThumbUrl(thumb)}
-        alt=""
-        width="300"
-        height="200"
-        loading="lazy"
-        decoding="async"
-        referrerpolicy="no-referrer"
-        onerror={(e) => ((e.currentTarget as HTMLImageElement).hidden = true)}
-        class="peer absolute inset-0 h-full w-full object-cover"
-      />
-      <span class="absolute bottom-1 left-1 rounded bg-black/55 px-1 text-[10px] leading-4 text-white peer-[[hidden]]:hidden">phototrans.eu</span>
-    {:else}
-      <span class="absolute bottom-1 left-1.5 text-[10px] leading-4">brak zdjęcia</span>
-    {/if}
+    <span class="flex min-w-0 items-center gap-2 text-text-faint">
+      <span class="min-w-0 flex-1 truncate text-[11.5px]">{v.company || brand.short}</span>
+      {#if drive}<Icon icon={drive} size={14} class="shrink-0" />{/if}
+    </span>
+    <span class="truncate font-bold leading-none tabular-nums text-text {desktop ? 'text-[30px]' : 'text-[24px]'}">#{labelOf(v)}</span>
   </span>
 {/snippet}
 
@@ -382,19 +369,23 @@
       ? 'rounded-2xl'
       : 'rounded-[14px]'} {cls}"
   >
-    {@render photo(v.thumb, isTram(v), desktop ? "aspect-[3/2]" : "aspect-[16/10]", desktop ? 44 : 32)}
+    {@render plate(v)}
     <span class="flex min-w-0 flex-col gap-1.5 px-3 pb-3 pt-2.5">
-      <span class="flex min-w-0 items-center gap-1.5">
-        <span class="text-[15px] font-semibold tabular-nums text-text">#{labelOf(v)}</span>
-        {#if !desktop}{@render dot(v)}{/if}
-        <span class="min-w-0 truncate text-[12px] text-text-faint">{note}</span>
-      </span>
+      {#if note}
+        <span class="flex min-w-0 items-center gap-1.5">
+          {#if !desktop}{@render dot(v)}{/if}
+          <span class="min-w-0 truncate text-[12px] text-text-faint">{note}</span>
+        </span>
+      {/if}
       {#if s === "active"}
         <span class="flex items-center gap-1.5">
-          {#if v.lineName}<LineBadge line={v.lineName} operator={brand.operator} />{/if}
+          {#if v.lineName}<LineBadge line={v.lineName} operator={brand.operator} {city} agency={lineAgency(city, sideAgency(city, v.sideNumber), v.lineName)} />{/if}
           {#if v.delaySec !== undefined}<DelayBadge sec={v.delaySec} />{/if}
         </span>
-        <span class="truncate text-[12px] text-text-mute">{v.direction ? `→ ${v.direction}` : "kierunek nieznany"}</span>
+        <span class="flex min-w-0 items-center gap-1 text-[12px] text-text-mute">
+          {#if v.direction}<Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" />{/if}
+          <span class="truncate">{v.direction || "kierunek nieznany"}</span>
+        </span>
       {:else}
         <span class="text-[12.5px] font-medium {s === 'waiting' ? 'text-primary' : 'text-text-mute'}">
           {s === "waiting" ? "Czeka na odjazd" : "W zajezdni"}
@@ -413,11 +404,12 @@
     class="flex min-h-14 w-full items-center gap-2.5 border-b border-hairline px-3 py-1.5 text-left transition-colors last:border-b-0 hover:bg-surface-2"
   >
     <span class="min-w-[52px] shrink-0 text-[15px] font-semibold tabular-nums text-text">#{labelOf(v)}</span>
-    {#if s !== "depot" && v.lineName}<LineBadge line={v.lineName} operator={brand.operator} />{/if}
+    {#if s !== "depot" && v.lineName}<LineBadge line={v.lineName} operator={brand.operator} {city} agency={lineAgency(city, sideAgency(city, v.sideNumber), v.lineName)} />{/if}
     <span class="min-w-0 flex-1">
       <span class="block truncate text-[13px] text-text">{v.model || "Model nieustalony"}</span>
-      <span class="block truncate text-[12px] text-text-mute">
-        {s === "active" ? (v.direction ? `→ ${v.direction}` : "W trasie") : statusText(v)}
+      <span class="flex items-center gap-1 text-[12px] text-text-mute">
+        {#if s === "active" && v.direction}<Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" /><span class="sr-only">kierunek</span>{/if}
+        <span class="truncate">{s === "active" ? v.direction || "W trasie" : statusText(v)}</span>
       </span>
     </span>
     {#if s === "active" && v.delaySec !== undefined}<DelayBadge sec={v.delaySec} />{:else}{@render dot(v)}{/if}
@@ -430,7 +422,9 @@
     onclick={() => pickModel(g.model)}
     class="flex min-h-[72px] w-full items-center gap-3 border-b border-hairline py-1 pl-1 pr-3 text-left transition-colors last:border-b-0 hover:bg-surface-2"
   >
-    {@render photo(g.thumb, isTram(g.vehicles[0]), "h-16 w-24 rounded-[10px]", 26)}
+    <span class="grid h-12 w-12 shrink-0 place-items-center rounded-[10px] bg-surface-2 text-text-faint">
+      <Icon icon={isTram(g.vehicles[0]) ? TramIcon : BusIcon} size={22} />
+    </span>
     <span class="min-w-0 flex-1">
       <span class="block truncate text-[14px] font-semibold text-text">{g.model || "Model nieustalony"}</span>
       <span class="block truncate text-[12.5px] text-text-mute">
@@ -753,7 +747,7 @@
             .filter(Boolean)
             .join(" · "),
           tiles,
-          (v) => v.company ?? "",
+          (v) => String(v.built ?? v.year ?? ""),
           g.late,
         )}
       {/each}
