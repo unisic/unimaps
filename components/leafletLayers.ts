@@ -1,5 +1,7 @@
 import type L from "leaflet";
 
+import type { IconDef } from "@/components/icon-paths";
+
 /**
  * Keyed map layers, the way react-leaflet's keyed children behaved: each pass `put`s the layers it wants by key. A
  * known key is updated in place (setLatLngs / setStyle keep its place in the SVG z-order and rebuild nothing), a new
@@ -55,4 +57,14 @@ export function el(tag: string, className: string, ...kids: (Node | string)[]): 
   if (className) e.className = className;
   e.append(...kids);
   return e;
+}
+
+/** An icon for that DOM, as Icon.svelte draws it (bold, 1em, currentColor). Its markup is the generated path set:
+ *  never pass it anything built from upstream data. */
+export function svgIcon(icon: IconDef, className: string): SVGSVGElement {
+  const s = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [k, v] of Object.entries({ viewBox: "0 0 256 256", width: "1em", height: "1em", fill: "currentColor", "aria-hidden": "true", class: className }))
+    s.setAttribute(k, v);
+  s.innerHTML = icon.bold;
+  return s;
 }
