@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   decodePolyline,
   encodePolyline,
+  offRoute,
   pointAt,
   preparePolyline,
   projectOnPolyline,
@@ -206,6 +207,36 @@ describe("simplify / pruneSpurs / slice", () => {
     assert.ok(!pruned.some((p) => p === pts[2]));
     const kept = pruneSpurs(pts, [P(200, 80)]);
     assert.equal(kept.length, pts.length);
+  });
+
+  it("offRoute keeps the branch's own way, joined to the trunk, and drops a short wobble", () => {
+    const trunk = preparePolyline([P(0, 0), P(1000, 0)])!;
+    const branch = [P(0, 5), P(300, 5), P(305, 32), P(310, 5), P(600, 0), P(600, 200), P(600, 400)];
+    assert.deepEqual(offRoute(branch, [trunk]), [[P(600, 0), P(600, 200), P(600, 400)]]);
+    assert.deepEqual(offRoute(branch, [trunk, preparePolyline([P(600, 0), P(600, 400)])!]), []);
+  });
+
+  it("offRoute starts a branch where it peels off and ends it on the line it rejoins", () => {
+    const trunk = preparePolyline([P(0, 0), P(1000, 0)])!;
+    const peel = [P(0, 0), P(100, 0), P(200, 8), P(300, 20), P(400, 40), P(500, 80), P(500, 300)];
+    assert.deepEqual(offRoute(peel, [trunk]), [peel.slice(1)]);
+    // in from the side, then alongside 20 m off: onto the trunk, not a 20 m gap
+    const back = [P(500, 300), P(500, 100), P(520, 20), P(600, 20), P(700, 20), P(800, 20)];
+    const [run, ...rest] = offRoute(back, [trunk]);
+    assert.equal(rest.length, 0);
+    assert.deepEqual(run.slice(0, 3), back.slice(0, 3));
+    assert.equal(run.length, 4);
+    assert.ok(projectOnPolyline(trunk, ...run[3])!.d < 0.5);
+  });
+
+  it("offRoute draws through a crossing and a parallel road, and stops at the line's own end", () => {
+    const trunk = preparePolyline([P(0, 0), P(1000, 0)])!;
+    const cross = [P(200, -300), P(200, -100), P(200, 10), P(200, 100), P(200, 300)];
+    assert.deepEqual(offRoute(cross, [trunk]), [cross]);
+    const parallel = [P(0, 0), P(100, 0), P(150, 100), P(200, 20), P(300, 20), P(400, 20), P(500, 20), P(550, 100), P(600, 0), P(700, 0)];
+    assert.deepEqual(offRoute(parallel, [trunk]), [parallel.slice(1, 9)]);
+    const stand = [P(500, 300), P(500, 100), P(500, 20)];
+    assert.deepEqual(offRoute(stand, [trunk]), [stand]);
   });
 
   it("slices between along-distances", () => {
