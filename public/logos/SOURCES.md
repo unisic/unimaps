@@ -21,6 +21,7 @@ plain fact that the file came from the operator's own site. Cities without a row
 | koszalin | koszalin.png (2 KB) | http://mzk.koszalin.pl/ | operator website, trademark (nominative use) |  |
 | krakow | krakow.png (0 KB) | https://commons.wikimedia.org/wiki/File:ZTP_stopka.png | Public domain | the ZTP mark cropped out of the full logo |
 | krasnik | krasnik.svg (4 KB) | https://www.mpk-krasnik.pl/ | operator website, trademark (nominative use) |  |
+| ks | ks.png (3 KB) | https://www.kolejeslaskie.pl/ | operator website, trademark (nominative use) | the site favicon (300 px) scaled to 144 px |
 | kutno | kutno.png (11 KB) | https://mzk.kutno.pl/ | operator website, trademark (nominative use) | the 256 px frame of the site favicon (.ico) |
 | legnica | legnica.png (1 KB) | http://mpk.legnica.pl | operator website, trademark (nominative use) |  |
 | leszno | leszno.png (3 KB) | https://mzk.leszno.pl | operator website, trademark (nominative use) |  |
@@ -37,6 +38,7 @@ plain fact that the file came from the operator's own site. Cities without a row
 | poznan | poznan.svg (6 KB) | https://commons.wikimedia.org/wiki/File:Zarz%C4%85d_Transportu_Miejskiego_w_Poznaniu.svg | Public domain |  |
 | przemysl | przemysl.svg (6 KB) | https://mzk.przemysl.pl/ | operator website, trademark (nominative use) |  |
 | radom | radom.png (1 KB) | http://www.mzdik.pl | operator website, trademark (nominative use) |  |
+| rybnik | rybnik.svg (11 KB) | https://km.rybnik.pl/clients/cms_ztzrybnik/image/default/new/logo-header.svg and https://mzkjastrzebie.com/_public/source/Logo%20MZK%20Powiatowo-Gminny%20-%20du%C5%BCe.jpg | operator website, trademark (nominative use) | traced with potrace |
 | rzeszow | rzeszow.png (1 KB) | https://www.mpk.rzeszow.pl | operator website, trademark (nominative use) |  |
 | siedlce | siedlce.png (1 KB) | http://www.mpk.siedlce.pl/ | operator website, trademark (nominative use) |  |
 | skarzyskoKamienna | skarzyskoKamienna.png (2 KB) | http://www.mks.skarzysko.pl | operator website, trademark (nominative use) |  |
@@ -52,3 +54,11 @@ plain fact that the file came from the operator's own site. Cities without a row
 | wroclaw | wroclaw.png (1 KB) | http://mpk.wroc.pl/ | operator website, trademark (nominative use) |  |
 | zielonaGora | zielonaGora.svg (3 KB) | https://www.mzk.zgora.pl/ | operator website, trademark (nominative use) |  |
 | zywiec | zywiec.png (2 KB) | https://commons.wikimedia.org/wiki/File:MZK_%C5%BBywiec_logo.png | Public domain |  |
+
+Pill marks of the rybnik organisers (`agencies` in lib/shared/cities.json), black silhouettes in public/ that the vehicle pill draws white:
+
+| organiser | file | source | licence / basis | note |
+|---|---|---|---|---|
+| BKM | ../bkm-zory-logo.svg (3 KB) | https://www.zory.pl/typo3conf/ext/dqtemplate/Resources/Public/Images/logo-main.svg | city website, trademark (nominative use) | the flame of the Żory city logo only |
+| PAWLOWICE | ../pawlowice-logo.svg (3 KB) | https://commons.wikimedia.org/wiki/File:POL_gmina_Paw%C5%82owice_COA.svg | Public domain (municipal coat of arms, per Commons) | traced with potrace |
+| SWIERKLANY | ../swierklany-logo.svg (9 KB) | https://commons.wikimedia.org/wiki/File:POL_gmina_%C5%9Awierklany_COA.svg | Public domain (municipal coat of arms, per Commons) | traced with potrace |
