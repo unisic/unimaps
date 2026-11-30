@@ -15,10 +15,14 @@
   import { focusPoint, glideTo, installSmoothZoom, isCovered, isLockMove, lockOn } from "@/lib/client/mapGlide";
   import { getSmoothMotion } from "@/lib/client/smoothMotion";
   import { haversineMeters, nearestStops } from "@/lib/client/geo";
-  import { distinctRoutes } from "@/lib/client/journey";
+  import { distinctRoutes, legCity, legMode } from "@/lib/client/journey";
+  import { indexVehicles, legBus } from "@/lib/client/vehicleIndex";
+  import type { LinePattern } from "@/lib/client/lineRoute";
   import { gzmStopKey } from "@/lib/shared/gzm-stop-key";
   import { startAlertWatchers } from "@/lib/client/alerts";
-  import { CITY, GZM_LOADING, cityToOffer, declineOffer, getPageCity, offerDeclined, switchCity, withCity, type City } from "@/lib/client/city";
+  import { CITY, GZM_LOADING, cityToOffer, declineOffer, getPageCity, inRegion, offerDeclined, switchCity, withCity, type City } from "@/lib/client/city";
+  import { isForeignAgency } from "@/lib/shared/cities";
+  import { isFleetCity } from "@/lib/client/fleet";
   import { prefetchFavoriteTimetables } from "@/lib/client/timetable";
   import { buildSearch, parseUrlState, type UrlState } from "@/lib/client/urlState";
   import { schedTripKey, vehicleTripKey } from "@/lib/shared/departures";
@@ -30,7 +34,6 @@
     JourneyView as JourneyViewState,
     LatLng,
     LineInfo,
-    LineVariant,
     ShapeStatus,
     Stop,
     Trip,
@@ -212,6 +215,14 @@
   let journeySeq = 0;
   /* desktop search results: the hovered (else first) card's route drawn under the panel */
   let preview = $state.raw<JourneyViewState | null>(null);
+  /* an open journey's buses: the only fleet drawn under it (null = none known) */
+  const journeyBuses = $derived.by(() => {
+    if (!journey) return null;
+    const idx = indexVehicles(vehicles);
+    const { legs, date } = journey.itinerary;
+    const ids = new Set(legs.flatMap((l) => legBus(l, date, idx)?.id ?? []));
+    return ids.size ? ids : null;
+  });
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   /* the last search's results: every distinct route is drawn muted under the chosen one (desktop search panel, an
      opened journey), a click on one opens it */
@@ -253,7 +264,7 @@
   /* line view (route, stops, today's timetable), opened from search: the bottom of the stack like nearby */
   let openLine = $state.raw<LineInfo | null>(null);
   /* the line view's pattern drawn on the map (LineView reports it, cleared with the sheet) */
-  let lineVariant = $state.raw<LineVariant | null>(null);
+  let lineVariant = $state.raw<LinePattern | null>(null);
   /* MZK vehicle card over the map (side number). It has its own history entry: back closes
      the card and leaves the trip under it open. `cardOpen` is what the popstate listener reads. */
   let cardSide = $state<string | null>(null);
@@ -341,7 +352,7 @@
      badges and departure sources update; identical to `selectedStop` while the list is unchanged */
   const liveStop = $derived(selectedStop ? (stopsMaps.byId.get(selectedStop.id) ?? selectedStop) : null);
   const pingOperator = $derived(liveStop?.operator);
-  const stopPingIcon = $derived(makeStopPingIcon(pingOperator));
+  const stopPingIcon = $derived(makeStopPingIcon(pingOperator, liveStop?.agency));
   const placePinIcon = makeJourneyPinIcon("end");
   /* walking distance shown in the stop sheet; rounded so a GPS fix moving a few meters keeps the
      stop sheet unchanged, dropped past 3 km where walking stops being the plan */
@@ -480,9 +491,13 @@
       execId,
       tripId,
       operator: tripData?.operator,
+      agency: tripData?.agency,
       shapeId: initialRouted ? (serverRoute?.id ?? null) : null,
       routeHint: serverRoute ?? null,
       arrived,
+      tripName: tripData?.trip_name,
+      canceled: tripData?.canceled,
+      alerts: tripData?.alerts,
     };
     if (initialRouted || !needRoute) return;
     let road: LatLng[] | null = null;
@@ -496,8 +511,8 @@
       }
     }
     // browser OSRM only while the server hasn't routed this pattern yet
-    // (or an older server that sends no status); "none" = no road geometry
-    if (!road && serverRoute?.status !== "none") road = await fetchRoute(routePts);
+    // (or an older server that sends no status); "none" = no road geometry; a train is never snapped to roads
+    if (!road && serverRoute?.status !== "none" && !cityCfg.rail) road = await fetchRoute(routePts);
     if (gen !== tripSeq) return;
     // road geometry when available; straight lines through the stops if not
     const routed = road && road.length >= 2 ? road : pts;
@@ -517,7 +532,7 @@
       () =>
         void buildTrip(
           t.gen,
-          { times: t.rawTimes, line: { name: t.line }, direction: t.direction, operator: t.operator },
+          { times: t.rawTimes, line: { name: t.line }, direction: t.direction, operator: t.operator, agency: t.agency },
           t.vehicle,
           t.vti,
           t.stop,
@@ -595,7 +610,11 @@
             trip = {
               ...trip,
               status: "ready",
-              note: off ? (v.agency ? `Przewoźnik ${v.agency}: rozkład niedostępny` : OFF_TRIP) : NOT_STARTED,
+              note: off
+                ? isForeignAgency(city, v.agency)
+                  ? `Przewoźnik ${v.agency}: rozkład niedostępny`
+                  : OFF_TRIP
+                : NOT_STARTED,
               line: v?.line || trip.line,
             };
           }
@@ -615,7 +634,7 @@
         veh,
         resp.vehicle_trip_index ?? null,
         stop,
-        hasLivePosition,
+        hasLivePosition || resp.predicted === true,
         vehicles.find((v) => v.id === execId)?.scheduled ? SCHEDULED : null,
         execId,
         tripId,
@@ -623,6 +642,7 @@
         { id: resp.shape_id, status: resp.shape_status, matching: resp.shape_matching },
         arrivedSecs(resp),
       );
+      if (resp.predicted && trip?.gen === gen) trip = { ...trip, predicted: true };
     } catch {
       if (gen !== tripSeq) return;
       if (trip?.gen === gen) trip = { ...trip, status: "error" };
@@ -657,6 +677,8 @@
           ...trip,
           ...(times.length ? { rawTimes: times, stops: resolveTripStops(times, trip.stop) } : {}),
           arrived: arrivedSecs(resp) ?? trip.arrived,
+          canceled: resp.trip.canceled,
+          alerts: resp.trip.alerts,
         };
         // the server swapped in a better road shape since the open (a GZM shape snapped to the roads)
         if (resp.shape_id && resp.shape_status === "road" && trip?.gen === g && trip.shapeId !== resp.shape_id) {
@@ -808,8 +830,10 @@
   function resolveLegs(conn: ConnectionItinerary): JourneyLegResolved[] {
     const { byId, byDesig } = untrack(() => stopsMaps);
     return conn.legs.map((leg) => {
-      const color = operatorColor(leg.operator, leg.line);
-      if (leg.stops) {
+      const own = legCity(leg) === city;
+      const color = operatorColor(leg.operator, leg.line, legCity(leg), leg.agency);
+      // a leg of another network carries its own coordinates: its stop ids mean nothing in this page's list
+      if (leg.stops && own) {
         leg.stops.forEach((st) => {
           if (!st.lat || !st.lon) {
             const s = byId.get(st.stopId) ?? byDesig.get(st.stopId);
@@ -845,7 +869,9 @@
             return { ...lr, routed: smoothRoute(slicePolyline(sh.pl, s0, s1), pts) };
           }
         }
-        const road = await fetchRoute(pts);
+        // rails are not roads: a train leg without a stored shape stays straight between its stations
+        const rail = inRegion(city) ? legMode(lr.leg) === "train" : cityCfg.rail;
+        const road = rail ? null : await fetchRoute(pts);
         return {
           ...lr,
           routed: road && road.length >= 2 ? smoothRoute(road, pts) : pts,
@@ -969,7 +995,7 @@
     openLine = null;
     lineVariant = null;
   }
-  function setLineVariant(v: LineVariant | null) {
+  function setLineVariant(v: LinePattern | null) {
     lineVariant = v;
   }
   function setOperatorFilter(f: "all" | "kb" | "mzk") {
@@ -1577,7 +1603,8 @@
 </script>
 
 <div class="fixed inset-0 h-full w-full overflow-hidden bg-bg">
-  <div bind:this={mapEl} class="absolute inset-0 z-0 h-full w-full"></div>
+  <!-- data-basemap: what is drawn on the map takes its contrast colours from the basemap, not the theme (--map-*, globals.css) -->
+  <div bind:this={mapEl} data-basemap={baseLayer} class="absolute inset-0 z-0 h-full w-full"></div>
   {#if map}
     {#if !raster && tiles.kind === "vector"}
       {#key `${baseLayer}-${basemap.attempt}`}
@@ -1607,16 +1634,18 @@
       line={openLine}
       variant={openLine ? lineVariant : null}
       {desktop}
+      rail={cityCfg.rail}
       {resolveStop}
       onSelectStop={pickStopFly}
     />
-    <!-- while a route or journey is drawn, hide the live fleet -->
+    <!-- while a route is drawn, hide the live fleet; a journey keeps only its own buses -->
     <VehicleLayer
       {map}
       {vehicles}
       onVehicleClick={handleVehicleClick}
-      hidden={trip != null || journey != null || preview != null}
+      hidden={trip != null || preview != null || (journey != null && journeyBuses == null)}
       line={openLine}
+      only={journeyBuses}
       {operatorFilter}
     />
   {/if}
@@ -1706,7 +1735,7 @@
   {#if cardSide}
     {#await import("@/components/brygady/VehicleSheet.svelte") then { default: VehicleSheet }}
       {#key cardSide}
-        <VehicleSheet side={cardSide} onClose={closeVehicleCard} onShowOnMap={showCardOnMap} />
+        <VehicleSheet side={cardSide} city={isFleetCity(city) ? city : undefined} onClose={closeVehicleCard} onShowOnMap={showCardOnMap} />
       {/key}
     {/await}
   {/if}
