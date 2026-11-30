@@ -1,9 +1,11 @@
 <script module lang="ts">
+  import { CITY } from "@/lib/client/city";
   import type { FleetCity } from "@/lib/client/fleet";
+  import { FLEET_CITY } from "./brygady/common";
 
   /*
-   * /brygady: the MZK Bielsko-Biała fleet (or Metropolia GZM with `?city=gzm` or a saved
-   * `kb:city`; the header's switch links `?city=bb` / `?city=gzm`), live. View state lives in the URL
+   * /brygady: the MZK Bielsko-Biała fleet (or a zbiorkom fleet city with `?city=<slug>` or a saved
+   * `kb:city`; the header's switch links `?city=bb` / `?city=<slug>`), live. View state lives in the URL
    * (`?tabor=<side>` opens a vehicle, `?widok=statystyki` the charts, the gallery's filters as
    * `status=`, `naped=`, ...: fleetFilters.ts) and is written with
    * the plain History API; `search` mirrors location.search after each write and on popstate.
@@ -26,17 +28,15 @@
   const KPI_SWIPE = "-mx-4 flex snap-x scroll-px-4 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:overflow-visible sm:px-0";
   const KPI_TILE = "w-40 shrink-0 snap-start rounded-2xl border px-3.5 py-3 text-left sm:w-auto";
 
-  const CITIES: { key: FleetCity; short: string; name: string }[] = [
-    { key: "bb", short: "BB", name: "Bielsko-Biała" },
-    { key: "gzm", short: "GZM", name: "Metropolia GZM" },
-  ];
+  const CITIES = (Object.keys(FLEET_CITY) as FleetCity[]).map((key) => ({ key, short: FLEET_CITY[key].tab, name: CITY[key].name }));
 
   /** "niedziela, 8 listopada" */
   const DAY_FMT = new Intl.DateTimeFormat("pl-PL", { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/Warsaw" });
 
   function cleanSide(raw: string | null): string | null {
     const s = raw?.replace(/^#/, "").trim();
-    return s && s.length <= 16 ? s : null;
+    // Rybnik's "3_JASTRZEBIE_103" is already 16 characters
+    return s && s.length <= 32 ? s : null;
   }
 
   function urlWith(mutate: (p: URLSearchParams) => void): string {
@@ -60,7 +60,7 @@
   import { VERY_LATE_SEC, type FleetSummaryItem } from "@/lib/shared/fleet";
 
   import { delayClass } from "@/lib/client/format";
-  import { clockFromEpoch, FLEET_CITY, fleetOf, fmtDelayMin, fmtInt, fmtKm, pluralPl } from "./brygady/common";
+  import { clockFromEpoch, fleetOf, fmtDelayMin, fmtInt, fmtKm, pluralPl } from "./brygady/common";
   import { DEFAULT_FILTERS, filtersFromParams, filtersToParams, type FleetFilters, type StatusFilter } from "./brygady/fleetFilters";
   import FleetList from "./brygady/FleetList.svelte";
   import FleetStatsView from "./brygady/FleetStatsView.svelte";
@@ -147,11 +147,11 @@
 
   const seed = $derived(side ? fleet.data?.vehicles.find((v) => v.sideNumber === side) : undefined);
 
-  // app/head.ts metadata is static (the BB title); GZM retitles on the client
+  // app/head.ts metadata is static (the BB title); a zbiorkom city retitles on the client
   onMount(() => {
-    if (city !== "gzm") return;
+    if (city === "bb") return;
     const prev = document.title;
-    document.title = "Brygady i tabor Metropolii GZM | Unimaps";
+    document.title = city === "gzm" ? "Brygady i tabor Metropolii GZM | Unimaps" : `Brygady i tabor: ${brand.name} | Unimaps`;
     return () => {
       document.title = prev;
     };
@@ -325,7 +325,7 @@
     <div class="skeleton mt-4 h-11 w-full max-w-[560px] rounded-xl"></div>
     <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
       {#each [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as i (i)}
-        <div class="skeleton aspect-[4/5] rounded-2xl"></div>
+        <div class="skeleton h-40 rounded-2xl"></div>
       {/each}
     </div>
   </div>
@@ -427,10 +427,10 @@
     {:else}
       {@render loadingBody()}
     {/if}
-    {#if city === "gzm"}
+    {#if city !== "bb"}
       <footer class="mt-10 border-t border-hairline pt-4 text-[12px] leading-relaxed text-text-faint">
-        Dane na żywo: ZTM / Metropolia GZM (CC BY). Kursy, opóźnienia i kilometry zbieramy od rana, gdy
-        pojazd jest w trasie. Brygady i następny kurs pochodzą z rozkładu GZM, kilometry z długości kursów w rozkładzie.
+        Dane na żywo: {CITY[city].attribution}. Kursy, opóźnienia i kilometry zbieramy od rana, gdy
+        pojazd jest w trasie. Brygady i następny kurs pochodzą {brand.distSource}, kilometry z długości kursów w rozkładzie.
       </footer>
     {:else}
       <footer class="mt-10 border-t border-hairline pt-4 text-[12px] leading-relaxed text-text-faint">
@@ -447,6 +447,7 @@
 {#if side}
   <VehicleSheet
     {side}
+    {city}
     {seed}
     onClose={closeVehicle}
     prev={at > 0 ? order[at - 1] : undefined}
