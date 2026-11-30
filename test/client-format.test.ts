@@ -24,6 +24,7 @@ import {
   operatorColor,
   przystanekPlural,
   secsFromHHMM,
+  transitMode,
   tripTimeMatchesStop,
   wozPlural,
 } from "../lib/client/format";
@@ -333,6 +334,30 @@ describe("formatPlatform", () => {
     assert.equal(formatPlatform("3", false), "");
     assert.equal(formatPlatform(null, true), "");
     assert.equal(formatPlatform(undefined, true), "");
+  });
+
+  it("formats peron for a railway station, and nothing for the replacement-bus marker", () => {
+    assert.equal(formatPlatform("2", false, true), "peron 2");
+    assert.equal(formatPlatform("1a", false, true), "peron 1a");
+    assert.equal(formatPlatform("BUS", false, true), "");
+    assert.equal(formatPlatform(null, false, true), "");
+    assert.equal(formatPlatform("BUS", true), "stanowisko BUS");
+  });
+});
+
+describe("transitMode", () => {
+  it("reads the GTFS route type of a zbiorkom vehicle, a train included", () => {
+    assert.equal(transitMode("GZM", 2), "train");
+    assert.equal(transitMode("GZM", 3), "bus");
+    assert.equal(transitMode("GZM", 0), "tram");
+    assert.equal(transitMode("GZM", 1), "metro");
+    assert.equal(transitMode("GZM", 11), "trolleybus");
+  });
+
+  it("keeps every BB vehicle a bus, whatever its type", () => {
+    assert.equal(transitMode("KB", 2), "bus");
+    assert.equal(transitMode("MZK", 0), "bus");
+    assert.equal(transitMode(undefined, 2), "bus");
   });
 });
 

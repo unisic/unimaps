@@ -1,5 +1,6 @@
 import { delayMinutes } from "../shared/departures";
-import { CITY, getPageCity } from "./city";
+import { agencyStyle, lineAgency } from "../shared/cities";
+import { CITY, getPageCity, type City } from "./city";
 import type { Stop, TripExecutionResponse, TripTime, TripView, Vehicle } from "./types";
 
 /**
@@ -72,11 +73,17 @@ export function isMzk(operator?: string | null, line?: string | null): boolean {
   return s.length <= 2 || /^\d{1,2}[A-Z]$/i.test(s) || s.startsWith("N") || s.startsWith("P");
 }
 
-/** Constant brand color: red for KB, characteristic blue for MZK, amber for GZM, the page's own for any other zbiorkom city. */
-export function operatorColor(operator?: string | null, line?: string | null): string {
+/** Constant brand color: red for KB, characteristic blue for MZK, amber for GZM, the page's own for any other zbiorkom
+ *  city; in a merged city (`agencies`) the colour of the operator `agency` names. */
+export function operatorColor(
+  operator?: string | null,
+  line?: string | null,
+  city: City = getPageCity(),
+  agency?: string | null,
+): string {
   if (operator === "GZM") {
-    const c = CITY[getPageCity()];
-    return (line && c.lineColors?.[line]) || c.color || BRAND_GZM;
+    const c = CITY[city];
+    return (line && c.lineColors?.[line]) || agencyStyle(city, agency)?.color || c.color || BRAND_GZM;
   }
   return isMzk(operator, line) ? BRAND_MZK : BRAND_KB;
 }
@@ -90,17 +97,26 @@ export function hslColor(s: string | null | undefined): string {
   return `hsl(${h},58%,46%)`;
 }
 
-export type TransitMode = "bus" | "tram" | "trolleybus" | "metro";
+export type TransitMode = "bus" | "tram" | "trolleybus" | "metro" | "train";
 
-/** GZM sends the GTFS route_type (0 tram, 1 metro, 11 trolleybus, 3 bus); KB sends 0 for its buses, so only GZM is read. */
+export const MODE_LABEL: Record<TransitMode, string> = {
+  bus: "autobus",
+  tram: "tramwaj",
+  trolleybus: "trolejbus",
+  metro: "metro",
+  train: "pociąg",
+};
+
+/** GZM sends the GTFS route_type (0 tram, 1 metro, 2 train, 11 trolleybus, 3 bus); KB sends 0 for its buses, so only GZM is read. */
 export function transitMode(operator: string | null | undefined, vehicleType: number | null | undefined): TransitMode {
   if (operator !== "GZM") return "bus";
-  return vehicleType === 0 ? "tram" : vehicleType === 1 ? "metro" : vehicleType === 11 ? "trolleybus" : "bus";
+  return vehicleType === 0 ? "tram" : vehicleType === 1 ? "metro" : vehicleType === 2 ? "train" : vehicleType === 11 ? "trolleybus" : "bus";
 }
 
 /** Vehicle marker color: constant operator color (KB red, MZK characteristic blue). */
-export function vehColor(v: Pick<Vehicle, "at_stop" | "delay" | "line"> & { operator?: string }): string {
-  return operatorColor(v.operator, v.line);
+export function vehColor(v: Pick<Vehicle, "at_stop" | "delay" | "line" | "agency"> & { operator?: string }): string {
+  const city = getPageCity();
+  return operatorColor(v.operator, v.line, city, lineAgency(city, v.agency, v.line));
 }
 
 export function secsFromHHMM(hhmm: string | null | undefined): number | null {
@@ -431,14 +447,18 @@ export function isBusStation(
 }
 
 /**
- * Returns "stanowisko X" for bus stations, or an empty string for regular bus stops
- * where platform/stand numbers are not applicable.
+ * Returns "stanowisko X" for bus stations, "peron X" for a railway station, or an empty string for regular
+ * bus stops where platform/stand numbers are not applicable.
  */
 export function formatPlatform(
   platform: string | number | null | undefined,
   isStation: boolean,
+  rail = false,
 ): string {
-  if (!platform || !isStation) return "";
+  if (!platform) return "";
+  // the feed's "BUS" marks a replacement bus leaving from the station forecourt: not a platform
+  if (rail) return String(platform).toUpperCase() === "BUS" ? "" : `peron ${platform}`;
+  if (!isStation) return "";
   return `stanowisko ${platform}`;
 }
 
