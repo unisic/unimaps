@@ -34,13 +34,17 @@ export interface CityConfig {
   vehiclesRefreshMs: number;
   /** extra data credit, plain text (no markup): rendered in the menu and in the Leaflet attribution */
   attribution: string | null;
+  /** a rail operator's network (Koleje Śląskie), not a city: never picked by location, stations instead of poles */
+  rail?: boolean;
+  /** the "Utrudnienia" sheet's source line: the server scrapes this city's news (cities.json `news`) */
+  news?: string;
 }
 
 /* operator marks in public/logos (sources and licences: public/logos/SOURCES.md); the rest get a monogram */
-const LOGO_SVG = new Set(["elk", "krasnik", "opole", "poznan", "przemysl", "szczecin", "warsaw", "zielonaGora"]);
+const LOGO_SVG = new Set(["elk", "krasnik", "opole", "poznan", "przemysl", "rybnik", "szczecin", "warsaw", "zielonaGora"]);
 const LOGO_PNG = new Set([
   "bialystok", "boleslawiec", "chelm", "cieszyn", "czestochowa", "elblag", "gorzow", "kalisz", "kielce",
-  "kolobrzeg", "konin", "koszalin", "krakow", "kutno", "legnica", "leszno", "lodz", "mielec", "olsztyn",
+  "kolobrzeg", "konin", "koszalin", "krakow", "ks", "kutno", "legnica", "leszno", "lodz", "mielec", "olsztyn",
   "ostroleka", "ostrowiecSwietokrzyski", "oswiecim", "pila", "piotrkowTrybunalski", "plock", "radom",
   "rzeszow", "siedlce", "skarzyskoKamienna", "slupsk", "stalowaWola", "swinoujscie", "tarnow", "tomaszowMazowiecki",
   "torun", "tricity", "wroclaw", "zywiec",
@@ -60,6 +64,8 @@ function zbConfig(slug: ZbSlug): CityConfig {
     // zbiorkom publishes positions on a 10 s grid and the server polls it only while a page asks
     vehiclesRefreshMs: 10_000,
     attribution: c.agency,
+    rail: c.rail,
+    news: c.news,
   };
 }
 
@@ -90,6 +96,7 @@ export const CITY: Record<City, CityConfig> = {
     // the server's SDIP overlay moves a vehicle every ~5 s (p50); it polls SDIP only while this is requested
     vehiclesRefreshMs: 5000,
     attribution: "ZTM / Metropolia GZM (CC BY)",
+    news: ZB_CITIES.gzm.news,
   },
 };
 
@@ -99,6 +106,10 @@ export const OTHER_CITIES: readonly { id: ZbSlug; label: string }[] =
     .map((id) => ({ id, label: CITY[id].name }))
     .sort((a, b) => a.label.localeCompare(b.label, "pl"));
 
+
+/** The networks one connection search covers: a journey from any of their pages may ride all three. */
+export const REGION: readonly City[] = ["bb", "gzm", "ks"];
+export const inRegion = (c: City): boolean => REGION.includes(c);
 
 /** Shown instead of a generic error while the server answers 503 "Data is loading" (a city's feed still loading). */
 export const GZM_LOADING =
@@ -133,6 +144,8 @@ export function cityAt(lat: number, lon: number): City | null {
   let best: City | null = null;
   let bestRatio = 1;
   for (const c of Object.keys(CITY) as City[]) {
+    // a region-wide rail network would beat the city under it everywhere
+    if (CITY[c].rail) continue;
     const r = reachRatio(lat, lon, c);
     if (r <= bestRatio) [best, bestRatio] = [c, r];
   }
@@ -142,7 +155,8 @@ export function cityAt(lat: number, lon: number): City | null {
 /** The city to offer a rider at this position instead of `current`; none while they are within `current`'s reach
  *  (in Żywiec with Bielsko-Biała open nothing is offered: Komunikacja Beskidzka runs there too). */
 export function cityToOffer(lat: number, lon: number, current: City): City | null {
-  if (reachRatio(lat, lon, current) <= 1) return null;
+  // a rider on a rail network's map chose it: its reach says nothing about where they are
+  if (CITY[current].rail || reachRatio(lat, lon, current) <= 1) return null;
   return cityAt(lat, lon);
 }
 
