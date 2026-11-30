@@ -205,7 +205,11 @@ const FLEET_KEY = "kb:fleetWatch";
 /** WATCH_SEC in backend/src/push_fleet.rs */
 const FLEET_WATCH_MS = 24 * 3600 * 1000;
 
-/** side -> epoch ms the server lets the watch lapse, the lapsed ones left out */
+/** The watch's key, here and on the server: a fleet city other than GZM prefixes its slug (its sides look like
+ *  GZM's, rybnik "3_12" is not GZM "3_12"). */
+const fleetKey = (side: string, city: City): string => (city === "bb" || city === "gzm" ? side : `${city}:${side}`);
+
+/** watch key -> epoch ms the server lets the watch lapse, the lapsed ones left out */
 function readFleetWatches(): Record<string, number> {
   try {
     const all = JSON.parse(window.localStorage.getItem(FLEET_KEY) ?? "{}") as Record<string, unknown>;
@@ -218,15 +222,19 @@ function readFleetWatches(): Record<string, number> {
   }
 }
 
-/** The sides this browser watches; the server holds the watches themselves. */
-export function fleetWatches(): ReadonlySet<string> {
-  return new Set(Object.keys(readFleetWatches()));
+/** The sides of `city` this browser watches; the server holds the watches themselves. */
+export function fleetWatches(city: City = "bb"): ReadonlySet<string> {
+  const prefix = fleetKey("", city);
+  const keys = Object.keys(readFleetWatches());
+  return new Set(
+    prefix ? keys.filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length)) : keys.filter((k) => !k.includes(":")),
+  );
 }
 
-function writeFleetWatch(side: string, on: boolean): void {
+function writeFleetWatch(key: string, on: boolean): void {
   const all = readFleetWatches();
-  delete all[side];
-  if (on) all[side] = Date.now() + FLEET_WATCH_MS;
+  delete all[key];
+  if (on) all[key] = Date.now() + FLEET_WATCH_MS;
   try {
     window.localStorage.setItem(FLEET_KEY, JSON.stringify(all));
   } catch {
@@ -235,12 +243,13 @@ function writeFleetWatch(side: string, on: boolean): void {
 }
 
 /** Forget a watch here only: the server dropped it when it fired (the vehicle runs). */
-export function forgetFleetWatch(side: string): void {
-  writeFleetWatch(side, false);
+export function forgetFleetWatch(side: string, city: City = "bb"): void {
+  writeFleetWatch(fleetKey(side, city), false);
 }
 
-/** Watch (or stop watching) `side`; false = no push in this browser, or the server holds too many watches. */
-export async function setFleetWatch(side: string, on: boolean): Promise<boolean> {
+/** Watch (or stop watching) `side` of `city`; false = no push in this browser, or the server holds too many watches. */
+export async function setFleetWatch(side: string, on: boolean, city: City = "bb"): Promise<boolean> {
+  const key = fleetKey(side, city);
   try {
     const sub = await pushSubscription(on);
     const ok =
@@ -249,10 +258,10 @@ export async function setFleetWatch(side: string, on: boolean): Promise<boolean>
         await fetch("/api/push/fleet", {
           method: on ? "POST" : "DELETE",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ subscription: sub.toJSON(), side }),
+          body: JSON.stringify({ subscription: sub.toJSON(), side, ...(key === side ? {} : { city }) }),
         })
       ).ok;
-    writeFleetWatch(side, on && ok);
+    writeFleetWatch(key, on && ok);
     return ok;
   } catch {
     return false;
