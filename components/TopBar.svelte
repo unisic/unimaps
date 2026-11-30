@@ -60,7 +60,9 @@
   import Segmented from "@/components/ui/Segmented.svelte";
   import SwitchRow from "@/components/ui/SwitchRow.svelte";
   import { announcementsOf } from "@/lib/client/announcements";
+  import { announcer, setAnnouncer } from "@/lib/client/announcer";
   import { CITY, getPageCity, switchCity, withCity } from "@/lib/client/city";
+  import { isFleetCity } from "@/lib/client/fleet";
   import { IOS_INSTALL_HINT, install, promptInstall } from "@/lib/client/install";
   import { setSmoothMotion, smoothMotion } from "@/lib/client/smoothMotion";
   import { setThemePref, themePref, type ThemePref } from "@/lib/client/theme";
@@ -213,7 +215,7 @@
       ></span>{count ?? "…"}
     </span>
 
-    {#if bb || city === "gzm"}
+    {#if bb || CITY[city].news || CITY[city].rail}
       <button
         type="button"
         aria-label={announcements.unseen ? "Utrudnienia w ruchu (nowe komunikaty)" : "Utrudnienia w ruchu"}
@@ -305,6 +307,15 @@
           label="Płynny ruch pojazdów"
           hint="Szacuje pozycję autobusu między aktualizacjami"
         />
+        <!-- recordings exist for GZM only -->
+        {#if city === "gzm"}
+          <SwitchRow
+            checked={announcer.current}
+            onToggle={() => setAnnouncer(!announcer.current)}
+            label="Zapowiedzi przystanków"
+            hint="Głosowo podaje następny przystanek w otwartym kursie"
+          />
+        {/if}
       </div>
 
       <div class="mt-1 border-t border-hairline pt-1">
@@ -315,8 +326,8 @@
         {@render setting("Motyw", themePick)}
       </div>
 
-      <!-- the fleet tracker exists for BB (MZK) and GZM only: /brygady?city=<other> would show BB -->
-      {#if bb || city === "gzm"}
+      <!-- the fleet tracker exists for BB (MZK) and the "fleet" cities only: /brygady?city=<other> would show BB -->
+      {#if isFleetCity(city)}
         <a
           href="/brygady{withCity('', city)}"
           class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
