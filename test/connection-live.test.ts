@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { ConnectionLeg, Vehicle } from "../lib/client/types";
-import { alightSoon, indexVehicles, legVehicle, transferAtRisk } from "../lib/client/vehicleIndex";
+import { alightSoon, indexVehicles, legBus, legVehicle, transferAtRisk } from "../lib/client/vehicleIndex";
 
 const leg = (o: Partial<ConnectionLeg>): ConnectionLeg => ({
   line: "1", tripId: "1", headsign: "", fromStopId: "", fromStopName: "", toStopId: "", toStopName: "",
@@ -26,9 +26,39 @@ describe("legVehicle", () => {
     assert.equal(legVehicle(leg({ ...at, operator: "GZM", tripId: "gzm:ab_1" }), "2026-10-29", idx)?.id, "gzm");
   });
 
+  it("a leg of a network this page does not load has no bus, whatever its line or trip id looks like", () => {
+    // Koleje Śląskie leg on the GZM page; a Bielsko-Biała leg whose bare id equals a zbiorkom trip id, and the reverse
+    assert.equal(legVehicle(leg({ ...at, operator: "GZM", tripId: "ks:ab_1" }), "2026-10-29", idx), null);
+    const clash = indexVehicles([veh({ id: "gzm", operator: "GZM", sched_trip_id: "50763989", line: "1" })]);
+    assert.equal(legVehicle(leg({ ...at, operator: "KB", tripId: "50763989_KB_WEEKDAY", line: "1" }), "2026-10-29", clash), null);
+    assert.equal(legVehicle(leg({ ...at, operator: "GZM", tripId: "50763989" }), "2026-10-29", idx), null);
+  });
+
   it("tomorrow's run of the same trip is not today's bus", () => {
     assert.equal(legVehicle(leg({ ...at, operator: "KB", tripId: "50763989" }), "2026-10-30", idx), null);
     assert.equal(legVehicle(leg({ ...at, operator: "KB", tripId: "50763989" }), undefined, idx), null);
+  });
+});
+
+describe("legBus", () => {
+  const at = { departureSecs: 8 * 3600 + 600, operator: "GZM" as const };
+  const idx = indexVehicles([
+    veh({ id: "gzm:283_1", operator: "GZM", sched_trip_id: "gzm:ab_1" }),
+    veh({ id: "gzm:283_2", operator: "GZM", sched_trip_id: "gzm:prev_9" }),
+  ]);
+
+  it("the bus on the leg's trip wins over the named one", () => {
+    assert.equal(legBus(leg({ ...at, tripId: "gzm:ab_1", vehicleId: "gzm:283_2" }), "2026-10-29", idx)?.id, "gzm:283_1");
+  });
+
+  it("else the bus the server named, still on the brigade's previous trip", () => {
+    assert.equal(legVehicle(leg({ ...at, tripId: "gzm:cd_1", vehicleId: "gzm:283_2" }), "2026-10-29", idx), null);
+    assert.equal(legBus(leg({ ...at, tripId: "gzm:cd_1", vehicleId: "gzm:283_2" }), "2026-10-29", idx)?.id, "gzm:283_2");
+  });
+
+  it("no bus when neither is in the fleet", () => {
+    assert.equal(legBus(leg({ ...at, tripId: "gzm:cd_1", vehicleId: "gzm:gone" }), "2026-10-29", idx), null);
+    assert.equal(legBus(leg({ ...at, tripId: "gzm:cd_1" }), "2026-10-29", idx), null);
   });
 });
 
