@@ -52,6 +52,7 @@
         date,
         row: {
           operator: dp.operator,
+          agency: dp.agency,
           line_name: line,
           trip_id: dp.trip_id,
           plan_ts: planTs,
@@ -59,6 +60,7 @@
           delay_sec: null,
           row_key: `tt:${date}:${dp.trip_id}:${dp.departure}`,
           platform: dp.platform,
+          trip_name: dp.trip_name,
           direction: dir || undefined,
         },
       });
@@ -169,6 +171,7 @@
     type BoardItem,
     type Timing,
   } from "@/lib/shared/departures";
+  import { agencyStyle } from "@/lib/shared/cities";
 
   let {
     stop,
@@ -373,11 +376,11 @@
   /* one line at a time, for both tabs; not remembered (a new sheet starts with every line) */
   let lineSel = $state<string | null>(null);
   const lines = $derived.by(() => {
-    const m = new Map<string, { line: string; operator?: DepartureRow["operator"] }>();
+    const m = new Map<string, { line: string; operator?: DepartureRow["operator"]; agency?: string }>();
     const add = (row: DepartureRow) => {
       const line = row.line_name || row.symbol;
       const k = lineKey(row);
-      if (line && line !== "?" && !m.has(k)) m.set(k, { line, operator: row.operator });
+      if (line && line !== "?" && !m.has(k)) m.set(k, { line, operator: row.operator, agency: row.agency });
     };
     for (const r of liveRows ?? []) add(r);
     for (const date of new Set([day0, ttDay])) {
@@ -522,9 +525,9 @@
   <Icon icon={CaretRightIcon} class="shrink-0 text-[13px] text-text-faint" />
 {/snippet}
 
-{#snippet operatorTag(op: keyof typeof OP_DOT, label: string)}
+{#snippet operatorTag(op: keyof typeof OP_DOT, label: string, color?: string)}
   <span class="inline-flex items-center gap-1.5">
-    <span class="h-2 w-2 rounded-full {OP_DOT[op]}" aria-hidden="true"></span>
+    <span class="h-2 w-2 rounded-full {OP_DOT[op]}" style:background={color} aria-hidden="true"></span>
     {label}
   </span>
 {/snippet}
@@ -615,7 +618,7 @@
   {@const row = item.row}
   {@const line = row.line_name || veh?.line || "?"}
   {@const vehDetails = veh?.side_number ? `#${veh.side_number}${veh.model ? ` · ${veh.model}` : ""}` : null}
-  {@const sub = [dayLabel(item.date), veh && past ? "w trasie" : null, formatPlatform(row.platform, isStation), vehDetails]
+  {@const sub = [dayLabel(item.date), veh && past ? "w trasie" : null, row.trip_name, formatPlatform(row.platform, isStation, stop.rail), vehDetails]
     .filter(Boolean)
     .join(" · ")}
   {@const dest = row.direction || veh?.headsign}
@@ -629,7 +632,7 @@
       ? 'opacity-60'
       : ''}"
   >
-    <LineBadge {line} operator={row.operator} />
+    <LineBadge {line} operator={row.operator} agency={row.agency} />
     <div class="min-w-0 flex-1">
       <p class="truncate text-[13.5px] font-medium text-text">{dest ? displayStopName(dest) : `Linia ${line}`}</p>
       {#if sub || lowFloor}
@@ -661,11 +664,12 @@
             {:else if stop.operator === "MZK"}
               {@render operatorTag("mzk", "MZK Bielsko-Biała")}
             {:else if stop.operator === "GZM"}
-              {@render operatorTag("gzm", CITY[cityOfId(stop.designator)].name)}
+              {@const ag = agencyStyle(cityOfId(stop.designator), stop.agency)}
+              {@render operatorTag("gzm", ag?.name ?? CITY[cityOfId(stop.designator)].name, ag?.color)}
             {:else}
               {@render operatorTag("kb", "Komunikacja Beskidzka")}
             {/if}
-            <span class="text-text-faint">{isStation ? "Dworzec autobusowy" : "Przystanek"}</span>
+            <span class="text-text-faint">{stop.rail ? "Stacja kolejowa" : isStation ? "Dworzec autobusowy" : "Przystanek"}</span>
             {#if stop.onRequest}<RequestStopTag />{/if}
             {#if walkM != null}
               <span class="tabular-nums text-text-faint">{formatDistance(walkM)}, {formatWalk(walkM)}</span>
@@ -677,7 +681,7 @@
             <Icon icon={PathIcon} />
           </IconButton>
         {/if}
-        <ShareLink title={`Przystanek ${displayStopName(stop.name)}`} />
+        <ShareLink title={`${stop.rail ? "Stacja" : "Przystanek"} ${displayStopName(stop.name)}`} />
         <IconButton
           label={fav ? "Usuń z ulubionych" : "Dodaj do ulubionych"}
           onClick={() => favorites.toggle(stop.designator)}
@@ -739,7 +743,7 @@
                   onclick={() => (lineSel = lineSel === k ? null : k)}
                   class="{chip(lineSel === k)} tabular-nums"
                 >
-                  <span class="h-2 w-2 rounded-full" style:background={operatorColor(l.operator, l.line)} aria-hidden="true"
+                  <span class="h-2 w-2 rounded-full" style:background={operatorColor(l.operator, l.line, undefined, l.agency)} aria-hidden="true"
                   ></span>
                   {l.line}
                 </button>
@@ -838,7 +842,7 @@
                     <li>{@render scheduleRow(s, veh, timing, false)}</li>
                   {:else}
                     {@const line = row.line_name || row.symbol || "?"}
-                    {@const plat = formatPlatform(row.platform, isStation)}
+                    {@const plat = formatPlatform(row.platform, isStation, stop.rail)}
                     {@const sideNum = row.side_number || veh?.side_number}
                     {@const vehModel = row.model || veh?.model}
                     {@const vehDetails = sideNum ? `#${sideNum}${vehModel ? ` · ${vehModel}` : ""}` : null}
@@ -846,7 +850,9 @@
                       wholeStop && row.pole
                         ? `${cityOfId(stop.designator) === "bb" ? "kier." : "słupek"} ${row.pole}`
                         : null}
-                    {@const sub = [pole, plat, vehDetails].filter(Boolean).join(" · ")}
+                    {@const sub = [pole, row.trip_name, plat, vehDetails, row.from_prev ? "z poprzedniego kursu" : null]
+                      .filter(Boolean)
+                      .join(" · ")}
                     {@const lowFloor = !!(row.features ?? veh?.features)?.lowFloor}
                     <!-- KB boards carry only direction_id; the server resolves it through the board's
                          `directions` map, the live vehicle's headsign is the fallback -->
@@ -862,7 +868,7 @@
                           onclick={() => onShowLive(row.trip_execution_id || veh?.id || "", row.trip_id ?? null)}
                           class="tap flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
                         >
-                          <LineBadge {line} operator={row.operator} />
+                          <LineBadge {line} operator={row.operator} agency={row.agency} />
                           <div class="min-w-0 flex-1">
                             <p class="truncate text-[13.5px] font-medium text-text">{destText}</p>
                             {#if sub || lowFloor}
@@ -902,7 +908,7 @@
             {#if board.length > 0}
               <p class="flex items-center justify-center gap-1 px-4 pt-1 text-[11.5px] text-text-faint">
                 <Icon icon={RssSimpleIcon} class="shrink-0 text-[0.75em]" />
-                na żywo z GPS autobusu, pozostałe według rozkładu
+                na żywo {stop.rail ? "z prognozy przewoźnika" : "z GPS autobusu"}, pozostałe według rozkładu
               </p>
             {/if}
           </div>
@@ -933,7 +939,7 @@
                 {#each items as s, j (ttKeys[from + j])}
                   {@const line = s.row.line_name || "?"}
                   {@const dir = s.row.direction}
-                  {@const plat = formatPlatform(s.row.platform, isStation)}
+                  {@const plat = [s.row.trip_name, formatPlatform(s.row.platform, isStation, stop.rail)].filter(Boolean).join(" · ")}
                   {@const past = ttDay === day0 && s.planTs < nowTs}
                   <li>
                     <button
@@ -946,7 +952,7 @@
                       <span class="w-11 shrink-0 text-[15px] font-semibold tabular-nums text-text">
                         {hhmm(s.planTs)}
                       </span>
-                      <LineBadge {line} operator={s.row.operator} />
+                      <LineBadge {line} operator={s.row.operator} agency={s.row.agency} />
                       <div class="min-w-0 flex-1">
                         <p class="truncate text-[13.5px] font-medium text-text">
                           {dir ? displayStopName(dir) : `Linia ${line}`}
