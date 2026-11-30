@@ -31,21 +31,32 @@
   import JourneySummary from "@/components/connections/JourneySummary.svelte";
   import Icon from "@/components/Icon.svelte";
   import {
+    ArrowRightIcon,
     ArrowsLeftRightIcon,
     BellIcon,
     CaretDownIcon,
     CaretLeftIcon,
+    DropIcon,
+    LeafIcon,
+    LightningIcon,
     PersonSimpleWalkIcon,
+    SnowflakeIcon,
+    WheelchairIcon,
     XIcon,
+    type IconDef,
   } from "@/components/icon-paths";
   import IconButton from "@/components/ui/IconButton.svelte";
   import LineBadge from "@/components/ui/LineBadge.svelte";
+  import ModeIcon from "@/components/ui/ModeIcon.svelte";
+  import { CITY, getPageCity, inRegion } from "@/lib/client/city";
+  import { legCity, legMode } from "@/lib/client/journey";
   import { notify } from "@/lib/client/alerts";
   import { useNow } from "@/components/hooks.svelte";
-  import { addMinutesToHHMM, delayClass, displayStopName, przystanekPlural, todayISO } from "@/lib/client/format";
+  import { addMinutesToHHMM, delayClass, displayStopName, MODE_LABEL, przystanekPlural, todayISO } from "@/lib/client/format";
+  import { agencyStyle } from "@/lib/shared/cities";
   import { delayMinutes } from "@/lib/shared/departures";
-  import type { ConnectionLegStop, JourneyView as JourneyViewState, Vehicle } from "@/lib/client/types";
-  import { alightSoon, indexVehicles, legVehicle, transferAtRisk } from "@/lib/client/vehicleIndex";
+  import type { ConnectionLegStop, JourneyView as JourneyViewState, Vehicle, VehicleFeatures } from "@/lib/client/types";
+  import { alightSoon, indexVehicles, legBus, legVehicle, transferAtRisk } from "@/lib/client/vehicleIndex";
 
   let {
     journey,
@@ -67,6 +78,15 @@
     vehicles: readonly Vehicle[];
     onShowToast: (msg: string) => void;
   } = $props();
+
+  /** the bus's features shown as tags under its leg */
+  const FEATURES: [keyof VehicleFeatures, string, IconDef][] = [
+    ["airCondition", "Klimatyzacja", SnowflakeIcon],
+    ["lowFloor", "Niskopodłogowy", WheelchairIcon],
+    ["electric", "Elektryczny", LightningIcon],
+    ["hydrogen", "Wodorowy", DropIcon],
+    ["hybrid", "Hybrydowy", LeafIcon],
+  ];
 
   let expandedLegs = $state<Record<number, boolean>>({});
   /* "Budzik": a nudge one stop before each alighting, while this sheet is open. ponytail: page JS only
@@ -97,6 +117,9 @@
       });
     });
   });
+  /** a merged city's organiser of the leg (rybnik: KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory, a gmina) */
+  const legAgency = (leg: ConnectionLeg): string | undefined => agencyStyle(legCity(leg), leg.agency)?.name;
+
   async function toggleAlarm() {
     if (alarm) {
       alarm = false;
@@ -105,16 +128,27 @@
     // asked from the tap: browsers drop a permission prompt without a user gesture
     if (typeof Notification !== "undefined" && Notification.permission === "default") await Notification.requestPermission();
     alarm = true;
-    onShowToast("Powiadomię przystanek przed wysiadaniem. Działa, gdy aplikacja jest otwarta.");
+    onShowToast(
+      foreignLegs
+        ? `Powiadomię przystanek przed wysiadaniem, tylko na odcinkach sieci ${CITY[city].name}. Działa, gdy aplikacja jest otwarta.`
+        : "Powiadomię przystanek przed wysiadaniem. Działa, gdy aplikacja jest otwarta.",
+    );
   }
 
   const itinerary = $derived(journey.itinerary);
   const legs = $derived(itinerary.legs);
+  /* a region journey rides networks whose fleet this page does not load: their legs have no live bus, so no alarm */
+  const city = getPageCity();
+  const region = inRegion(city);
+  const foreignLegs = $derived(legs.filter((l) => legCity(l) !== city).length);
   const fromTitle = $derived(legs[0]?.fromStopName || "Początek");
   const toTitle = $derived(legs[legs.length - 1]?.toStopName || "Koniec");
   const selectedLegIdx = $derived(journey.selectedLegIdx);
   /* each leg's bus delay now, else the one the search boarded it with (s, null = no live data) */
-  const delays = $derived(legs.map((l) => legVehicle(l, itinerary.date, vix)?.delay ?? l.delaySec ?? null));
+  const ridden = $derived(legs.map((l) => legVehicle(l, itinerary.date, vix)));
+  const delays = $derived(legs.map((l, i) => ridden[i]?.delay ?? l.delaySec ?? null));
+  /* the bus on the leg's trip, else the one still finishing the brigade's previous trip */
+  const buses = $derived(legs.map((l, i) => ridden[i] ?? legBus(l, itinerary.date, vix)));
   const clock = useNow();
   const dimmed = (...legIdx: number[]) =>
     selectedLegIdx !== null && !legIdx.includes(selectedLegIdx) ? "opacity-50" : "";
@@ -193,12 +227,17 @@
         <IconButton onClick={onBackToSearch} label="Wróć do wyników wyszukiwania">
           <Icon icon={CaretLeftIcon} />
         </IconButton>
-        <h2 class="min-w-0 flex-1 truncate pl-0.5 text-[16px] font-semibold leading-tight tracking-tight text-text">
-          {displayStopName(fromTitle)} → {displayStopName(toTitle)}
+        <h2 class="flex min-w-0 flex-1 items-center gap-1.5 pl-0.5 text-[16px] font-semibold leading-tight tracking-tight text-text">
+          <span class="truncate">{displayStopName(fromTitle)}</span>
+          <Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" />
+          <span class="sr-only">do</span>
+          <span class="truncate">{displayStopName(toTitle)}</span>
         </h2>
-        <IconButton onClick={() => void toggleAlarm()} label="Budzik: powiadom przed wysiadaniem" pressed={alarm}>
-          <Icon icon={BellIcon} weight={alarm ? "fill" : "bold"} />
-        </IconButton>
+        {#if foreignLegs < legs.length}
+          <IconButton onClick={() => void toggleAlarm()} label="Budzik: powiadom przed wysiadaniem" pressed={alarm}>
+            <Icon icon={BellIcon} weight={alarm ? "fill" : "bold"} />
+          </IconButton>
+        {/if}
         <IconButton onClick={onClose} label="Zamknij widok trasy">
           <Icon icon={XIcon} />
         </IconButton>
@@ -231,7 +270,7 @@
               aria-label={`Odcinek ${lIdx + 1}: linia ${leg.line}, ${leg.durationMins} min`}
               class="{TAB} pl-1 pr-3 {tabTone(selectedLegIdx === lIdx)}"
             >
-              <LineBadge line={leg.line} operator={leg.operator} />
+              <LineBadge line={leg.line} operator={leg.operator} city={legCity(leg)} agency={leg.agency} />
               <span class="tabular-nums">{leg.durationMins} min</span>
             </button>
           {/each}
@@ -295,10 +334,19 @@
             {@render rail(ride, ride, undefined, undefined)}
             <span class="min-w-0 flex-1 self-center py-2.5 pr-2">
               <span class="flex min-w-0 items-center gap-2">
-                <LineBadge line={leg.line} operator={leg.operator} />
+                <LineBadge line={leg.line} operator={leg.operator} city={legCity(leg)} agency={leg.agency} />
                 <span class="truncate text-[13px] font-medium text-text">{displayStopName(leg.headsign)}</span>
               </span>
               <span class="mt-1 flex items-center gap-1 text-[12px] text-text-mute">
+                {#if region}
+                  {@const mode = legMode(leg)}
+                  <span class="shrink-0 text-[13px]" aria-hidden="true"><ModeIcon {mode} /></span>
+                  <span class="sr-only">{MODE_LABEL[mode]}</span>
+                  {#if legCity(leg) !== city}
+                    <span class="truncate">{CITY[legCity(leg)].name} ·</span>
+                  {/if}
+                {/if}
+                {#if legAgency(leg)}<span class="truncate">{legAgency(leg)} ·</span>{/if}
                 <span class="tabular-nums">{leg.durationMins} min</span>
                 {#if mids.length > 0}
                   <span>
@@ -313,6 +361,41 @@
             </span>
           </button>
         </li>
+
+        {#if buses[lIdx]}
+          {@const bus = buses[lIdx]!}
+          {@const ident = [bus.side_number && `#${bus.side_number}`, bus.model].filter(Boolean).join(" · ")}
+          {@const feats = FEATURES.filter(([k]) => bus.features?.[k])}
+          {@const status =
+            bus === ridden[lIdx]
+              ? `W trasie${bus.next_stop_name ? `, następny: ${displayStopName(bus.next_stop_name)}` : ""}`
+              : "Kończy poprzedni kurs"}
+          <li class={fade}>
+            <button
+              type="button"
+              onclick={() => onFocusStop(bus.lat, bus.lon)}
+              aria-label={["Pokaż pojazd na mapie", ident, ...feats.map(([, label]) => label), status].filter(Boolean).join(". ")}
+              class={ROW}
+            >
+              <span class="w-12 shrink-0"></span>
+              {@render rail(ride, ride, undefined, undefined)}
+              <span class="min-w-0 flex-1 self-center py-2 pr-2 text-[12px] text-text-mute">
+                {#if ident}<span class="block truncate text-[12.5px] font-medium text-text">{ident}</span>{/if}
+                <span class="block truncate">{status}</span>
+                {#if feats.length}
+                  <span class="mt-1 flex flex-wrap gap-1">
+                    {#each feats as [k, label, icon] (k)}
+                      <span
+                        class="inline-flex items-center gap-1 rounded-full bg-tint/6 px-1.5 py-px text-[10.5px] font-medium text-text-mute"
+                        ><Icon {icon} />{label}</span
+                      >
+                    {/each}
+                  </span>
+                {/if}
+              </span>
+            </button>
+          </li>
+        {/if}
 
         {#if open}
           {#each mids as st, sIdx (`${sIdx}-${st.stopId}`)}

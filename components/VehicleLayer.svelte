@@ -89,6 +89,7 @@
     onVehicleClick,
     hidden = false,
     line = null,
+    only = null,
     operatorFilter = "all",
   }: {
     map: L.Map;
@@ -99,6 +100,8 @@
     hidden?: boolean;
     /** the open line view's line: only its vehicles are drawn, whatever the operator filter */
     line?: LineInfo | null;
+    /** draw only these vehicle ids (an open journey's buses), whatever the other filters */
+    only?: ReadonlySet<string> | null;
     /** filter by operator */
     operatorFilter?: "all" | "kb" | "mzk";
   } = $props();
@@ -159,8 +162,10 @@
     group.addTo(map);
 
     let shown = vehicles;
-    const only = line;
-    if (only) shown = shown.filter((v) => onLine(v, only));
+    const ids = only;
+    const ln = line;
+    if (ids) shown = shown.filter((v) => ids.has(v.id));
+    else if (ln) shown = shown.filter((v) => onLine(v, ln));
     else if (operatorFilter === "kb") shown = shown.filter((v) => v.operator !== "MZK");
     else if (operatorFilter === "mzk") shown = shown.filter((v) => v.operator === "MZK");
     const b = map.getBounds().pad(BOUNDS_PAD);
@@ -185,7 +190,7 @@
       // rebuilding the DivIcon replays its pop animation and kills the glide
       const hasHeading = anim.headingKnown(v.id) || v.bearing != null;
       const mode = transitMode(v.operator, v.vehicle_type);
-      const key = dots ? color : `${v.line}|${color}|${v.operator ?? ""}|${mode}|${hasHeading ? 1 : 0}|${v.scheduled ? 1 : 0}`;
+      const key = dots ? color : `${v.line}|${color}|${v.operator ?? ""}|${v.agency ?? ""}|${mode}|${hasHeading ? 1 : 0}|${v.scheduled ? 1 : 0}`;
       const existing = views.get(v.id);
       if (!existing) {
         const d = anim.displayed(v.id);
@@ -202,7 +207,7 @@
               bubblingMouseEvents: false, // like a marker: a tap on a dot is not a map click
             })
           : L.marker(at, {
-              icon: makeVehicleIcon(v.line, color, heading, v.operator, mode, v.scheduled),
+              icon: makeVehicleIcon(v.line, color, heading, v.operator, mode, v.scheduled, v.agency),
               zIndexOffset: 100,
               keyboard: false,
             });
@@ -226,7 +231,7 @@
         if (existing.marker instanceof L.Marker) {
           const d = anim.displayed(v.id);
           existing.marker.setIcon(
-            makeVehicleIcon(v.line, color, hasHeading ? (d?.heading ?? v.bearing ?? 0) : null, v.operator, mode, v.scheduled),
+            makeVehicleIcon(v.line, color, hasHeading ? (d?.heading ?? v.bearing ?? 0) : null, v.operator, mode, v.scheduled, v.agency),
           );
           anim.refreshViewDom(v.id);
         } else existing.marker.setStyle({ fillColor: color });
