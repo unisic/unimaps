@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { buildDirection, placeVehicles, splitDirections } from "../lib/client/lineRoute";
+import { buildDirection, offTrunkRuns, onLine, placeVehicles, splitDirections } from "../lib/client/lineRoute";
 import type { LineVariant, Vehicle } from "../lib/client/types";
 
 /** stops "a".."z" on a north-south line, 0.01° apart */
@@ -89,5 +89,28 @@ describe("line directions", () => {
     const md = buildDirection(mzk, [0]);
     const [b] = placeVehicles(mzk, md, [veh({ operator: "MZK", trip_id: "77", next_stop_name: "B", lat: 50.01 })]);
     assert.equal(b.at, 1);
+  });
+});
+
+describe("offTrunkRuns", () => {
+  const at = (id: string) => [stop(id).lat, stop(id).lon];
+  it("takes each detour with the trunk stops around it, and an off-trunk end with the stop it leaves", () => {
+    const trunk = new Set(["a", "b", "c", "d"]);
+    assert.deepEqual(offTrunkRuns(variant("axbcyz", []), trunk), [
+      [at("a"), at("x"), at("b")],
+      [at("c"), at("y"), at("z")],
+    ]);
+    assert.deepEqual(offTrunkRuns(variant("abcd", []), trunk), []);
+  });
+});
+
+describe("onLine", () => {
+  const veh = (id: string, line: string, agency?: string) => ({ id, line, operator: "GZM", agency }) as Vehicle;
+  const line = { name: "9", operator: "GZM" as const };
+  it("a merged city's second agency rides its own lines; a foreign agency's numbering is its own", () => {
+    assert.equal(onLine(veh("rybnik:3_JASTRZEBIE_12", "9", "JASTRZEBIE"), line), true);
+    assert.equal(onLine(veh("rybnik:3_12", "9"), line), true);
+    assert.equal(onLine(veh("rybnik:3_X_12", "9", "X"), line), false);
+    assert.equal(onLine(veh("warsaw:3_OTWOCK_1", "9", "OTWOCK"), line), false);
   });
 });

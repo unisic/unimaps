@@ -317,6 +317,70 @@ function projectSegment(pl: Polyline, i: number, lat: number, lon: number): { s:
   return { s: pl.cum[i] + t * (pl.cum[i + 1] - pl.cum[i]), d: Math.hypot(px - t * dx, py - t * dy) };
 }
 
+/** The runs of `line` further than tolM from every `drawn` polyline (shapes of one road drawn apart stay within it),
+ *  each carried on to where the line comes closest to a drawn one and ending on it, so a branch meets the line it
+ *  leaves at the junction, not up to tolM short of it. Runs shorter than minM (a stop bay, the far side of a dual
+ *  carriageway) are dropped; a gap between two runs shorter than minM or never within joinM (a crossing, a parallel
+ *  road) is drawn through. */
+export function offRoute(
+  line: ReadonlyArray<LatLng>,
+  drawn: ReadonlyArray<Polyline>,
+  tolM = 30,
+  minM = 60,
+  joinM = 12,
+): LatLng[][] {
+  const n = line.length;
+  const nearest = (k: number) => {
+    let best: { pl: Polyline; s: number; d: number } | null = null;
+    for (const pl of drawn) {
+      const h = projectOnPolyline(pl, line[k][0], line[k][1], 0, Infinity, { slackM: 0 });
+      if (h && (!best || h.d < best.d)) best = { pl, s: h.s, d: h.d };
+      if (best && best.d <= 1) break;
+    }
+    return best;
+  };
+  const d = line.map((_, k) => nearest(k)?.d ?? Infinity);
+  const cum = [0];
+  for (let i = 1; i < n; i++) cum.push(cum[i - 1] + segMeters(line[i - 1][0], line[i - 1][1], line[i][0], line[i][1]));
+  // from the covered vertex k outwards (step -1 = before the run) while the line still closes in, then onto the drawn
+  // line; one that peels off at a shallow angle is tolM away only far past the junction
+  const joint = (k: number, step: number): LatLng[] => {
+    if (k < 0 || k >= n) return [];
+    const pts = [line[k]];
+    while (d[k] > 1 && k + step >= 0 && k + step < n && d[k + step] < d[k]) pts.push(line[(k += step)]);
+    // the line's own end (a terminus stand beside the drawn line) gets no connector
+    const h = d[k] > 1 && k + step >= 0 && k + step < n ? nearest(k) : null;
+    if (h) {
+      // d further along the line's own heading: one heading in meets the drawn line where it would, one running
+      // alongside merges at 45 degrees instead of a square stub
+      const [lat, lon] = line[k];
+      const [pLat, pLon] = line[k - step];
+      const len = segMeters(pLat, pLon, lat, lon);
+      const f = len > 0 ? h.d / len : 0;
+      const aim = projectOnPolyline(h.pl, lat + (lat - pLat) * f, lon + (lon - pLon) * f, h.s - 2 * h.d, h.s + 2 * h.d, { slackM: 0 });
+      const q = pointAt(h.pl, aim?.s ?? h.s);
+      pts.push([q.lat, q.lon]);
+    }
+    return pts;
+  };
+  const out: LatLng[][] = [];
+  for (let i = 0; i < n; i++) {
+    if (d[i] <= tolM) continue;
+    const a = i;
+    for (;;) {
+      while (i < n && d[i] > tolM) i++;
+      let j = i;
+      let closest = Infinity;
+      while (j < n && d[j] <= tolM) closest = Math.min(closest, d[j++]);
+      if (j === n || (cum[j - 1] - cum[i] >= minM && closest <= joinM)) break;
+      i = j;
+    }
+    if (cum[Math.min(i, n - 1)] - cum[Math.max(0, a - 1)] < minM) continue;
+    out.push([...joint(a - 1, -1).reverse(), ...line.slice(a, i), ...joint(i, 1)]);
+  }
+  return out;
+}
+
 /** Part of the polyline between along-distances s0 < s1 (endpoints interpolated). */
 export function slicePolyline(pl: Polyline, s0: number, s1: number): LatLng[] {
   const a = Math.max(0, Math.min(s0, s1));
