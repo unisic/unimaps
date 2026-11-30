@@ -24,15 +24,6 @@ export type { VehicleFeatures };
 export type FleetFuelType = "diesel" | "electric" | "hydrogen" | "hybrid" | "cng";
 export type FleetLengthCategory = "MINI" | "MIDI" | "MAXI" | "MEGA";
 
-/** A phototrans photo: the browser loads `thumb` from phototrans, `page` shows the original. */
-export interface VehiclePhoto {
-  thumb: string;
-  page: string;
-  author: string;
-  /** YYYY-MM-DD, null when phototrans gives none */
-  date: string | null;
-}
-
 /** Technical data from phototrans that the fleet sources lack. */
 export interface VehicleTech {
   body?: string;
@@ -44,7 +35,9 @@ export interface VehicleTech {
   built?: number;
   /** year the operator took the vehicle over */
   since?: number;
-  /** the vehicle's phototrans page (source credit) */
+  /** the company running the vehicle for the organiser (mytabor.pl only) */
+  carrier?: string;
+  /** the vehicle's phototrans page, or mytabor.pl's site (source credit) */
   page: string;
 }
 
@@ -202,7 +195,6 @@ export interface FleetVehicleDetail {
   stats: FleetVehicleStats;
   /** from the phototrans index; absent when phototrans has no such vehicle */
   tech?: VehicleTech;
-  photos?: VehiclePhoto[];
 }
 
 /**
@@ -242,13 +234,6 @@ export interface FleetSummaryItem {
   lastLineName?: string;
   /** production year, from the phototrans index */
   built?: number;
-  /** the newest phototrans thumbnail, "<dir>/<photo id>": see ptThumbUrl */
-  thumb?: string;
-}
-
-/** The URL of a FleetSummaryItem `thumb` (the card's VehiclePhoto.thumb is already one). */
-export function ptThumbUrl(thumb: string): string {
-  return `https://phototrans.eu/images/photos/thumbnail/${thumb}.jpg`;
 }
 
 export interface FleetStats {
