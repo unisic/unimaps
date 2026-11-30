@@ -1,4 +1,16 @@
+import { pointAt, preparePolyline, projectOnPolyline, segMeters } from "../shared/polyline";
+import { CITY, cityOfId, getPageCity, inRegion, type City } from "./city";
+import { transitMode, type TransitMode } from "./format";
 import type { ConnectionItinerary, ConnectionLeg, JourneyLegResolved, LatLng } from "./types";
+
+/** The network a leg rides: on a region page a journey crosses networks and the leg's trip id names its own;
+ *  everywhere else it is the page's. */
+export const legCity = (leg: Pick<ConnectionLeg, "tripId">, page: City = getPageCity()): City =>
+  inRegion(page) ? cityOfId(String(leg.tripId)) : page;
+
+/** Bus, tram, trolleybus or train, from the leg's GTFS route type; a rail network's leg is a train whatever it says. */
+export const legMode = (leg: Pick<ConnectionLeg, "tripId" | "operator" | "vehicle_type">, page?: City): TransitMode =>
+  CITY[legCity(leg, page)].rail ? "train" : transitMode(leg.operator, leg.vehicle_type);
 
 /** A leg on the map: its road geometry once routed, its stops joined until then. */
 export const legPoints = (l: JourneyLegResolved): LatLng[] =>
@@ -46,4 +58,64 @@ export function distinctRoutes(list: readonly ConnectionItinerary[], max: number
     out.push(it);
   }
   return out;
+}
+
+/* along a leg, in order of preference: its middle carries the line number, its ends the pins */
+const CALLOUT_AT = [0.25, 0.75, 0.375, 0.625];
+
+/** Where each route's travel-time callout sits, given its legs' polylines: one point per route, null for a route
+ *  with no drawable leg. Routes are placed in order, each on the spot of its longer legs that keeps clear of the
+ *  callouts placed before it and, among those, lies farthest from the other routes: where the routes part, and
+ *  spread along the road they share. Alone, a route takes the first quarter of its longest leg. */
+export function calloutAnchors(routes: readonly (readonly LatLng[][])[]): (LatLng | null)[] {
+  // shortcut: the other routes are measured as 64 points each, not as their full road geometry; two roads
+  // closer together than the gap between those points can read as one, sample finer if callouts crowd there
+  const sparse = routes.map((legs) => {
+    const all = legs.flat();
+    const step = Math.ceil(all.length / 64) || 1;
+    return preparePolyline(all.filter((_, i) => i % step === 0 || i === all.length - 1));
+  });
+  let south = Infinity;
+  let west = Infinity;
+  let north = -Infinity;
+  let east = -Infinity;
+  for (const legs of routes)
+    for (const pts of legs)
+      for (const [lat, lon] of pts) {
+        south = Math.min(south, lat);
+        west = Math.min(west, lon);
+        north = Math.max(north, lat);
+        east = Math.max(east, lon);
+      }
+  // how far a callout reaches: a fifth of what the routes span, a little over its width on a phone's map framed
+  // around them
+  const reach = (south <= north ? segMeters(south, west, north, east) / 5 : 0) || 1;
+  const near = (m: number) => Math.min(m, reach) / reach;
+  const placed: LatLng[] = [];
+  return routes.map((legs, r) => {
+    // longest leg first: on a tie (a route alone) the first candidate stays
+    const lines = legs.flatMap((pts) => preparePolyline(pts) ?? []).sort((a, b) => b.length - a.length);
+    let best: LatLng | null = null;
+    let bestScore = -1;
+    // a leg much shorter than the longest is a hop between pins: no room for a callout
+    for (const pl of lines.filter((l) => l.length >= lines[0].length / 4)) {
+      for (const f of CALLOUT_AT) {
+        const p = pointAt(pl, pl.length * f);
+        const apart = Math.min(Infinity, ...placed.map((q) => segMeters(p.lat, p.lon, q[0], q[1])));
+        let own = 0;
+        sparse.forEach((o, i) => {
+          if (i !== r && o) own += near(projectOnPolyline(o, p.lat, p.lon)?.d ?? reach);
+        });
+        // clear of the other callouts first, then away from the other routes (each counts: a twin route must
+        // not hide that a third one parts here)
+        const score = 2 * near(apart) + own / Math.max(1, routes.length - 1);
+        if (score > bestScore) {
+          best = [p.lat, p.lon];
+          bestScore = score;
+        }
+      }
+    }
+    if (best) placed.push(best);
+    return best;
+  });
 }
