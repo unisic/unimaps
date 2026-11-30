@@ -4,7 +4,8 @@
   import Card from "@/components/city/Card.svelte";
   import { CITY, type City } from "@/lib/client/city";
 
-  /** A city as a card: its logo, name and operator line; the page's city carries a check mark. */
+  /** A city as a card: its logo, name and operator line (a rail network is named after its operator, so its
+   *  second line says what it is); the page's city carries a check mark. */
   let {
     id,
     big,
@@ -24,7 +25,7 @@
   const c = $derived(CITY[id]);
 </script>
 
-<Card {big} {current} {expanded} name={c.name} sub={c.agency} {trailing} {onClick}>
+<Card {big} {current} {expanded} name={c.name} sub={c.rail ? "Pociągi regionalne" : c.agency} {trailing} {onClick}>
   {#snippet icon()}
     {#if c.logo}
       <img

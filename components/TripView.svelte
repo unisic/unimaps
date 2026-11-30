@@ -19,9 +19,8 @@
     LeafIcon,
     LightningIcon,
     SnowflakeIcon,
-    SpeakerHighIcon,
-    SpeakerSlashIcon,
     TicketIcon,
+    WarningCircleIcon,
     WheelchairIcon,
     XIcon,
     type IconDef,
@@ -65,8 +64,9 @@
     withoutRequestTail,
   } from "@/lib/client/format";
   import { serverNowSec } from "@/lib/client/api";
-  import { announceStop, announcer, setAnnouncer } from "@/lib/client/announcer";
+  import { announceStop, announcer, endAnnouncement } from "@/lib/client/announcer";
   import { CITY, cityOfId, getPageCity } from "@/lib/client/city";
+  import { isFleetCity } from "@/lib/client/fleet";
   import { findActiveStop, haversineMeters, type ActiveStopResult } from "@/lib/client/geo";
   import type {
     LatLng,
@@ -77,6 +77,7 @@
     VehicleFeatures,
   } from "@/lib/client/types";
   import { stopToAnnounce, type Announced } from "@/lib/shared/announce";
+  import { agencyStyle, lineAgency } from "@/lib/shared/cities";
   import { progressFromVehicle, stopAlongFor } from "@/lib/shared/trip-progress";
 
   let {
@@ -168,18 +169,21 @@
   const tripOp = $derived(currentVeh?.operator ?? trip.operator ?? (zbCity !== "bb" ? "GZM" : undefined));
   const isMzkTrip = $derived(isMzk(tripOp, trip.line));
   const isGzmTrip = $derived(tripOp === "GZM");
-  /* fleet card key: MZK side number; GZM `<op>_<fleet>` from the vehicle id (side_number is the bare fleet label) */
+  /* fleet card key: MZK side number; a fleet zbiorkom city's key from the vehicle id (GZM `<op>_<fleet>`: side_number is the bare fleet label) */
   const vehId = $derived(currentVeh?.id ?? trip.execId);
   const cardSide = $derived(
     isGzmTrip
-      ? vehId?.startsWith("gzm:")
-        ? vehId.slice(4)
+      ? isFleetCity(zbCity) && vehId?.startsWith(`${zbCity}:`)
+        ? vehId.slice(zbCity.length + 1)
         : null
       : isMzkTrip
         ? (currentVeh?.side_number ?? null)
         : null,
   );
-  const lineColor = $derived(operatorColor(tripOp, trip.line === "…" ? null : trip.line));
+  const tripAgency = $derived(isGzmTrip ? (trip.agency ?? lineAgency(zbCity, currentVeh?.agency, trip.line)) : undefined);
+  /* a merged city's organiser of the trip (rybnik: KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory, a gmina) */
+  const agency = $derived(isGzmTrip ? agencyStyle(zbCity, tripAgency) : null);
+  const lineColor = $derived(operatorColor(tripOp, trip.line === "…" ? null : trip.line, undefined, tripAgency));
   const mode = $derived(transitMode(tripOp, currentVeh?.vehicle_type));
   const loading = $derived(trip.status === "loading");
   const failed = $derived(trip.status === "error");
@@ -189,6 +193,8 @@
       (trip.vehicle != null && Number.isFinite(trip.vehicle.lat) && Number.isFinite(trip.vehicle.lon)),
   );
   const isLiveWithLoc = $derived(trip.isLive && hasLiveCoords);
+  /* a train no vehicle reports: the operator's per stop predictions drive the times, nothing is on the map */
+  const predicted = $derived(trip.predicted === true && !hasLiveCoords);
   /* MZK bus waiting at the first stop of a course that has not begun: OnTime's delay
      and per-stop times are a placeholder (now - scheduled start): show the schedule,
      "czeka na odjazd" and never a delay (backend/src/mzk_state.rs) */
@@ -313,9 +319,9 @@
   /* Stop announcements, GZM only (the recordings are ZTM's): `vti` is the stop being served while `isAtStop`, else
      the one being approached. Leaving the previous stop says "Następny przystanek" + `vti`; pulling into it (within
      ANNOUNCE_NEAR_M of the pole) or standing at it repeats its name alone (`stopToAnnounce`: each once per stop, so a
-     poll that leaves `vti` alone or a fix jittering across the radius stays silent). Switching on applies the same
-     rule at once (the tap is also the browser's audio unlock). Off on unmount (the sheet is keyed by trip.gen), so
-     the next trip never starts announcing on its own */
+     poll that leaves `vti` alone or a fix jittering across the radius stays silent). The switch is in the settings
+     (TopBar) and persists; switching it on applies the same rule at once. Unmount (the sheet is keyed by trip.gen)
+     only ends the announcement in flight: the next live trip announces again while the switch is on */
   const ANNOUNCE_NEAR_M = 50;
   const canAnnounce = $derived(getPageCity() === "gzm" && isLiveWithLoc && !notStarted);
   // shortcut: straight-line metres, so a stop beside an earlier part of a loop is repeated early; use stopAlong - dist_m if that bites
@@ -334,7 +340,7 @@
     const name = rawTimes[vti]?.stop_name;
     if (name) untrack(() => announceStop(name, say === "next"));
   });
-  $effect(() => () => setAnnouncer(false));
+  $effect(() => endAnnouncement);
 
   /* "Wysiadam tu": one notification when the bus stands at the stop before the chosen one or has left it.
      Page-only (needs the poll), so the screen stays on while armed; the sheet is keyed by trip.gen, a new
@@ -471,11 +477,11 @@
        delay); a zbiorkom estimate is just the bus's delay when the timeline was fetched, the poll's is fresher */
     const forecast = notStarted
       ? null
-      : isGzmTrip
+      : isGzmTrip && !CITY[zbCity].rail
         ? (headerDelay ?? t.estimate?.time_diff ?? null)
         : (t.estimate?.time_diff ?? headerDelay);
     const actual =
-      !isLiveWithLoc || notStarted || planned == null
+      !(isLiveWithLoc || predicted) || notStarted || planned == null
         ? null
         : passed
           ? (trip.arrived?.[idx] ?? null)
@@ -500,10 +506,11 @@
       actual,
       rowDiff,
       bigDiff: rowDiff != null && Math.abs(rowDiff) > 60,
-      soon: left < 3600 ? countdown(actual, now) : "",
+      soon: !t.canceled && left < 3600 ? countdown(actual, now) : "",
       coord,
-      plat: formatPlatform(t.platform, isBusStation(t.stop_name, coord)),
-      status: passed && rowDiff != null ? delayStatus(rowDiff) : "",
+      plat: formatPlatform(t.platform, isBusStation(t.stop_name, coord), coord?.rail),
+      canceled: t.canceled === true,
+      status: t.canceled ? "odwołany" : passed && rowDiff != null ? delayStatus(rowDiff) : "",
       selected,
       first: idx === 0,
       last,
@@ -511,7 +518,7 @@
       al,
       canAlert,
       /* the alight flag on every stop still ahead of a live bus (the bell row keeps its bell) */
-      canAlight: isLiveWithLoc && !notStarted && idx > vti && !(canAlert && ak),
+      canAlight: isLiveWithLoc && !notStarted && !t.canceled && idx > vti && !(canAlert && ak),
       alighting: armed && alight?.idx === idx,
     };
   }
@@ -535,7 +542,7 @@
             <Icon icon={CaretLeftIcon} />
           </IconButton>
         {/if}
-        <LineBadge line={trip.line} operator={isGzmTrip ? "GZM" : isMzkTrip ? "MZK" : "KB"} big />
+        <LineBadge line={trip.line} operator={isGzmTrip ? "GZM" : isMzkTrip ? "MZK" : "KB"} agency={tripAgency} big />
         <div class="min-w-0 flex-1 pl-0.5">
           <h2 class="truncate text-[16px] font-semibold leading-tight tracking-tight text-text">
             {loading ? "Wczytywanie…" : direction ? displayStopName(direction) : `Linia ${trip.line}`}
@@ -551,12 +558,15 @@
                 <span class="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-good" aria-hidden="true"></span>
                 Na żywo
               </span>
+            {:else if predicted}
+              <span class="shrink-0 font-medium text-good">Prognoza</span>
             {:else}
               <span class="text-text-faint">Rozkładowy</span>
             {/if}
-            {#if isLiveWithLoc && headerDelay != null}
-              <span class="font-semibold tabular-nums {delayClass(headerDelay)}">{delayTxt(headerDelay)}</span>
+            {#if (isLiveWithLoc || predicted) && headerDelay != null}
+              <span class="shrink-0 font-semibold tabular-nums {delayClass(headerDelay)}">{delayTxt(headerDelay)}</span>
             {/if}
+            {#if trip.tripName}<span class="truncate tabular-nums">{trip.tripName}</span>{/if}
             {#if trip.status === "routing"}
               <span
                 class="inline-block h-3 w-3 animate-spin rounded-full border-[1.5px] border-text-faint border-t-text align-[-1px]"
@@ -576,15 +586,6 @@
             }}
           >
             <Icon icon={CrosshairIcon} weight={following ? "fill" : "bold"} />
-          </IconButton>
-        {/if}
-        {#if canAnnounce}
-          <IconButton
-            label={announcer.current ? "Wyłącz zapowiedzi przystanków" : "Włącz zapowiedzi przystanków"}
-            pressed={announcer.current}
-            onClick={() => setAnnouncer(!announcer.current)}
-          >
-            <Icon icon={announcer.current ? SpeakerHighIcon : SpeakerSlashIcon} weight={announcer.current ? "fill" : "bold"} />
           </IconButton>
         {/if}
         {#if hasDetails}
@@ -621,17 +622,18 @@
           <div class="flex items-center gap-2 pl-3">
             <span
               class="h-2 w-2 rounded-full {isGzmTrip ? 'bg-gzm' : isMzkTrip ? 'bg-mzk' : 'bg-kb'}"
+              style:background={agency?.color}
               aria-hidden="true"
             ></span>
             <span class="flex-1 text-[12px] font-medium text-text-faint">
-              {isGzmTrip ? CITY[zbCity].name : isMzkTrip ? "MZK Bielsko-Biała" : "Komunikacja Beskidzka"}
+              {isGzmTrip ? (agency?.name ?? CITY[zbCity].name) : isMzkTrip ? "MZK Bielsko-Biała" : "Komunikacja Beskidzka"}
             </span>
             <ShareLink title={`Linia ${trip.line}${direction ? ` → ${displayStopName(direction)}` : ""}`} />
           </div>
           {#if cardSide}
             {@const side = cardSide}
             <a
-              href={`/brygady?${zbCity === "gzm" ? "city=gzm&" : ""}tabor=${encodeURIComponent(side)}`}
+              href={`/brygady?${zbCity !== "bb" ? `city=${zbCity}&` : ""}tabor=${encodeURIComponent(side)}`}
               onclick={(e) => {
                 // a modified click still opens the fleet page in a new tab
                 if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -693,6 +695,18 @@
           {trip.note}
         </p>
       {/if}
+      {#if trip.canceled}
+        <p role="status" class="mt-2.5 flex items-center gap-2 rounded-xl bg-late/10 px-3 py-2 text-[12.5px] font-medium text-late">
+          <Icon icon={WarningCircleIcon} class="shrink-0 text-[14px]" />
+          Kurs odwołany
+        </p>
+      {/if}
+      {#each trip.alerts ?? [] as text (text)}
+        <p class="mt-2.5 flex items-start gap-2 rounded-xl bg-late/10 px-3 py-2 text-[12.5px] text-late">
+          <Icon icon={WarningCircleIcon} class="mt-0.5 shrink-0 text-[14px]" />
+          Utrudnienie: {text}
+        </p>
+      {/each}
       {#if eta}
         <p class="mt-2.5 rounded-xl bg-tint/5 px-3 py-2 text-[12.5px] tabular-nums text-text-mute" aria-live="polite">
           {eta}
@@ -736,17 +750,19 @@
               >
                 <!-- time: the plan struck through above the actual one when they differ -->
                 <span class="w-12 shrink-0 self-center pl-1 text-right tabular-nums">
-                  {#if r.bigDiff}
+                  {#if r.bigDiff && !r.canceled}
                     <s class="block text-[11px] leading-tight text-text-faint">{t.departure_time}</s>
                   {/if}
                   <span
-                    class="block text-[13px] font-semibold {r.rowDiff != null
+                    class="block text-[13px] font-semibold {r.canceled
+                      ? 'text-text-faint line-through'
+                      : r.rowDiff != null
                       ? delayClass(r.rowDiff)
                       : r.passed
                         ? 'text-text-faint'
                         : 'text-text'} {r.passed && r.rowDiff != null ? 'opacity-75' : ''}"
                   >
-                    {r.actual != null ? hhmmFromSecs(r.actual) : t.departure_time}
+                    {r.actual != null && !r.canceled ? hhmmFromSecs(r.actual) : t.departure_time}
                   </span>
                 </span>
 
@@ -794,7 +810,9 @@
                 <span class="min-w-0 flex-1 self-center py-3">
                   <span class="flex min-w-0 items-center gap-1.5">
                     <span
-                      class="truncate text-[13.5px] {r.isCurrent
+                      class="truncate text-[13.5px] {r.canceled
+                        ? 'text-text-faint line-through'
+                        : r.isCurrent
                         ? 'font-semibold text-text'
                         : r.passed
                           ? 'text-text-faint'
@@ -810,7 +828,7 @@
                   </span>
                   {#if r.status || r.plat}
                     <span class="mt-0.5 block truncate text-[12px] text-text-faint"
-                      >{#if r.status}<span class={r.rowDiff != null ? delayClass(r.rowDiff) : ""}>{r.status}</span
+                      >{#if r.status}<span class={r.canceled ? "text-late" : r.rowDiff != null ? delayClass(r.rowDiff) : ""}>{r.status}</span
                         >{/if}{r.status && r.plat ? " · " : ""}{r.plat}</span
                     >
                   {/if}
