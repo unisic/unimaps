@@ -1,9 +1,9 @@
 /**
- * Vehicle data and photos from phototrans.eu for the GZM and MZK Bielsko-Biała fleet cards.
+ * Vehicle data from phototrans.eu for the GZM and MZK Bielsko-Biała fleet cards.
  * phototrans' Cloudflare refuses datacenter IPs (production got 403 on every lookup), so the server
  * never contacts it: `npm run build:phototrans` crawls the operators' current fleet from a home
  * connection into lib/phototrans.json with the parsers below, backend/src/phototrans.rs compiles
- * that file in and does the lookup, and the browser loads each thumbnail from phototrans itself.
+ * that file in and does the lookup.
  */
 import type { FleetFuelType, FleetLengthCategory } from "./shared/fleet";
 
@@ -33,8 +33,6 @@ export interface PtVehicle {
   v: number;
   /** production year */
   b: number | null;
-  /** newest photos first: [thumbnail path "<dir>/<photo id>", author, date YYYY-MM-DD or ""] */
-  p: string[][];
 }
 
 /** index key `<city>:<side number>`: "gzm:108_410", "bb:123" (leading zeros dropped) */
@@ -42,7 +40,6 @@ export const ptKey = (city: "bb" | "gzm", side: string) => `${city}:${side.repla
 
 // ---- page parsers (used by scripts/build-phototrans.ts) ----
 
-const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
 /** fleet sections of an operator page that carry passengers */
 const KINDS = new Set(["Bus", "Tram", "Trolleybus"]);
 
@@ -140,29 +137,18 @@ export function parseGroupPage(html: string): PtGroupPage {
 
 export interface PtVehiclePage {
   built: number | null;
-  photos: string[][];
   /** numbers the vehicle no longer carries: as printed, the operator, the year it dropped it */
   former: { number: string; op: number; until: number }[];
 }
 
-/** Vehicle page `15,<id>,<op>.html`: production year, the newest `max` photos and the numbers it carried before. */
-export function parseVehiclePage(html: string, max: number): PtVehiclePage {
+/** Vehicle page `15,<id>,<op>.html`: production year and the numbers it carried before. */
+export function parseVehiclePage(html: string): PtVehiclePage {
   const built = /<span class="genmed">Built<\/span><\/td><td class="row2"><span class="genmed">(\d{4})/.exec(html);
   // "Vehicle Numbers" rows: year of get, year of remove ("—" while current), "<number> / <operator link>"
   const former = [
     ...html.matchAll(/history-date">(\d{4})<\/span><\/span><\/td><td class=row2><span class=genmed><b>([^<]+?) \/ <a href="autobusy\.php\?s=24&(?:amp;)?nr=(\d+)/g),
   ].map((m) => ({ number: text(m[2]), op: Number(m[3]), until: Number(m[1]) }));
-  const photos: string[][] = [];
-  for (const block of html.split("class=rowtable>").slice(1)) {
-    if (photos.length >= max) break;
-    const img = /<img src="\/?images\/photos\/thumbnail\/(\d+\/\d+)\.jpg/.exec(block);
-    const author = /Author: <a href="16,\d+,0\.html">([^<]+)<\/a>/.exec(block);
-    if (!img || !author) continue;
-    const d = /<b>(\d{1,2}) ([a-z]+) (\d{4})<\/b>/.exec(block);
-    const month = d ? MONTHS.indexOf(d[2]) + 1 : 0;
-    photos.push([img[1], text(author[1]), d && month ? `${d[3]}-${String(month).padStart(2, "0")}-${d[1].padStart(2, "0")}` : ""]);
-  }
-  return { built: built ? Number(built[1]) : null, photos, former };
+  return { built: built ? Number(built[1]) : null, former };
 }
 
 /**
