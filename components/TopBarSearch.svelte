@@ -146,6 +146,7 @@
   import { useLines, useVehicles } from "@/components/hooks.svelte";
   import Icon from "@/components/Icon.svelte";
   import {
+    ArrowRightIcon,
     BugIcon,
     BusIcon,
     DropIcon,
@@ -162,12 +163,14 @@
     PersonSimpleWalkIcon,
     StarIcon,
     SunIcon,
+    TrainIcon,
     XCircleIcon,
     XIcon,
   } from "@/components/icon-paths";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import { geocode, HttpError } from "@/lib/client/api";
   import { CITY, getPageCity, withCity } from "@/lib/client/city";
+  import { agencyStyle, isForeignAgency, lineAgency } from "@/lib/shared/cities";
   import { favorites } from "@/lib/client/favorites";
   import { delayTxt, displayStopName, wozPlural } from "@/lib/client/format";
   import { formatDistance, haversineMeters } from "@/lib/client/geo";
@@ -198,8 +201,9 @@
   const vehicles = $derived(veh.data?.vehicles ?? []);
   const lines = $derived(linesQ.data?.lines ?? []);
   const city = getPageCity();
-  // "GZM" on the wire = any zbiorkom city; its label is the page's city
-  const opLabel = (op: keyof typeof OPERATOR_LABEL): string => (op === "GZM" ? CITY[city].name : OPERATOR_LABEL[op]);
+  // "GZM" on the wire = any zbiorkom city; its label is the page's city, or a merged city's operator
+  const opLabel = (op: keyof typeof OPERATOR_LABEL, agency?: string): string =>
+    op === "GZM" ? (agencyStyle(city, agency)?.name ?? CITY[city].name) : OPERATOR_LABEL[op];
   // the depot fleet list is MZK Bielsko-Biała's: nothing to search outside BB
   const allFleet = city !== "bb" ? [] : getAllFleetVehicles();
 
@@ -304,7 +308,7 @@
   // Live vehicles count per line
   const liveByLine = $derived.by(() => {
     const m = new Map<string, number>();
-    for (const v of vehicles) if (v.line && !v.agency) m.set(v.line, (m.get(v.line) ?? 0) + 1);
+    for (const v of vehicles) if (v.line && !isForeignAgency(city, v.agency)) m.set(v.line, (m.get(v.line) ?? 0) + 1);
     return m;
   });
 
@@ -645,7 +649,7 @@
 {/snippet}
 
 <!-- The map's stop marker in miniature: disc for a stop, rounded square for a station, operator colour. -->
-{#snippet stopGlyph(operator: "KB" | "MZK" | "GZM" | "BOTH", station: boolean)}
+{#snippet stopGlyph(operator: "KB" | "MZK" | "GZM" | "BOTH", station: boolean, rail = false, agency?: string)}
   {@const fill =
     operator === "BOTH"
       ? "bg-[linear-gradient(90deg,var(--color-kb)_50%,var(--color-mzk)_50%)]"
@@ -656,11 +660,12 @@
           : "bg-kb"}
   <span class="grid h-7 w-9 shrink-0 place-items-center" aria-hidden="true">
     <span
+      style:background={operator === "GZM" ? agencyStyle(city, agency)?.color : undefined}
       class="grid place-items-center text-white {fill} {station
         ? 'h-[22px] w-[22px] rounded-[7px] text-[14px]'
         : 'h-[20px] w-[20px] rounded-full text-[12px]'}"
     >
-      <Icon icon={BusIcon} weight="fill" />
+      <Icon icon={rail ? TrainIcon : BusIcon} weight="fill" />
     </span>
   </span>
 {/snippet}
@@ -762,9 +767,9 @@
                       : 'text-text-mute hover:bg-tint/6'}"
                   >
                     {#if it.kind === "stop"}
-                      {@render stopGlyph(it.s.operator ?? "KB", !!it.s.isStation)}
+                      {@render stopGlyph(it.s.operator ?? "KB", !!it.s.isStation || !!it.s.rail, it.s.rail, it.s.agency)}
                       <span class="flex min-w-0 flex-1 items-baseline gap-1.5">
-                        <span class="sr-only">{`${opLabel(it.s.operator ?? "KB")}: `}</span>
+                        <span class="sr-only">{`${opLabel(it.s.operator ?? "KB", it.s.agency)}: `}</span>
                         <span class="truncate font-medium text-text">{displayStopName(it.s.name)}</span>
                         {#if it.s.symbol}
                           <span class="shrink-0 text-[11.5px] tabular-nums text-text-faint">{it.s.symbol}</span>
@@ -779,23 +784,26 @@
                         </span>
                       {/if}
                     {:else if it.kind === "line"}
-                      <LineBadge line={it.l.name} operator={it.l.operator} />
+                      <LineBadge line={it.l.name} operator={it.l.operator} agency={it.l.agency} />
                       <span class="min-w-0 flex-1">
-                        <span class="block truncate font-medium text-text">
-                          {it.l.terminus ? `→ ${displayStopName(it.l.terminus)}` : `Linia ${it.l.name}`}
+                        <span class="flex items-center gap-1 font-medium text-text">
+                          {#if it.l.terminus}<Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" /><span class="sr-only">kierunek</span>{/if}
+                          <span class="truncate">{it.l.terminus ? displayStopName(it.l.terminus) : `Linia ${it.l.name}`}</span>
                         </span>
                         <span class="mt-0.5 block truncate text-[11.5px] tabular-nums text-text-faint">
-                          {opLabel(it.l.operator || "KB")} · {it.live > 0
+                          {opLabel(it.l.operator || "KB", it.l.agency)} · {it.live > 0
                             ? `${it.live} ${wozPlural(it.live)} na trasie`
                             : "brak wozów na trasie"}
                         </span>
                       </span>
                     {:else if it.kind === "veh"}
-                      <LineBadge line={it.v.line || "?"} operator={it.v.operator} />
+                      <LineBadge line={it.v.line || "?"} operator={it.v.operator} agency={lineAgency(city, it.v.agency, it.v.line)} />
                       <span class="min-w-0 flex-1">
                         <span class="flex items-baseline gap-1.5">
                           <span class="truncate font-medium text-text">
-                            {it.v.headsign ? `→ ${displayStopName(it.v.headsign)}` : `Linia ${it.v.line || "?"}`}
+                            <!-- inline, not a flex item: this line sits on its row's text baseline -->
+                            {#if it.v.headsign}<Icon icon={ArrowRightIcon} size="0.88em" class="inline-block align-[-0.1em]" /><span class="sr-only">kierunek</span>{/if}
+                            {it.v.headsign ? displayStopName(it.v.headsign) : `Linia ${it.v.line || "?"}`}
                           </span>
                           {#if it.v.side_number}
                             <span class="shrink-0 text-[11.5px] font-medium tabular-nums text-text-mute">
@@ -811,7 +819,7 @@
                             aria-hidden="true"
                           ></span>
                           <span class="truncate">
-                            {opLabel(it.v.operator || "KB")} · {it.v.not_started
+                            {opLabel(it.v.operator || "KB", lineAgency(city, it.v.agency, it.v.line))} · {it.v.not_started
                               ? "czeka na odjazd"
                               : `na żywo${it.v.delay != null ? ` · ${delayTxt(it.v.delay)}` : ""}`}{it.v.model
                               ? ` · ${it.v.model}`
