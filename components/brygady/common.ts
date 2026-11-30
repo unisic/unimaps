@@ -1,12 +1,16 @@
+import { CITY } from "@/lib/client/city";
 import type { FleetCity } from "@/lib/client/fleet";
+import { agencyOfCompany, agencyStyle, sideAgency } from "@/lib/shared/cities";
 import type { DelayClass, FleetFuelType, FleetLengthCategory, VehicleFeatures } from "@/lib/shared/fleet";
 
-/** Brand and wording of each city's fleet: MZK runs buses only, GZM buses, trams and trolleybuses. */
+/** Brand and wording of each city's fleet: MZK runs buses only, GZM buses, trams and trolleybuses.
+ *  `operator` is the wire dialect ("GZM" = every zbiorkom city), `tab` the phone label of the header's city switch. */
 export const FLEET_CITY = {
   bb: {
     operator: "MZK",
     name: "MZK Bielsko-Biała",
     short: "MZK",
+    tab: "BB",
     veh: "autobus",
     vehGen: "autobusu",
     vehs: "autobusy",
@@ -18,6 +22,7 @@ export const FLEET_CITY = {
     operator: "GZM",
     name: "Metropolia GZM",
     short: "GZM",
+    tab: "GZM",
     veh: "pojazd",
     vehGen: "pojazdu",
     vehs: "pojazdy",
@@ -25,7 +30,27 @@ export const FLEET_CITY = {
     vehsGen: "pojazdów",
     distSource: "z rozkładu GZM",
   },
+  rybnik: {
+    operator: "GZM",
+    name: CITY.rybnik.name,
+    short: "KM Rybnik i MZK Jastrzębie",
+    tab: "Rybnik",
+    veh: "autobus",
+    vehGen: "autobusu",
+    vehs: "autobusy",
+    Vehs: "Autobusy",
+    vehsGen: "autobusów",
+    distSource: "z rozkładu",
+  },
 } as const satisfies Record<FleetCity, { operator: "MZK" | "GZM" } & Record<string, string>>;
+
+/** A vehicle's accent stripe: its merged city's agency (by company, else by side number), else the city's brand. */
+export function accentOf(city: FleetCity, company?: string | null, side?: string): string {
+  const agency = agencyOfCompany(city, company) ?? (side ? sideAgency(city, side) : undefined);
+  const color = agencyStyle(city, agency)?.color;
+  if (color) return color;
+  return city === "bb" ? "var(--color-mzk)" : city === "gzm" ? "var(--color-gzm)" : "var(--color-primary)";
+}
 
 /* ── punctuality palette (charts) ────────────────────────────────────────────
  * Diverging around a neutral midpoint, following the map's semantics (cyan = early,
@@ -68,6 +93,11 @@ export const DELAY_TEXT: Record<DelayClass, string> = {
 /** the full-width toggle under a list cut to its head ("Pokaż wcześniejsze kursy (12)") */
 export const MORE_BUTTON =
   "mt-3 min-h-12 w-full rounded-[14px] border border-hairline bg-surface-2 text-center text-[13.5px] font-semibold text-primary transition-colors hover:bg-tint/5";
+
+/* surfaces and text buttons the gallery and the statistics tab share */
+export const LIST = "flex flex-col overflow-hidden rounded-2xl border border-hairline bg-surface";
+export const PILL = "min-h-10 rounded-full bg-surface-3 px-4 text-[13px] font-semibold text-text hover:bg-tint/12";
+export const LINK = "min-h-9 rounded-lg px-2 text-[13px] font-medium text-primary hover:bg-primary-dim";
 
 export const SERIES_FILL = "#7a6be8";
 export const TRACK_FILL = "var(--color-surface-3)";
@@ -134,18 +164,18 @@ export function pluralPl(n: number, one: string, few: string, many: string): str
   return d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many;
 }
 
-/* GZM has no static fleet list: its totalFleet counts the vehicles seen since the day's rollover */
+/* a zbiorkom city has no static fleet list: its totalFleet counts the vehicles seen since the day's rollover */
 
 /** "152 pojazdy MZK", "838 pojazdów GZM widzianych dziś" */
 export function fleetCount(city: FleetCity, n: number): string {
-  const seen = city === "gzm" ? ` ${pluralPl(n, "widziany", "widziane", "widzianych")} dziś` : "";
+  const seen = city !== "bb" ? ` ${pluralPl(n, "widziany", "widziane", "widzianych")} dziś` : "";
   return `${fmtInt(n)} ${pluralPl(n, "pojazd", "pojazdy", "pojazdów")} ${FLEET_CITY[city].short}${seen}`;
 }
 
 /** the genitive after "z": "151 pojazdów", "838 pojazdów widzianych dziś" */
 export function fleetOf(city: FleetCity, n: number): string {
   const one = n === 1;
-  const seen = city === "gzm" ? (one ? " widzianego dziś" : " widzianych dziś") : "";
+  const seen = city !== "bb" ? (one ? " widzianego dziś" : " widzianych dziś") : "";
   return `${fmtInt(n)} ${one ? "pojazdu" : "pojazdów"}${seen}`;
 }
 

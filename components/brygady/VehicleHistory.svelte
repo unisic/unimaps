@@ -1,9 +1,12 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
 
+  import Icon from "@/components/Icon.svelte";
+  import { ArrowRightIcon } from "@/components/icon-paths";
   import LineBadge from "@/components/ui/LineBadge.svelte";
-  import { cityOfSide, isNotFound } from "@/lib/client/fleet";
+  import { isNotFound, type FleetCity } from "@/lib/client/fleet";
   import { useVehicleHistory } from "@/lib/client/fleet.svelte";
+  import { lineAgency } from "@/lib/shared/cities";
   import { compareLineNames, type FleetHistoryDay, type FleetVehicleDetail } from "@/lib/shared/fleet";
 
   import Block from "./Block.svelte";
@@ -22,13 +25,22 @@
    *  `tile` is the card's own figure tile (label, value, note). */
   let {
     side,
+    city,
     operator,
+    agency,
     tile,
-  }: { side: string; operator: FleetVehicleDetail["operator"]; tile: Snippet<[label: string, value: string, note: string]> } = $props();
+  }: {
+    side: string;
+    city: FleetCity;
+    operator: FleetVehicleDetail["operator"];
+    /** a merged city's zbiorkom agency of the vehicle (`sideAgency`): its line badges take each line's organiser */
+    agency?: string;
+    tile: Snippet<[label: string, value: string, note: string]>;
+  } = $props();
 
   const uid = $props.id();
   // svelte-ignore state_referenced_locally
-  const history = useVehicleHistory(() => side, cityOfSide(side));
+  const history = useVehicleHistory(() => side, city);
   const days = $derived(history.data?.days ?? []);
   let open = $state.raw<ReadonlySet<string>>(new Set());
   let allDays = $state(false);
@@ -87,7 +99,7 @@
     <ul class="flex flex-col gap-2">
       {#each lineCounts.slice(0, LINES_HEAD) as [line, n] (line)}
         <li class="grid grid-cols-[3.25rem_minmax(0,1fr)_4.75rem] items-center gap-2.5">
-          <span><LineBadge {line} {operator} /></span>
+          <span><LineBadge {line} {operator} {city} agency={lineAgency(city, agency, line)} /></span>
           <span aria-hidden="true" class="h-2.5 overflow-hidden rounded-full bg-surface-3">
             <span class="block h-full rounded-full" style:width="{(n / lineCounts[0][1]) * 100}%" style:background={SERIES_FILL}></span>
           </span>
@@ -160,9 +172,9 @@
                 <li class="flex min-h-10 items-center gap-3 px-1 py-1.5">
                   <!-- as in the road card: on a phone the time leads the second line -->
                   <span class="hidden w-[5.5rem] shrink-0 text-[12.5px] text-text-mute tabular-nums sm:block">{time}</span>
-                  <LineBadge line={c.lineName} {operator} />
+                  <LineBadge line={c.lineName} {operator} {city} agency={lineAgency(city, agency, c.lineName)} />
                   <span class="min-w-0 flex-1">
-                    <span class="line-clamp-2 text-[13px] text-text">{c.firstStopName} → {c.lastStopName}</span>
+                    <span class="line-clamp-2 text-[13px] text-text">{c.firstStopName} <Icon icon={ArrowRightIcon} size="0.88em" class="inline-block align-[-0.1em]" /><span class="sr-only">do</span> {c.lastStopName}</span>
                     <span class="block truncate text-[11.5px] text-text-faint tabular-nums">
                       <span class="text-text-mute sm:hidden">{time}{extra ? ", " : ""}</span>{extra}
                     </span>
