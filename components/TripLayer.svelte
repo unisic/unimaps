@@ -4,6 +4,8 @@
 
   import { el, KeyedLayers, ROUTE_CASING, routeLine, routeStop } from "@/components/leafletLayers";
   import { getTrafficSpeed } from "@/lib/client/api";
+  import { getPageCity } from "@/lib/client/city";
+  import { lineAgency } from "@/lib/shared/cities";
   import { displayStopName, formatPlatform, isBusStation, isMzk, operatorColor, transitMode, withoutRequestTail } from "@/lib/client/format";
   import { makeVehicleIcon } from "@/lib/client/leafletIcons";
   import { prefersReducedMotion } from "@/lib/client/motion";
@@ -53,7 +55,8 @@
 
   const tripOp = $derived(trip?.operator ?? lastLive?.operator ?? vehMeta?.operator);
   const isMzkTrip = $derived(isMzk(tripOp, trip?.line));
-  const lineColor = $derived(trip ? operatorColor(tripOp, trip.line === "…" ? null : trip.line) : "");
+  const tripAgency = $derived(trip?.agency ?? lineAgency(getPageCity(), lastLive?.agency ?? vehMeta?.agency, trip?.line));
+  const lineColor = $derived(trip ? operatorColor(tripOp, trip.line === "…" ? null : trip.line, getPageCity(), tripAgency) : "");
   const op = $derived<"KB" | "MZK" | "GZM">(tripOp === "GZM" ? "GZM" : isMzkTrip ? "MZK" : "KB");
 
   /* The tracked bus marker. A live fleet vehicle: an animator view bound to
@@ -77,7 +80,7 @@
   const sched = $derived(lastLive?.scheduled === true);
   const mode = $derived(transitMode(op, (lastLive ?? vehMeta)?.vehicle_type));
   const iconKey = $derived(
-    iconLine === null ? null : `${iconLine}|${lineColor}|${op}|${mode}|${iconHeading ? 1 : 0}|${sched ? 1 : 0}`,
+    iconLine === null ? null : `${iconLine}|${lineColor}|${op}|${tripAgency ?? ""}|${mode}|${iconHeading ? 1 : 0}|${sched ? 1 : 0}`,
   );
   const staticLat = $derived(trip?.vehicle?.lat ?? (trip?.isLive && vehMeta ? vehMeta.lat : null));
   const staticLon = $derived(trip?.vehicle?.lon ?? (trip?.isLive && vehMeta ? vehMeta.lon : null));
@@ -134,14 +137,14 @@
     let cur = tracked;
     if (!cur) {
       const marker = L.marker(pos, {
-        icon: makeVehicleIcon(iconLine, lineColor, heading, op, mode, sched),
+        icon: makeVehicleIcon(iconLine, lineColor, heading, op, mode, sched, tripAgency),
         pane: BUS_PANE,
         keyboard: false,
       }).addTo(map);
       cur = { marker, key: iconKey };
       tracked = cur;
     } else if (cur.key !== iconKey) {
-      cur.marker.setIcon(makeVehicleIcon(iconLine, lineColor, heading, op, mode, sched));
+      cur.marker.setIcon(makeVehicleIcon(iconLine, lineColor, heading, op, mode, sched, tripAgency));
       cur.key = iconKey;
       anim.refreshViewDom(TRACKED);
     }
@@ -185,7 +188,7 @@
   });
 
   /* the live road speed at the tracked bus (TomTom via /api/traffic) caps its dead reckoning in a jam: asked for this
-     one bus only, again after 500 m or 2 min, so the free tier lasts; a tram's or metro's track has no car traffic */
+     one bus only, again after 500 m or 2 min, so the free tier lasts; a tram's, metro's or train's track has no car traffic */
   $effect(() => {
     const anim = animator;
     const id = trackId;
@@ -301,7 +304,7 @@
       const center = stopAt[i];
       const style: L.CircleMarkerOptions = selected ? { ...routeStop("#ffd54a"), radius: 8 } : routeStop(color);
       const tip = () => {
-        const platform = formatPlatform(t.platform, isBusStation(t.stop_name, s));
+        const platform = formatPlatform(t.platform, isBusStation(t.stop_name, s), s.rail);
         return el("span", "", `${displayStopName(t.stop_name)} · ${t.departure_time}${platform ? ` (${platform})` : ""}`);
       };
       const key = `${gen}-${t.index}-${s.id}`;
