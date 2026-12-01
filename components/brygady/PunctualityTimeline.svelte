@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Segmented from "@/components/ui/Segmented.svelte";
   import type { DelayClass, FleetTimelinePoint } from "@/lib/shared/fleet";
 
   import { AXIS, GRID, hourStep, measured, niceCeil, TICK_TEXT, WAITING_HATCH } from "./charts";
@@ -13,6 +14,10 @@
 
   const TL_H = 230;
   const TL_M = { l: 36, r: 10, t: 12, b: 24 };
+  const MODES: Array<{ id: TimelineMode; label: string }> = [
+    { id: "count", label: "Liczba pojazdów" },
+    { id: "share", label: "Udział %" },
+  ];
 
   let {
     points,
@@ -180,17 +185,8 @@
 <div>
   <div class="mb-3 flex flex-wrap items-center justify-between gap-3">
     <DelayLegend />
-    <div role="group" aria-label="Skala wykresu" class="flex rounded-lg bg-surface-2 p-0.5 text-[12px] font-medium">
-      {#each [["count", "Liczba pojazdów"], ["share", "Udział %"]] as const as [m, label] (m)}
-        <button
-          type="button"
-          aria-pressed={mode === m}
-          onclick={() => (mode = m)}
-          class="min-h-8 rounded-md px-2.5 transition-colors {mode === m ? 'bg-surface-3 text-text' : 'text-text-mute hover:text-text'}"
-        >
-          {label}
-        </button>
-      {/each}
+    <div class="w-64 max-w-full">
+      <Segmented label="Skala wykresu" value={mode} options={MODES} onChange={(m) => (mode = m)} />
     </div>
   </div>
 

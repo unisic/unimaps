@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { alertAction, alertUntil, tripAlertKey, type Alert } from "../lib/client/alerts";
+import { alertAction, alertUntil, fleetWatches, forgetFleetWatch, tripAlertKey, type Alert } from "../lib/client/alerts";
 import type { DepartureRow } from "../lib/client/types";
 
 const NOW = 1_800_000_000;
@@ -66,5 +66,25 @@ describe("tripAlertKey", () => {
     assert.equal(tripAlertKey("6408:739915:0", 2), "6408:739915:0#2");
     assert.equal(tripAlertKey("mzk:5088713:233", 14), "mzk:5088713#14");
     assert.equal(tripAlertKey("mzk:5088713:", 0), "mzk:5088713#0");
+  });
+});
+
+describe("fleet watches", () => {
+  it("keep a rybnik side apart from the same GZM side", () => {
+    const later = Date.now() + 3_600_000;
+    const store = new Map([["kb:fleetWatch", JSON.stringify({ "3_12": later, "123": later, "rybnik:3_12": later, "rybnik:3_JASTRZEBIE_7": later, "rybnik:9": 1 })]]);
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) } },
+    });
+    try {
+      assert.deepEqual([...fleetWatches("gzm")].sort(), ["123", "3_12"]);
+      assert.deepEqual([...fleetWatches("rybnik")], ["3_12", "3_JASTRZEBIE_7"]);
+      forgetFleetWatch("3_12", "rybnik");
+      assert.deepEqual([...fleetWatches("rybnik")], ["3_JASTRZEBIE_7"]);
+      assert.deepEqual([...fleetWatches("gzm")].sort(), ["123", "3_12"]);
+    } finally {
+      Reflect.deleteProperty(globalThis, "window");
+    }
   });
 });

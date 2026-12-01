@@ -67,7 +67,7 @@ Independent project, not affiliated with any operator.
 - Metropolia GZM: ZTM / Metropolia GZM (CC BY), plus SDIP
 - Other cities: each operator's GTFS and vehicle positions, via zbiorkom
 - Map: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, tiles by [OpenFreeMap](https://openfreemap.org); routing: [OSRM](https://project-osrm.org); address search: [Photon](https://photon.komoot.io)
-- Vehicle photos: [phototrans.eu](https://phototrans.eu), each credited to its author
+- Vehicle specs: [phototrans.eu](https://phototrans.eu)
 
 What the app keeps about you: `/prywatnosc` (Polish).
 

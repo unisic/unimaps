@@ -3,12 +3,13 @@
  * each one stop list merged from all of its patterns (the busiest is the trunk, the others' own stops are branch
  * rows), every course's departure at each row, and the line's live vehicles placed between the rows.
  */
+import { isForeignAgency, zbCityOf } from "../shared/cities";
 import type { LineInfo, LineVariant, Vehicle } from "./types";
 
 /** A live vehicle of `line` (BB: the operator decides, the same number may exist at KB and MZK; another
  *  operator's vehicle in a zbiorkom city carries `agency` and its own numbering). */
 export function onLine(v: Vehicle, line: Pick<LineInfo, "name" | "operator">): boolean {
-  return !v.agency && v.line === line.name && (v.operator === "MZK") === (line.operator === "MZK");
+  return !isForeignAgency(zbCityOf(v.id) ?? "", v.agency) && v.line === line.name && (v.operator === "MZK") === (line.operator === "MZK");
 }
 
 export interface LineRow {
@@ -29,6 +30,36 @@ export interface LineDirection {
   rows: LineRow[];
   /** per entry of `variants`, its stop index -> row index */
   rowOf: number[][];
+}
+
+/** A direction as the map draws it: the trunk's shape through every row, the other patterns dashed where they leave it. */
+export interface LinePattern {
+  headsign: string;
+  shape?: string | null;
+  stops: LineRow[];
+  branches: LineVariant[];
+}
+
+/** A pattern's runs of stops off the trunk, each with the trunk stop on either side it leaves and rejoins at (a run at
+ *  the pattern's end has one); stops without coordinates skipped. */
+export function offTrunkRuns(v: LineVariant, trunk: ReadonlySet<string>): [number, number][][] {
+  const out: [number, number][][] = [];
+  let run: [number, number][] = [];
+  let prev: [number, number] | null = null;
+  for (const s of v.stops) {
+    if (s.lat == null || s.lon == null) continue;
+    const p: [number, number] = [s.lat, s.lon];
+    if (trunk.has(s.id)) {
+      if (run.length) out.push([...run, p]);
+      run = [];
+      prev = p;
+    } else {
+      if (!run.length && prev) run.push(prev);
+      run.push(p);
+    }
+  }
+  if (run.length >= 2) out.push(run);
+  return out;
 }
 
 /** Net count of consecutive shared stops `v` passes in `m`'s order (+) or against it (-). */

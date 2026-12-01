@@ -4,8 +4,54 @@
     "agency": "ZTM / Metropolia GZM",
     "center": [50.2615, 19.0273],
     "zoom": 11,
-    "stopMinZoom": 15,
-    "color": "#a16207"
+    "color": "#a16207",
+    "fleet": true,
+    "news": "Komunikaty ZTM (transportgzm.pl)"
+  },
+  "ks": {
+    "name": "Koleje Śląskie",
+    "agency": "Koleje Śląskie",
+    "center": [50.2576, 19.0174],
+    "zoom": 9,
+    "color": "#9c6e01",
+    "lineColors": {
+      "KŚ": "#00658b",
+      "S1": "#bf0017",
+      "S3": "#a5316e",
+      "S4": "#9a4600",
+      "S5": "#7c5800",
+      "S6": "#006e2d",
+      "S7": "#00629e",
+      "S8": "#4c57a9",
+      "S9": "#b02d28",
+      "S13": "#006c45",
+      "S17": "#775a00",
+      "S18": "#b80068",
+      "S31": "#4c57a9",
+      "S34": "#0061a4",
+      "S51": "#7c5800",
+      "S62": "#006e2d",
+      "S71": "#00629e",
+      "S72": "#943993",
+      "S74": "#ba0059",
+      "S75": "#934b00",
+      "S76": "#934b00",
+      "S77": "#934b00",
+      "S78": "#00677d",
+      "S82": "#00658f",
+      "ZKA S1": "#c10000",
+      "ZKA S4": "#9b4500",
+      "ZKA S5": "#7c5800",
+      "ZKA S6": "#006f00",
+      "ZKA S7": "#0060a9",
+      "ZKA S61": "#0f6d34",
+      "ZKA S71": "#0060a9",
+      "ZKA S72": "#a1229f",
+      "ZKA S75": "#006874"
+    },
+    "zb": { "city": "pkp", "agency": "KS" },
+    "rail": true,
+    "fleet": true
   },
   "bialystok": {
     "name": "Białystok",
@@ -230,10 +276,20 @@
     "color": "#e5281b"
   },
   "rybnik": {
-    "name": "Rybnik",
-    "agency": "Komunikacja Miejska Rybnik",
-    "center": [50.1003, 18.5413],
-    "zoom": 12
+    "name": "Rybnik i Jastrzębie-Zdrój",
+    "agency": "KM Rybnik / MZK Jastrzębie-Zdrój",
+    "center": [50.04, 18.58],
+    "zoom": 11,
+    "color": "#205fa6",
+    "agencies": {
+      "default": { "name": "KM Rybnik", "color": "#205fa6", "logo": "/km-rybnik-logo.svg", "feed": true },
+      "JASTRZEBIE": { "name": "MZK Jastrzębie-Zdrój", "color": "#108745", "logo": "/mzk-jastrzebie-logo.svg", "feed": true },
+      "BKM": { "name": "BKM Żory", "color": "#d7261f", "logo": "/bkm-zory-logo.svg" },
+      "PAWLOWICE": { "name": "Komunikacja gminna Pawłowice", "color": "#007db5", "logo": "/pawlowice-logo.svg" },
+      "SWIERKLANY": { "name": "Komunikacja gminna Świerklany", "color": "#7c7a0a", "logo": "/swierklany-logo.svg" }
+    },
+    "fleet": true,
+    "news": "Komunikaty KM Rybnik i MZK Jastrzębie-Zdrój"
   },
   "rzeszow": {
     "name": "Rzeszów",
@@ -326,7 +382,6 @@
     "agency": "Warszawski Transport Publiczny",
     "center": [52.2077, 21.0251],
     "zoom": 10,
-    "stopMinZoom": 15,
     "color": "#eb131c",
     "lineColors": {
       "M1": "#4048e1",

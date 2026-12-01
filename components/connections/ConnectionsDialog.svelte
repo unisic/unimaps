@@ -39,6 +39,7 @@
     { type: "0", mode: "tram", label: "tramwaj" },
     { type: "11", mode: "trolleybus", label: "trolejbus" },
     { type: "1", mode: "metro", label: "metro" },
+    { type: "2", mode: "train", label: "pociąg" },
   ];
   /** "Pomiń" chips: avoided lines first, then the last answer's in line order (a new answer keeps the row still) */
   const AVOID_CHIPS = 10;
@@ -54,8 +55,14 @@
   // RFC 5870 geo URI; 4 decimals (~11 m) keep the server's memo warm and the trace coarse
   const geoParam = (p: GeoPoint) => `geo:${p.lat.toFixed(4)},${p.lon.toFixed(4)}`;
   /* a GPS point moves with the rider: only a stop or a named point is worth saving */
-  const asPlace = (stop: Stop | null, geo: GeoOrigin): Place | null =>
-    geo ? (geo !== "pending" && geo.label ? { lat: geo.lat, lon: geo.lon, label: geo.label } : null) : stop ? { designator: stop.designator } : null;
+  const asPlace = (stop: Stop | null, geo: GeoOrigin, foreignName?: string): Place | null =>
+    geo
+      ? geo !== "pending" && geo.label
+        ? { lat: geo.lat, lon: geo.lon, label: geo.label }
+        : null
+      : stop
+        ? { designator: stop.designator, ...(foreignName ? { name: foreignName } : {}) }
+        : null;
 
   const PLACE_SLOTS = [
     { slot: "home", label: "Dom", icon: HouseIcon },
@@ -114,6 +121,7 @@
   import { useLines, useNow } from "@/components/hooks.svelte";
   import Icon from "@/components/Icon.svelte";
   import {
+    ArrowRightIcon,
     ArrowsClockwiseIcon,
     ArrowsDownUpIcon,
     BusIcon,
@@ -125,6 +133,7 @@
     MapPinIcon,
     PathIcon,
     ShieldCheckIcon,
+    TrainIcon,
     SlidersHorizontalIcon,
     XIcon,
   } from "@/components/icon-paths";
@@ -136,7 +145,7 @@
   import Segmented from "@/components/ui/Segmented.svelte";
   import StarIcon from "@/components/ui/StarIcon.svelte";
   import { geocode, getConnections, HttpError, isWarming, type GeoHit } from "@/lib/client/api";
-  import { CITY, getPageCity, GZM_LOADING } from "@/lib/client/city";
+  import { CITY, cityOfId, getPageCity, GZM_LOADING, inRegion, type City } from "@/lib/client/city";
   import { favorites } from "@/lib/client/favorites";
   import {
     addMinutesToHHMM,
@@ -150,8 +159,8 @@
   } from "@/lib/client/format";
   import { formatDistance, haversineMeters, nearestStops } from "@/lib/client/geo";
   import { hasRoute, placesOf, pushRecent, setPlace, toggleRoute, type SavedRoute } from "@/lib/client/places";
+  import { loadRegionStops, regionStopsNow, stopEntries, stopLabelIn, suggestStops, type StopEntry, type StopSuggestion } from "@/lib/client/regionStops";
   import { indexVehicles, legVehicle, transferAtRisk } from "@/lib/client/vehicleIndex";
-  import { gzmStopKey } from "@/lib/shared/gzm-stop-key";
 
   let {
     onClose,
@@ -228,9 +237,13 @@
   /* "warming": the server is still loading the GZM data (503) */
   let connErr = $state<false | "error" | "warming" | "busy">(false);
   const city = getPageCity();
+  /* one search over Bielsko-Biała, GZM and Koleje Śląskie: endpoints and legs of the other two networks too */
+  const region = inRegion(city);
   const lineData = useLines();
   const modes = $derived.by(() => {
-    const types = new Set(city === "bb" ? [] : (lineData.data?.lines ?? []).map((l) => l.type ?? "3"));
+    // the region's networks run everything but a metro, whatever the page's own lines are
+    if (region) return MODES.filter((m) => m.mode !== "metro");
+    const types = new Set((lineData.data?.lines ?? []).map((l) => l.type ?? "3"));
     return MODES.filter((m) => types.has(m.type));
   });
   let searchTick = $state(0);
@@ -268,13 +281,20 @@
   /* GTFS cities name every pole ("Katowice Dworzec 01" .. "10", "Centrum 02"): the search lists the stop once
      and the router (poles grouped by the same key in its index) departs from any of them; each result names
      the pole it leaves from. Names without a pole suffix (Łódź "… 0298") stay as they are. */
-  const stopLabel = (name: string) => (city !== "bb" ? gzmStopKey(name) : name);
+  const stopCity = (s: Stop): City => (region ? cityOfId(s.id) : city);
+  const stopLabel = (s: Stop) => stopLabelIn(s.name, stopCity(s));
+  const foreignName = (s: Stop | null) => (s && stopCity(s) !== city ? stopLabel(s) : undefined);
 
+  /* the other networks' stops (region pages): what the session has loaded, the rest lands after this opening's fetch */
+  // svelte-ignore state_referenced_locally
+  let foreign = $state.raw<StopEntry[]>(region ? regionStopsNow(city) : []);
   // Pre-normalized stop lookup index
-  const stopIndex = $derived(stops.map((s) => ({ s, n: normalizeText(s.name), k: normalizeText(stopLabel(s.name)) })));
+  const ownIndex = $derived(stopEntries(stops, city));
+  const stopIndex = $derived(foreign.length ? [...ownIndex, ...foreign] : ownIndex);
+  const allStops = $derived(foreign.length ? stopIndex.map((e) => e.s) : stops);
   const byDesig = $derived.by(() => {
     const m = new Map<string, Stop>();
-    for (const s of stops) m.set(s.designator, s);
+    for (const { s } of stopIndex) m.set(s.designator, s);
     return m;
   });
 
@@ -288,7 +308,13 @@
       }
     };
     document.addEventListener("keydown", onKey);
+    let open = true;
+    if (region)
+      void loadRegionStops(city).then((list) => {
+        if (open && list.length !== foreign.length) foreign = list;
+      });
     return () => {
+      open = false;
       document.removeEventListener("keydown", onKey);
       onPreviewConnection?.(null);
       last = {
@@ -384,7 +410,7 @@
       } catch (err) {
         if (!cancelled && !ac.signal.aborted) {
           // 429: the server's search budget (or this client's share) is spent for a few seconds
-          connErr = city !== "bb" && isWarming(err) ? "warming" : err instanceof HttpError && err.status === 429 ? "busy" : "error";
+          connErr = (region || city !== "bb") && isWarming(err) ? "warming" : err instanceof HttpError && err.status === 429 ? "busy" : "error";
         }
       }
     })();
@@ -420,7 +446,7 @@
 
   function handlePickStop(s: Stop, target: "from" | "to") {
     if (assign) {
-      setPlace(city, assign, { designator: s.designator });
+      setPlace(city, assign, { designator: s.designator, ...(foreignName(s) ? { name: foreignName(s) } : {}) });
       assign = null;
     }
     if (target === "from") {
@@ -477,8 +503,11 @@
   }
 
   const placeStop = (p: Place): Stop | null => ("designator" in p ? (byDesig.get(p.designator) ?? null) : null);
-  const placeName = (p: Place) =>
-    "designator" in p ? displayStopName(stopLabel(byDesig.get(p.designator)?.name ?? "")) : p.label;
+  function placeName(p: Place): string {
+    if (!("designator" in p)) return p.label;
+    const s = byDesig.get(p.designator);
+    return displayStopName(s ? stopLabel(s) : (p.name ?? ""));
+  }
   function applyPlace(p: Place, target: "from" | "to", name: string) {
     if (!("designator" in p)) {
       const pt = { lat: p.lat, lon: p.lon, label: name };
@@ -501,19 +530,19 @@
     connections = null;
     connErr = false;
   }
-  const curFrom = $derived(asPlace(fromStop, fromGeo));
-  const curTo = $derived(asPlace(toStop, toGeo));
+  const curFrom = $derived(asPlace(fromStop, fromGeo, foreignName(fromStop)));
+  const curTo = $derived(asPlace(toStop, toGeo, foreignName(toStop)));
   const curRoute: SavedRoute | null = $derived(curFrom && curTo ? { from: curFrom, to: curTo } : null);
   const quickRoutes = $derived.by(() => {
-    const list: { key: string; from: Place; to: Place; label: string; fromName: string; toName: string }[] = [];
+    const list: { key: string; from: Place; to: Place; fromName: string; toName: string }[] = [];
     if (places.home && places.work) {
-      list.push({ key: "hw", from: places.home, to: places.work, label: "Dom → Praca", fromName: "Dom", toName: "Praca" });
-      list.push({ key: "wh", from: places.work, to: places.home, label: "Praca → Dom", fromName: "Praca", toName: "Dom" });
+      list.push({ key: "hw", from: places.home, to: places.work, fromName: "Dom", toName: "Praca" });
+      list.push({ key: "wh", from: places.work, to: places.home, fromName: "Praca", toName: "Dom" });
     }
     for (const r of places.routes) {
       const fromName = placeName(r.from);
       const toName = placeName(r.to);
-      list.push({ key: JSON.stringify(r), from: r.from, to: r.to, label: `${fromName} → ${toName}`, fromName, toName });
+      list.push({ key: JSON.stringify(r), from: r.from, to: r.to, fromName, toName });
     }
     return list;
   });
@@ -524,7 +553,7 @@
       .map((r) => {
         const fromName = placeName(r.from);
         const toName = placeName(r.to);
-        return { key: JSON.stringify(r), from: r.from, to: r.to, label: `${fromName} → ${toName}`, fromName, toName };
+        return { key: JSON.stringify(r), from: r.from, to: r.to, fromName, toName };
       })
       .filter((q) => !saved.has(q.key));
   });
@@ -705,62 +734,26 @@
     const favSet = favorites.favSet;
 
     if (!q) {
-      const list: Array<{ s: Stop; label: string; fav: boolean; dist: number | null }> = [];
+      const list: StopSuggestion[] = [];
       const seenNames = new Set<string>();
-      // Favorite stops
+      const add = (s: Stop, fav: boolean, dist: number | null) => {
+        const c = stopCity(s);
+        const label = stopLabel(s);
+        const key = `${c}|${normalizeText(label)}`;
+        if (seenNames.has(key)) return;
+        seenNames.add(key);
+        list.push({ s, city: c, label, fav, dist });
+      };
       for (const desig of favorites.favs) {
         const s = byDesig.get(desig);
-        if (s) {
-          const key = normalizeText(stopLabel(s.name));
-          if (!seenNames.has(key)) {
-            seenNames.add(key);
-            list.push({ s, label: stopLabel(s.name), fav: true, dist: stopDist(s) });
-          }
-        }
+        if (s) add(s, true, stopDist(s));
       }
       // Nearest stops if geolocation is available
-      if (pos) {
-        const nearest = nearestStops(stops, pos, 12);
-        for (const { s, dist } of nearest) {
-          const key = normalizeText(stopLabel(s.name));
-          if (!seenNames.has(key)) {
-            seenNames.add(key);
-            list.push({ s, label: stopLabel(s.name), fav: favSet.has(s.designator), dist });
-          }
-        }
-      }
+      if (pos) for (const { s, dist } of nearestStops(allStops, pos, 12)) add(s, favSet.has(s.designator), dist);
       return list.slice(0, 8);
     }
 
-    // Match query
-    const hits: Array<{ s: Stop; rank: number; dist: number | null }> = [];
-    for (const { s, n, k } of stopIndex) {
-      let rank = -1;
-      if (n === q || k === q) rank = 0;
-      else if (n.startsWith(q)) rank = 1;
-      else if (n.includes(q)) rank = 3;
-      if (rank < 0) continue;
-      const fav = favSet.has(s.designator);
-      if (fav) rank -= 0.5;
-      hits.push({ s, rank, dist: stopDist(s) });
-    }
-    hits.sort((a, b) => a.rank - b.rank || (a.dist ?? Infinity) - (b.dist ?? Infinity));
-
-    const deduped: Array<{ s: Stop; label: string; fav: boolean; dist: number | null }> = [];
-    const seenNames = new Set<string>();
-    for (const h of hits) {
-      const key = normalizeText(stopLabel(h.s.name));
-      if (seenNames.has(key)) continue;
-      seenNames.add(key);
-      deduped.push({
-        s: h.s,
-        label: stopLabel(h.s.name),
-        fav: favSet.has(h.s.designator),
-        dist: h.dist,
-      });
-      if (deduped.length >= 10) break;
-    }
-    return deduped;
+    return suggestStops(stopIndex, q, city, (s) => favSet.has(s.designator), stopDist);
   });
 
   /* Sort order chip: each tap steps to the next order */
@@ -789,11 +782,9 @@
       <div class="min-w-0">
         <h2 class="text-[15px] font-semibold tracking-tight text-text">Wyszukaj połączenie</h2>
         <p class="text-[12px] text-text-faint">
-          {city === "gzm"
-            ? "Rozkład jazdy ZTM Metropolii GZM"
-            : city === "bb"
-              ? "Rozkład jazdy KB i MZK Bielsko-Biała"
-              : `Rozkład jazdy: ${CITY[city].name}`}
+          {region
+            ? "Rozkład jazdy: Bielsko-Biała, GZM i Koleje Śląskie"
+            : `Rozkład jazdy: ${CITY[city].name}`}
         </p>
       </div>
       <IconButton label="Zamknij" onClick={onClose}>
@@ -820,11 +811,11 @@
                 : fromGeo
                   ? (fromGeo !== "pending" && fromGeo.label) || "Moja lokalizacja"
                   : fromStop
-                    ? displayStopName(stopLabel(fromStop.name))
+                    ? displayStopName(stopLabel(fromStop))
                     : fromQuery}
               onfocus={() => {
                 activeInput = "from";
-                if (fromStop) fromQuery = stopLabel(fromStop.name);
+                if (fromStop) fromQuery = stopLabel(fromStop);
               }}
               onkeydown={(e) => {
                 if (e.key === "Enter" && suggestions.length > 0) {
@@ -875,11 +866,11 @@
                 : toGeo
                   ? toGeo.label || "Moja lokalizacja"
                   : toStop
-                    ? displayStopName(stopLabel(toStop.name))
+                    ? displayStopName(stopLabel(toStop))
                     : toQuery}
               onfocus={() => {
                 activeInput = "to";
-                if (toStop) toQuery = stopLabel(toStop.name);
+                if (toStop) toQuery = stopLabel(toStop);
               }}
               onkeydown={(e) => {
                 if (e.key === "Enter" && suggestions.length > 0) {
@@ -1191,7 +1182,12 @@
                   class="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-tint/6 active:bg-tint/10"
                 >
                   <Icon {icon} class="w-4 shrink-0 text-[15px] text-primary" />
-                  <span class="truncate text-[14px] text-text">{r.label}</span>
+                  <span class="flex min-w-0 items-center gap-1.5 text-[14px] text-text">
+                    <span class="truncate">{r.fromName}</span>
+                    <Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" />
+                    <span class="sr-only">do</span>
+                    <span class="truncate">{r.toName}</span>
+                  </span>
                 </button>
               </li>
             {/each}
@@ -1283,11 +1279,18 @@
                       <span class="grid w-4 shrink-0 place-items-center text-[14px] text-primary" aria-hidden="true">
                         {#if item.fav}
                           <StarIcon filled />
+                        {:else if item.s.rail}
+                          <Icon icon={TrainIcon} class="text-text-faint" weight="fill" />
                         {:else}
                           <span class="h-1.5 w-1.5 rounded-full bg-tint/25"></span>
                         {/if}
                       </span>
-                      <span class="truncate text-[14px] text-text">{displayStopName(item.label)}</span>
+                      <span class="min-w-0">
+                        <span class="block truncate text-[14px] text-text">{displayStopName(item.label)}</span>
+                        {#if item.city !== city}
+                          <span class="block truncate text-[12px] text-text-faint">{CITY[item.city].name}</span>
+                        {/if}
+                      </span>
                     </span>
                     {#if item.dist != null}
                       <span class="ml-2 shrink-0 text-[12px] tabular-nums text-text-faint">
@@ -1372,7 +1375,7 @@
               </p>
               <p class="mx-auto mt-1 max-w-sm text-[13px] text-text-mute">
                 {directOnly
-                  ? "W rozkładzie nie ma bezpośredniego autobusu na wybraną godzinę. Spróbuj wyłączyć filtr, aby zobaczyć połączenia z przesiadką."
+                  ? `W rozkładzie nie ma bezpośredniego ${region ? "kursu" : "autobusu"} na wybraną godzinę. Spróbuj wyłączyć filtr, aby zobaczyć połączenia z przesiadką.`
                   : fromGeo
                     ? `Z przystanków do ${fmtWalk(walkM)} od ${fromGeo !== "pending" && fromGeo.label ? "tego miejsca" : "Ciebie"} nie ma połączenia na wybraną godzinę.`
                     : toGeo
@@ -1456,7 +1459,7 @@
                 {@const startPole = conn.legs[0]?.fromStopName ?? ""}
                 <!-- the exact pole when the search named a whole stop (GZM) or a location -->
                 {@const showPole =
-                  !!fromGeo || (!!fromStop && normalizeText(startPole) !== normalizeText(stopLabel(fromStop.name)))}
+                  !!fromGeo || (!!fromStop && normalizeText(startPole) !== normalizeText(stopLabel(fromStop)))}
                 <!-- the bus on the map, else the delay the search boarded it with -->
                 {@const delays = conn.legs.map((l) => legVehicle(l, conn.date, vix)?.delay ?? l.delaySec ?? null)}
                 <!-- the whole card opens the journey: its map, timeline and leg tabs are the details -->
@@ -1511,11 +1514,9 @@
             </span>
             <p class="mt-3 text-[14px] font-medium text-text">Wybierz przystanek początkowy i docelowy</p>
             <p class="mx-auto mt-1 max-w-sm text-[13px] text-text-mute">
-              {city === "gzm"
-                ? "Wyszukiwarka znajdzie najszybsze połączenia w sieci ZTM Metropolii GZM."
-                : city === "bb"
-                  ? "Wyszukiwarka znajdzie najszybsze połączenia autobusowe w sieciach KB i MZK Bielsko-Biała."
-                  : `Wyszukiwarka znajdzie najszybsze połączenia komunikacją miejską: ${CITY[city].name}.`}
+              {region
+                ? "Wyszukiwarka znajdzie najszybsze połączenia autobusem, tramwajem i pociągiem: Bielsko-Biała, Metropolia GZM i Koleje Śląskie."
+                : `Wyszukiwarka znajdzie najszybsze połączenia komunikacją miejską: ${CITY[city].name}.`}
             </p>
           </div>
         </div>

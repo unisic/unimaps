@@ -1,0 +1,92 @@
+[
+ {
+  "fleetNumber": "12",
+  "feedId": "KMR",
+  "operator": "Komunikacja Miejska Rybnik",
+  "productionYear": 2023,
+  "model": "Solaris Urbino 12 hybrid",
+  "airConditioning": true,
+  "prefix": "KMR",
+  "lastSeenDate": "2026-11-29"
+ },
+ {
+  "fleetNumber": "9999",
+  "feedId": "KMR",
+  "operator": "",
+  "productionYear": null,
+  "model": "",
+  "airConditioning": false,
+  "prefix": null,
+  "lastSeenDate": "2026-09-22"
+ },
+ {
+  "fleetNumber": "10",
+  "feedId": "KMR",
+  "operator": "Komunikacja Miejska Rybnik",
+  "productionYear": 2023,
+  "model": "Solaris Urbino 12 hybrid",
+  "airConditioning": true,
+  "prefix": "KMR",
+  "lastSeenDate": "2026-11-29"
+ },
+ {
+  "fleetNumber": "103",
+  "feedId": "MZK",
+  "operator": "MKA Jastrzębie-Zdrój",
+  "productionYear": 2026,
+  "model": "Solaris Urbino 12 electric",
+  "airConditioning": true,
+  "prefix": "MKA",
+  "lastSeenDate": "2026-11-29"
+ },
+ {
+  "fleetNumber": "2159",
+  "feedId": "MZK",
+  "operator": "Kłosok Żory",
+  "productionYear": 2016,
+  "model": "SOR NB12",
+  "airConditioning": true,
+  "prefix": "KŁO",
+  "lastSeenDate": "2026-11-29"
+ },
+ {
+  "fleetNumber": "10",
+  "feedId": "BKM",
+  "operator": "Kłosok Żory",
+  "productionYear": 2026,
+  "model": "Solaris Urbino 12 electric",
+  "airConditioning": true,
+  "prefix": null,
+  "lastSeenDate": "2026-11-29"
+ },
+ {
+  "fleetNumber": "1",
+  "feedId": "BKM",
+  "operator": "Kłosok Żory",
+  "productionYear": 2026,
+  "model": "Solaris Urbino 12 electric",
+  "airConditioning": true,
+  "prefix": null,
+  "lastSeenDate": "2026-11-29"
+ },
+ {
+  "fleetNumber": "682",
+  "feedId": "ZTM",
+  "operator": "PKM Gliwice",
+  "productionYear": 2019,
+  "model": "Solaris Urbino 18",
+  "airConditioning": true,
+  "prefix": null,
+  "lastSeenDate": "2026-11-25"
+ },
+ {
+  "fleetNumber": "11",
+  "feedId": "KMR",
+  "operator": null,
+  "productionYear": null,
+  "model": "Solaris Urbino 12 hybrid",
+  "airConditioning": true,
+  "prefix": "KMR",
+  "lastSeenDate": "2026-11-29"
+ }
+]

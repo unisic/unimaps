@@ -19,6 +19,7 @@
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
     "test": "node --import tsx --test \"test/**/*.test.ts\"",
     "build:phototrans": "tsx scripts/build-phototrans.ts",
+    "build:mytabor": "tsx scripts/build-mytabor.ts",
     "benchmark:site": "tsx scripts/benchmark-site.ts"
   },
   "dependencies": {

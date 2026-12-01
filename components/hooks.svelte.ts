@@ -1,22 +1,24 @@
-import { fetchJSON, vehiclesFetcher, vehiclesPollDelay } from "@/lib/client/api";
-import { CITY, cityUrl, getPageCity } from "@/lib/client/city";
+import { fetchJSON, HttpError, vehiclesClock, vehiclesFetcher, vehiclesPollDelay } from "@/lib/client/api";
+import { CITY, cityUrl, getPageCity, type City } from "@/lib/client/city";
+import { LIVE_FETCH_TIMEOUT_MS } from "@/lib/client/live-poll";
+import { RAIL_NET } from "@/lib/client/railOverlay";
 import { nowSecs } from "@/lib/client/format";
 import { loadOffline, saveOffline } from "@/lib/client/offline";
 import { swr } from "@/lib/client/swr.svelte";
-import type { LinesResponse, StopsResponse, VehiclesResponse } from "@/lib/client/types";
+import type { LinesResponse, StopsResponse, Vehicle, VehiclesResponse } from "@/lib/client/types";
 
 /* the last complete stop list is kept offline (at most one write per 10 min, focus revalidates up to
    once a minute) and answers when the network fails, so an offline start still has stops and favourites */
 const STOPS_SAVE_MS = 10 * 60_000;
-let stopsSavedAt = 0;
+/* per list: the page's own and the rail network's (at most two keys) */
+const stopsSavedAt = new Map<string, number>();
 async function stopsFetcher(url: string): Promise<StopsResponse> {
-  // one city per page load, so the shared save throttle never mixes two lists
   const slug = /[?&]city=([a-z]+)/i.exec(url)?.[1];
   const key = slug ? `stops-${slug.toLowerCase()}` : "stops";
   try {
     const body = await fetchJSON<StopsResponse>(url);
-    if (!body.partial && Date.now() - stopsSavedAt > STOPS_SAVE_MS) {
-      stopsSavedAt = Date.now();
+    if (!body.partial && Date.now() - (stopsSavedAt.get(key) ?? 0) > STOPS_SAVE_MS) {
+      stopsSavedAt.set(key, Date.now());
       void saveOffline(key, body);
     }
     return body;
@@ -48,22 +50,60 @@ export function useVehicles() {
  * must not keep the list it got while the MZK stops were still loading, or from before an upstream data change.
  * An unchanged payload keeps its identity, so the 4 s heartbeat tree never re-renders for it.
  */
-export function useStops() {
-  const city = getPageCity();
+export function useStops(city: City = getPageCity()) {
   return swr<StopsResponse>(() => cityUrl("/api/stops", city), stopsFetcher, {
     focusThrottleInterval: 60_000,
     refreshInterval: (latest) => (latest?.partial ? 20_000 : 15 * 60_000),
   });
 }
 
-/** Static GTFS line catalog: fetched once per session, HTTP cached. */
-export function useLines() {
-  const city = getPageCity();
-  return swr<LinesResponse>(() => cityUrl("/api/lines", city), (url) => fetchJSON<LinesResponse>(url), {
+/** Static GTFS line catalog: fetched once per session, HTTP cached; `on` false = not yet (the rail network's, until
+ *  the search is first used). */
+export function useLines(city: City = getPageCity(), on: () => boolean = () => true) {
+  return swr<LinesResponse>(() => (on() ? cityUrl("/api/lines", city) : null), (url) => fetchJSON<LinesResponse>(url), {
     revalidateOnFocus: false,
     revalidateIfStale: false,
     revalidateOnReconnect: false,
   });
+}
+
+/* vehiclesFetcher without its pacing: the page's poll lands right after the server's next body of the PAGE's city
+   (X-Next-Update), the rail network's must not move it */
+async function railVehiclesFetcher(url: string): Promise<VehiclesResponse> {
+  const r = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(LIVE_FETCH_TIMEOUT_MS) });
+  if (!r.ok) throw new HttpError(r.status, url);
+  const recvPerf = performance.now();
+  const st = Number(r.headers.get("x-server-time"));
+  const body = (await r.json()) as VehiclesResponse;
+  if (body && Array.isArray(body.vehicles)) vehiclesClock.set(body.vehicles, { recvPerf, serverMs: st > 0 ? st : null });
+  return body;
+}
+
+const NO_VEHICLES: Vehicle[] = [];
+
+/** The rail network's trains (lib/client/railOverlay.ts), every 10 s while `on()` (the view touches the network in
+ *  a shown tab), not at all otherwise: the key goes null and the poll stops. A body received before the gate last
+ *  opened is not shown (the cache would put every train back where it was minutes ago): none until the fresh one. */
+export function useRailVehicles(on: () => boolean): { readonly vehicles: Vehicle[] } {
+  let openedAt = -Infinity;
+  let wasOn = false;
+  const q = swr<VehiclesResponse>(
+    () => {
+      const o = on();
+      if (o && !wasOn) openedAt = performance.now();
+      wasOn = o;
+      return o ? cityUrl("/api/vehicles", RAIL_NET) : null;
+    },
+    railVehiclesFetcher,
+    { refreshInterval: CITY[RAIL_NET].vehiclesRefreshMs, dedupingInterval: 1500 },
+  );
+  return {
+    get vehicles() {
+      const list = q.data?.vehicles;
+      const at = list && vehiclesClock.get(list)?.recvPerf;
+      return list && at != null && at >= openedAt ? list : NO_VEHICLES;
+    },
+  };
 }
 
 export interface GeoPos {

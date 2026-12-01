@@ -13,8 +13,8 @@ const NAMES = [
   "Check", "Clock", "Crosshair", "DotsThreeVertical", "DownloadSimple", "Drop", "Eye", "EyeSlash", "Flag",
   "GpsFix", "GpsSlash", "HandWaving", "Heart", "House", "Info", "Leaf", "Lightning", "MagnifyingGlass",
   "MapPin", "MapTrifold", "MegaphoneSimple", "Moon", "NavigationArrow", "Path", "PersonSimpleWalk", "RssSimple",
-  "ShareNetwork", "ShieldCheck", "SlidersHorizontal", "Snowflake", "SpeakerHigh", "SpeakerSlash", "Star", "Subway", "Sun",
-  "Ticket", "Tram",
+  "ShareNetwork", "ShieldCheck", "SlidersHorizontal", "Snowflake", "Star", "Subway", "Sun",
+  "Ticket", "Train", "Tram",
   "WarningCircle", "Wheelchair", "X", "XCircle",
 ];
 

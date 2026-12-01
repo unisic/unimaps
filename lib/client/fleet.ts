@@ -1,33 +1,42 @@
 /**
- * Client data hooks for the /brygady page (MZK fleet, or the Metropolia GZM fleet with
+ * Client data hooks for the /brygady page (MZK fleet, or a zbiorkom fleet such as GZM with
  * `?city=gzm`). The wire types live in lib/shared/fleet.ts, shared with the server that builds them.
- * Every hook takes the city: "bb" keeps the plain URLs, "gzm" adds `city=gzm`.
+ * Every hook takes the city: "bb" keeps the plain URLs, a zbiorkom city adds `city=<slug>`.
  */
 import { fetchJSON, HttpError } from "./api";
 import { loadCity } from "./city";
+import { FLEET_SLUGS, type FleetSlug } from "../shared/cities";
 import type { FleetHistoryDay, FleetStats, FleetSummaryItem, FleetTimelinePoint, FleetVehicleDetail } from "../shared/fleet";
 
 export type * from "../shared/fleet";
 
-/** the fleet tracker exists for BB (MZK) and GZM only */
-export type FleetCity = "bb" | "gzm";
+/** the fleet tracker exists for BB (MZK) and the zbiorkom cities marked `"fleet": true` in cities.json */
+export type FleetCity = "bb" | FleetSlug;
+
+export function isFleetCity(v: unknown): v is FleetCity {
+  return v === "bb" || (FLEET_SLUGS as readonly unknown[]).includes(v);
+}
 
 /**
- * The city /brygady shows: `?city=gzm` first, then the map's stored choice (`kb:city`), else BB.
+ * The city /brygady shows: `?city=<fleet city>` first (the header's switch links `?city=bb` too, so an
+ * explicit BB wins over a stored city), then a city-less vehicle link's side number, then the map's
+ * stored choice (`kb:city`) when it has a fleet, else BB.
  * Read once per page load (switching city is a navigation); client only.
  */
 export function readBrygadyCity(search: string): FleetCity {
   const params = new URLSearchParams(search);
-  if (params.get("city") === "gzm") return "gzm";
-  // the header's city switch: an explicit BB wins over a stored GZM
-  if (params.get("city") === "bb") return "bb";
-  // a shared vehicle link names its city through the side number (BB carries no city marker)
+  const city = params.get("city");
+  if (isFleetCity(city)) return city;
   const side = params.get("tabor");
   if (side) return cityOfSide(side);
-  return loadCity() === "gzm" ? "gzm" : "bb";
+  const stored = loadCity();
+  return isFleetCity(stored) ? stored : "bb";
 }
 
-/** The city of a side number: GZM keys are "<company code>_<fleet number>", MZK ones digits only. */
+/**
+ * The city of a side number in a link without `city=` (older links): GZM keys are "<company code>_<fleet number>",
+ * MZK ones digits only. Ambiguous since Rybnik's "3_12" has the same shape, so new links always carry the city.
+ */
 export function cityOfSide(side: string): FleetCity {
   return side.includes("_") ? "gzm" : "bb";
 }

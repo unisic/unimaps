@@ -10,8 +10,8 @@
   type="button"
   onclick={onClick}
   aria-label="Odjazdy w pobliżu"
-  class="surface tap absolute top-[calc(4.5rem+env(safe-area-inset-top,0px)+104px)] right-3 z-[1000] flex h-11 items-center gap-1.5 rounded-full pr-3.5 pl-3 text-[20px] text-text-mute hover:text-text md:top-auto md:bottom-[206px]"
+  class="surface tap absolute top-[calc(4.5rem+env(safe-area-inset-top,0px)+104px)] right-3 z-[1000] flex h-11 w-11 items-center justify-center gap-1.5 rounded-full text-[20px] md:w-auto md:pr-3.5 md:pl-3 text-text-mute hover:text-text md:top-auto md:bottom-[206px]"
 >
   <Icon icon={PersonSimpleWalkIcon} />
-  <span class="text-[13px] font-medium">W pobliżu</span>
+  <span class="text-[13px] font-medium max-md:sr-only">W pobliżu</span>
 </button>
