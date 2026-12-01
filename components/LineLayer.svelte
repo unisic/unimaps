@@ -42,6 +42,8 @@
     (variant?.stops ?? []).flatMap((s) => (s.lat != null && s.lon != null ? [{ ...s, lat: s.lat, lon: s.lon }] : [])),
   );
   const stopPts = $derived(stops.map((s): LatLng => [s.lat, s.lon]));
+  // the solid route and its OSRM request: the trunk's stops only, the other patterns' own stops are dashed branches
+  const trunkPts = $derived(stops.flatMap((s): LatLng[] => (s.trunk ? [[s.lat, s.lon]] : [])));
 
   /** A stored shape, else OSRM through `via` (the trip view's fallback); a rail network's stays straight (null). */
   async function roadOf(shape: string | null | undefined, via: LatLng[]): Promise<LatLng[] | null> {
@@ -52,11 +54,11 @@
   /* keyed by the shape, or the stop ids without one, so a re-emitted pattern does not refetch */
   let road = $state.raw<{ key: string; pts: LatLng[] } | null>(null);
   const shapeId = $derived(variant?.shape ?? null);
-  const roadKey = $derived(shapeId ?? stops.map((s) => s.id).join(" "));
+  const roadKey = $derived(shapeId ?? stops.flatMap((s) => (s.trunk ? [s.id] : [])).join(" "));
   $effect(() => {
     const key = roadKey;
     const id = shapeId;
-    const via = untrack(() => stopPts);
+    const via = untrack(() => trunkPts);
     if (!id && via.length < 2) return;
     let live = true;
     void roadOf(id, via).then((p) => {
@@ -67,7 +69,7 @@
     };
   });
   const pts = $derived<LatLng[]>(
-    road && road.key === roadKey ? smoothRoute(road.pts, untrack(() => stopPts), rail ? RAIL_SMOOTH_M : undefined) : stopPts,
+    road && road.key === roadKey ? smoothRoute(road.pts, untrack(() => trunkPts), rail ? RAIL_SMOOTH_M : undefined) : trunkPts,
   );
 
   /* each other pattern's road: its stored shape, else OSRM only through its own stops off the trunk (one request per
@@ -118,10 +120,12 @@
   });
   // the circles sit ON the road shape (TripLayer's stopAt), a branch's own stop on its dashed line
   const stopAt = $derived.by(() => {
-    const on = pts === stopPts ? stopPts : snapStopsOnto(pts, stopPts, rail ? RAIL_SNAP_M : undefined);
+    const on = pts === trunkPts ? stopPts : snapStopsOnto(pts, stopPts, rail ? RAIL_SNAP_M : undefined);
     const branches = branchLines.map(preparePolyline);
-    return on.map((p, i): LatLng => {
-      if (stops[i].trunk) return p;
+    return on.map((snapped, i): LatLng => {
+      if (stops[i].trunk) return snapped;
+      // not pulled onto the trunk road it does not lie on
+      const p = stopPts[i];
       let best: { pl: Polyline; s: number; d: number } | null = null;
       for (const pl of branches) {
         const hit = pl && projectOnPolyline(pl, p[0], p[1]);
