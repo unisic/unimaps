@@ -12,7 +12,7 @@
     dot: boolean;
   }
 
-  /** a dense fleet zoomed in mounts pills only this far around the viewport (StopsLayer's margin) */
+  /** a fleet zoomed in mounts pills only this far around the viewport (StopsLayer's margin) */
   const BOUNDS_PAD = 0.25;
 
   /** Tooltip DOM (textContent only: upstream strings are never parsed as HTML): the line and where it goes on top,
@@ -82,8 +82,8 @@
    * raw fixes + CSS glide when "Płynny ruch pojazdów" is off). Do not convert
    * to declarative markers: a `position` prop would snap every animated marker
    * back to the raw fix on each 4 s poll.
-   * A dense fleet (GZM) is canvas dots zoomed out and pills only around the
-   * viewport zoomed in (lib/client/fleetMarkers.ts).
+   * Every fleet (GZM, BB, the rail overlay's trains) is canvas dots zoomed out
+   * and pills only around the viewport zoomed in (lib/client/fleetMarkers.ts).
    */
   let {
     map,
@@ -120,7 +120,7 @@
   let layerGroup: L.LayerGroup | null = null;
   let canvas: L.Canvas | null = null;
   const views = new Map<string, MarkerView>();
-  // bumped on moveend: the dense-fleet cull box and the dot/pill switch follow the view
+  // bumped on moveend: the cull box and the dot/pill switch follow the view
   let viewTick = $state(0);
 
   // lifecycle: one layer group + the map's shared animator
