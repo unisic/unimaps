@@ -6,6 +6,7 @@ import {
   BRAND,
   BRAND_KB,
   BRAND_MZK,
+  clockActiveStop,
   computeEta,
   countdown,
   delayStatus,
@@ -553,5 +554,36 @@ describe("tripTimeMatchesStop with a station hub (several MZK symbols)", () => {
   });
   it("does not match a symbol outside the hub", () => {
     assert.equal(tripTimeMatchesStop({ place_id: "mzk:2" }, hub), false);
+  });
+});
+
+describe("clockActiveStop", () => {
+  const H = 3600;
+  const late = [
+    { departure_time: "10:00", estimate: { time_diff: 1200 } },
+    { departure_time: "10:30", estimate: { time_diff: 1200 } },
+  ];
+  it("a predicted train 20 min late at 10:05 has not left its 10:00 stop (forecast 10:20)", () => {
+    assert.deepEqual(clockActiveStop(late, 10 * H + 300, true), { index: 0, isAtStop: true, progress: 0 });
+  });
+  it("without predictions the timetable alone places it past the 10:00 stop", () => {
+    const r = clockActiveStop(late, 10 * H + 300, false);
+    assert.equal(r.index, 1);
+    assert.equal(r.isAtStop, false);
+  });
+  it("a predicted stop without an estimate keeps its planned time", () => {
+    const times = [{ departure_time: "10:00" }, { departure_time: "10:30", estimate: { time_diff: 1200 } }];
+    const r = clockActiveStop(times, 10 * H + 25 * 60, true);
+    assert.equal(r.index, 1);
+    assert.equal(r.progress, 0.5);
+  });
+  it("a course across midnight places now on its side of midnight", () => {
+    const times = [{ departure_time: "23:50" }, { departure_time: "00:10" }];
+    const r = clockActiveStop(times, 0, false);
+    assert.equal(r.index, 1);
+    assert.equal(r.progress, 0.5);
+  });
+  it("every time past: the course is over", () => {
+    assert.deepEqual(clockActiveStop(late, 12 * H, true), { index: 1, isAtStop: true, progress: 1 });
   });
 });
