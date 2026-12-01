@@ -29,7 +29,8 @@
   /* the server pushes news for bb and the cities with `news` only (/api/push/news), never the rail overlay's */
   const showPush = $derived(network === city && hasOwnNews(network));
   const items = $derived(tripAnnouncements(ann.items, trip));
-  const status = $derived(ann.status);
+  /* the trip's feed failed with nothing loaded before: retry, never "no disruptions" */
+  const status = $derived(ann.status === "ready" && ann.failed.includes(network) ? "error" : ann.status);
   let push = $state(newsPushOn(city));
   let pushHint = $state<string | null>(null);
 
