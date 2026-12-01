@@ -45,11 +45,11 @@ export interface MytaborRoute {
  * `JASTRZEBIE` runs both the MZK and the Żory BKM vehicles (their numbers do not collide; KMR's and
  * BKM's do, so BKM never maps to the default).
  */
-const FEEDS: Record<string, { prefix: string; rank: number; org: string }> = {
-  KMR: { prefix: "rybnik:", rank: 0, org: "default" },
-  MZK: { prefix: "rybnik:JASTRZEBIE_", rank: 0, org: "JASTRZEBIE" },
-  BKM: { prefix: "rybnik:JASTRZEBIE_", rank: 1, org: "BKM" },
-};
+const FEEDS = new Map<string, { prefix: string; rank: number; org: string }>([
+  ["KMR", { prefix: "rybnik:", rank: 0, org: "default" }],
+  ["MZK", { prefix: "rybnik:JASTRZEBIE_", rank: 0, org: "JASTRZEBIE" }],
+  ["BKM", { prefix: "rybnik:JASTRZEBIE_", rank: 1, org: "BKM" }],
+]);
 
 /** mytabor's `routeCompany` -> the rybnik organiser (cities.json `rybnik.agencies` key) */
 const ORGANISERS: Record<string, string> = {
@@ -76,17 +76,22 @@ const text = (s: unknown): string | undefined => (typeof s === "string" && s.tri
 export function checkList(body: unknown): MytaborItem[] {
   if (!Array.isArray(body)) throw new Error("vehicleslist: not an array");
   const items = body as MytaborItem[];
-  if (!items.every((i) => i && typeof i === "object" && typeof i.fleetNumber === "string" && typeof i.feedId === "string")) {
+  const strOrNull = (s: unknown) => s === null || typeof s === "string";
+  if (!items.every((i) => i && typeof i === "object" && strOrNull(i.fleetNumber) && strOrNull(i.feedId))) {
     throw new Error("vehicleslist: an item without fleetNumber/feedId");
   }
   return items;
 }
 
-/** Index key -> vehicle, keys sorted; a vehicle with neither model, year nor carrier is left out. */
+/**
+ * Index key -> vehicle, keys sorted; a vehicle with neither model, year nor carrier is left out, but still
+ * holds its number against a lower-ranked feed: zbiorkom's JASTRZEBIE vehicles are MZK's feed, so a shared
+ * number is MZK's bus and BKM's data on it would be another vehicle's.
+ */
 export function mytaborIndex(items: MytaborItem[]): Record<string, MytaborVehicle> {
   const best = new Map<string, { rank: number; v: MytaborVehicle }>();
   for (const i of items) {
-    const feed = FEEDS[i.feedId ?? ""];
+    const feed = FEEDS.get(i.feedId ?? "");
     const num = text(i.fleetNumber);
     if (!feed || !num) continue;
     const v: MytaborVehicle = {};
@@ -96,13 +101,12 @@ export function mytaborIndex(items: MytaborItem[]): Record<string, MytaborVehicl
     if (typeof i.airConditioning === "boolean") v.ac = i.airConditioning;
     const carrier = text(i.operator);
     if (carrier) v.carrier = carrier;
-    if (!v.model && !v.year && !v.carrier) continue;
     v.org = feed.org;
     const key = feed.prefix + num;
     const had = best.get(key);
     if (!had || feed.rank < had.rank) best.set(key, { rank: feed.rank, v });
   }
-  const keys = [...best.keys()].sort();
+  const keys = [...best].flatMap(([k, { v }]) => (v.model || v.year || v.carrier ? [k] : [])).sort();
   return Object.fromEntries(keys.map((k) => [k, best.get(k)!.v]));
 }
 

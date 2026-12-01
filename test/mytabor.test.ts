@@ -27,6 +27,19 @@ test("mytabor: an MZK number wins over the same BKM number in either order", () 
   assert.equal(mytaborIndex([mzk, bkm])["rybnik:JASTRZEBIE_7"].carrier, "A");
 });
 
+test("mytabor: an MZK number with no data still keeps BKM's data off it", () => {
+  const mzk = { fleetNumber: "7", feedId: "MZK", operator: null, productionYear: null, model: null, airConditioning: true };
+  const bkm = { ...mzk, feedId: "BKM", operator: "B", model: "X" };
+  assert.deepEqual(mytaborIndex([bkm, mzk]), {});
+  assert.deepEqual(mytaborIndex([mzk, bkm]), {});
+});
+
+test("mytabor: a null number or feed is skipped, an inherited property is no feed", () => {
+  const ok = { fleetNumber: "10", feedId: "KMR", operator: "A", productionYear: 2020, model: "X", airConditioning: true };
+  const rows = checkList([ok, { ...ok, fleetNumber: null }, { ...ok, feedId: null }, { ...ok, feedId: "constructor" }, { ...ok, feedId: "__proto__" }]);
+  assert.deepEqual(Object.keys(mytaborIndex(rows)), ["rybnik:10"]);
+});
+
 test("mytabor: the file is sorted, one vehicle per line, and parses back", () => {
   const body = mytaborJson(mytaborIndex(items));
   assert.equal(body, mytaborJson(mytaborIndex([...items].reverse())));
@@ -37,6 +50,7 @@ test("mytabor: the file is sorted, one vehicle per line, and parses back", () =>
 test("mytabor: an answer of another shape fails", () => {
   assert.throws(() => checkList({ items: [] }));
   assert.throws(() => checkList([{ fleetNumber: 1, feedId: "KMR" }]));
+  assert.throws(() => checkList([{ feedId: "KMR" }]));
 });
 
 const route = (feedId: string, routeShortName: string, routeCompany: string): MytaborRoute => ({ feedId, routeShortName, routeCompany });
