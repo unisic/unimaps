@@ -211,7 +211,7 @@
                     onclick={() => onSelectStop(s)}
                     class="tap flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left hover:bg-tint/5 active:bg-tint/8"
                   >
-                    <LineBadge {line} operator={row.operator} />
+                    <LineBadge {line} operator={row.operator} city={cityOfId(s.id)} agency={row.agency} />
                     <p class="min-w-0 flex-1 truncate text-[13.5px] text-text">
                       {dest ? displayStopName(dest) : `Linia ${line}`}
                     </p>

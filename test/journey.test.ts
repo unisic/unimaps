@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { distinctRoutes, journeySegments, routeKey } from "../lib/client/journey";
+import { CITY, inRegion, REGION } from "../lib/client/city";
+import { operatorColor } from "../lib/client/format";
+import { distinctRoutes, journeySegments, legCity, legMode, routeKey } from "../lib/client/journey";
 import type { ConnectionItinerary, ConnectionLeg } from "../lib/client/types";
 
 const leg = (o: Partial<ConnectionLeg>): ConnectionLeg => ({
@@ -47,5 +49,38 @@ describe("distinctRoutes", () => {
     assert.equal(routeKey(t7a), routeKey(t7b));
     assert.deepEqual(distinctRoutes([t7a, t20, t7b, xfer], 8), [t7a, t20, xfer]);
     assert.deepEqual(distinctRoutes([t7a, t20, t7b, xfer], 2), [t7a, t20]);
+  });
+});
+
+describe("region legs", () => {
+  it("the region is Bielsko-Biała, GZM and Koleje Śląskie", () => {
+    assert.deepEqual(REGION, ["bb", "gzm", "ks"]);
+    assert.equal(REGION.every(inRegion), true);
+    assert.equal(inRegion("krakow"), false);
+  });
+
+  it("a leg's network comes from its trip id on a region page, from the page everywhere else", () => {
+    assert.equal(legCity(leg({ tripId: "ks:1_2" }), "bb"), "ks");
+    assert.equal(legCity(leg({ tripId: "gzm:9" }), "ks"), "gzm");
+    assert.equal(legCity(leg({ tripId: "50763989_KB" }), "gzm"), "bb");
+    assert.equal(legCity(leg({ tripId: "mzk:777:3" }), "gzm"), "bb");
+    assert.equal(legCity(leg({ tripId: "whatever" }), "krakow"), "krakow");
+  });
+
+  it("colours a leg by its own network, not the page's", () => {
+    const ks = leg({ tripId: "ks:1", operator: "GZM", line: "S1" });
+    assert.equal(operatorColor(ks.operator, ks.line, legCity(ks, "bb")), CITY.ks.lineColors?.S1);
+    assert.equal(operatorColor("GZM", "999", legCity(ks, "gzm")), CITY.ks.color);
+    assert.equal(operatorColor("GZM", "999", legCity(leg({ tripId: "gzm:1" }), "ks")), CITY.gzm.color);
+    // Bielsko-Biała legs keep their operator colours on any page
+    assert.equal(operatorColor("KB", "120", "gzm"), operatorColor("KB", "120"));
+  });
+
+  it("reads the mode from the route type; a rail network's leg is a train", () => {
+    assert.equal(legMode(leg({ tripId: "gzm:1", operator: "GZM", vehicle_type: 0 }), "bb"), "tram");
+    assert.equal(legMode(leg({ tripId: "gzm:1", operator: "GZM", vehicle_type: 11 }), "bb"), "trolleybus");
+    assert.equal(legMode(leg({ tripId: "gzm:1", operator: "GZM", vehicle_type: 2 }), "bb"), "train");
+    assert.equal(legMode(leg({ tripId: "ks:1", operator: "GZM" }), "gzm"), "train");
+    assert.equal(legMode(leg({ tripId: "1_KB", operator: "KB", vehicle_type: 0 }), "gzm"), "bus");
   });
 });

@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import type { FleetCurrentCourse, FleetVehicleDetail, VehiclePhoto } from "@/lib/shared/fleet";
+  import type { FleetCurrentCourse, FleetVehicleDetail } from "@/lib/shared/fleet";
 
   /* "Nietypowy przydział" needs this many courses held, and the current line under this share of them */
   const UNUSUAL_MIN = 30;
@@ -15,17 +15,30 @@
   /** "Karta drogowa" lists this many courses, the newest, until asked for the rest: a GZM vehicle runs 20+ a day */
   const LOG_HEAD = 5;
 
-  const photoCredit = (p: VehiclePhoto) => `fot. ${p.author}${p.date ? `, ${p.date.split("-").reverse().join(".")}` : ""}`;
+  /** stop ticks on the progress bar: past this many they merge into a solid band */
+  const MAX_TICKS = 60;
+  const km1 = new Intl.NumberFormat("pl-PL", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
   const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select,textarea,summary,[tabindex]:not([tabindex="-1"])';
 
   /** Opens a live course on the map in place (the card sits over the map); without it the link navigates. */
   type ShowOnMap = (execId: string) => void;
 
-  /** The map's exec id of the running course: GZM keys a live vehicle by its side alone. */
-  function liveExec(v: FleetVehicleDetail, c: FleetCurrentCourse): string | null {
-    if (v.operator === "GZM") return `gzm:${v.sideNumber}`;
+  /** The map's exec id of the running course: a zbiorkom city keys a live vehicle by its side alone. */
+  function liveExec(v: FleetVehicleDetail, c: FleetCurrentCourse, city: string): string | null {
+    if (v.operator === "GZM") return `${city}:${v.sideNumber}`;
     return c.courseLoid === undefined ? null : `mzk:${c.courseLoid}:${v.sideNumber}`;
+  }
+
+  /** "Wikipedia" for a Wikipedia article, else the source's host */
+  function sourceName(page: string): string {
+    let host = page;
+    try {
+      host = new URL(page).hostname.replace(/^www\./, "");
+    } catch {
+      /* not a URL: show it as it is */
+    }
+    return host.endsWith("wikipedia.org") ? "Wikipedia" : host;
   }
 
   /** "69/1" when the course has a brigade (GZM). */
@@ -39,43 +52,53 @@
 
   import { useNow } from "@/components/hooks.svelte";
   import Icon from "@/components/Icon.svelte";
-  import { BusIcon, TramIcon, XIcon } from "@/components/icon-paths";
+  import { ArrowRightIcon, XIcon } from "@/components/icon-paths";
+  import KsLogo from "@/components/ui/KsLogo.svelte";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import ShareLink from "@/components/ui/ShareLink.svelte";
-  import { cityOfSide, isNotFound, type FleetSummaryItem } from "@/lib/client/fleet";
+  import { cityOfSide, isNotFound, type FleetCity, type FleetSummaryItem } from "@/lib/client/fleet";
   import { fleetWatches, forgetFleetWatch, setFleetWatch } from "@/lib/client/alerts";
   import { useVehicleDetail, useVehicleHistory } from "@/lib/client/fleet.svelte";
+  import { trainLabel } from "@/lib/client/rail";
   import type { PredictedNextCourse, VehicleCourseRecord } from "@/lib/shared/fleet";
+  import { agencyOfCompany, agencyStyle, lineAgency, sideAgency } from "@/lib/shared/cities";
+  import { MYTABOR_PAGE } from "@/lib/mytabor";
 
   import Block from "./Block.svelte";
   import type { DelayColumn, GanttCourse } from "./charts";
   import {
+    accentOf,
     clockFromEpoch,
     featureList,
     FLEET_CITY,
     fmtAgo,
     fmtDelay,
     fmtDelayMin,
+    fmtCars,
     fmtKm,
+    fmtMetres,
     FUEL_LABEL,
+    isRailFleet,
+    mapHref,
     LENGTH_LABEL,
     MORE_BUTTON,
     pluralPl,
     SERIES_FILL,
+    TRACTION_LABEL,
   } from "./common";
   import CourseDelayColumns from "./CourseDelayColumns.svelte";
   import CourseGantt from "./CourseGantt.svelte";
   import DelayBadge from "./DelayBadge.svelte";
-  import { TRAM_COMPANY } from "./gallery";
   import GanttLegend from "./GanttLegend.svelte";
   import { useEpochNow } from "./hooks.svelte";
   import { ALERT, BELL, CHEVRON_DOWN, CHEVRON_LEFT, CHEVRON_RIGHT, INFO, MAP } from "./icons";
   import Svg from "./Svg.svelte";
   import VehicleHistory from "./VehicleHistory.svelte";
 
-  /** Modal sheet: bottom sheet on phones, centred dialog from md up. The city follows from the side number. */
+  /** Modal sheet: bottom sheet on phones, centred dialog from md up. Without `city` it follows from the side number. */
   let {
     side,
+    city: cityProp,
     seed,
     onClose,
     onShowOnMap,
@@ -84,6 +107,7 @@
     onStep,
   }: {
     side: string;
+    city?: FleetCity;
     seed?: FleetSummaryItem;
     onClose: () => void;
     onShowOnMap?: ShowOnMap;
@@ -96,12 +120,17 @@
   const uid = $props.id();
   const titleId = `${uid}-title`;
   let panel: HTMLDivElement | undefined = $state();
-  const city = $derived(cityOfSide(side));
+  const city = $derived(cityProp ?? cityOfSide(side));
   const brand = $derived(FLEET_CITY[city]);
+  /* a train: stations, its train number instead of a brigade, its printed number without "#" */
+  const rail = $derived(isRailFleet(city));
+  const hash = $derived(rail ? "" : "#");
+  /** "KŚ 40124 Rawa" of a train's course, null for a bus */
+  const trainOf = (c: { tripName?: string }) => (rail && c.tripName ? trainLabel(c.tripName) : null);
   // svelte-ignore state_referenced_locally
-  const detail = useVehicleDetail(() => side, cityOfSide(side));
+  const detail = useVehicleDetail(() => side, city);
   // svelte-ignore state_referenced_locally
-  const history = useVehicleHistory(() => side, cityOfSide(side));
+  const history = useVehicleHistory(() => side, city);
   let scroller: HTMLDivElement | undefined = $state();
 
   onMount(() => {
@@ -168,14 +197,18 @@
   // MZK's stand-in for a vehicle outside its fleet table ("MZK Bielsko-Biała #262") is no model, as in the gallery (knownModels)
   const model = $derived(rawModel?.endsWith(`#${side}`) ? "" : rawModel);
   const company = $derived(vehicle?.company ?? seed?.company);
+  const agency = $derived(agencyOfCompany(city, company));
+  const agencyColor = $derived(agency ? agencyStyle(city, agency)?.color : undefined);
+  /* the owner is the card's accent, a line badge its line's organiser (rybnik: a BKM bus on MZK's 300) */
+  const zbAgency = $derived(sideAgency(city, side));
+  const lineAg = (line?: string | null) => lineAgency(city, zbAgency, line);
   // GZM shows the printed fleet number, not the "<company>_<fleet>" key (MZK: the side number itself)
-  const label = $derived(vehicle?.label ?? seed?.label ?? side.slice(side.indexOf("_") + 1));
+  const label = $derived(vehicle?.label ?? seed?.label ?? side.slice(side.lastIndexOf("_") + 1));
   // this vehicle's own year from phototrans before the model's range from the fleet table
   const headYear = $derived(vehicle?.tech?.built ?? vehicle?.year ?? seed?.built ?? seed?.year);
-  /** "MZK Bielsko-Biała · rocznik 2016 · w taborze od 2016"; the fleet table's "2008-2010" is the model's range */
+  /** "rocznik 2016 · w taborze od 2016" (the carrier heads the card); the fleet table's "2008-2010" is the model's range */
   const idLine = $derived(
     [
-      company ?? brand.name,
       headYear ? `${typeof headYear === "number" || /^\d{4}$/.test(headYear) ? "rocznik" : "roczniki"} ${headYear}` : null,
       vehicle?.tech?.since ? `w taborze od ${vehicle.tech.since}` : null,
     ]
@@ -183,13 +216,17 @@
       .join(" · "),
   );
   const tags = $derived(
-    vehicle
-      ? [
+    vehicle && rail
+      ? [vehicle.tech?.traction && TRACTION_LABEL[vehicle.tech.traction], vehicle.tech?.cars && fmtCars(vehicle.tech.cars)].filter(
+          (t): t is string => Boolean(t),
+        )
+      : vehicle
+        ? [
           vehicle.fuelType && FUEL_LABEL[vehicle.fuelType],
           vehicle.lengthCategory && LENGTH_LABEL[vehicle.lengthCategory],
           ...featureList(vehicle.features),
         ].filter((t): t is string => Boolean(t))
-      : [],
+        : [],
   );
 
   let cardTab = $state<CardTab>("dzis");
@@ -231,7 +268,12 @@
   const fullLog = $derived(open.side === side && open.all);
 
   /* "Powiadom, gdy wyjedzie": the sides this browser watches, and why the last try failed */
-  let watched = $state.raw(fleetWatches());
+  // localStorage is not reactive: bumped after each change of the watches
+  let watchRev = $state(0);
+  const watched = $derived.by(() => {
+    void watchRev;
+    return fleetWatches(city);
+  });
   let watchHint = $state.raw<{ side: string; text: string } | null>(null);
 
   async function toggleWatch() {
@@ -239,8 +281,8 @@
     const on = !watched.has(s);
     watchHint = null;
     if (on && typeof Notification !== "undefined" && Notification.permission === "default") await Notification.requestPermission();
-    const ok = await setFleetWatch(s, on);
-    watched = fleetWatches();
+    const ok = await setFleetWatch(s, on, city);
+    watchRev++;
     if (on && !ok)
       watchHint = {
         side: s,
@@ -254,8 +296,8 @@
   // the server dropped the watch when it pushed: the vehicle runs a begun course
   $effect(() => {
     if (vehicle?.status === "active" && !vehicle.currentCourse?.notStarted && untrack(() => watched).has(side)) {
-      forgetFleetWatch(side);
-      watched = fleetWatches();
+      forgetFleetWatch(side, city);
+      watchRev++;
     }
   });
 
@@ -327,13 +369,17 @@
     open = { side, ids, all: fullLog };
   }
 
-  /** thumbnails that failed to load: phototrans removed the photo since the index was built */
-  let brokenPhotos = $state.raw<ReadonlySet<string>>(new Set());
-  const photos = $derived((vehicle?.photos ?? []).filter((p) => !brokenPhotos.has(p.thumb)));
-  // the photo on show, keyed by the side like `open`
-  let shot = $state.raw({ side: "", i: 0 });
-  const photoAt = $derived(shot.side === side ? Math.min(shot.i, Math.max(0, photos.length - 1)) : 0);
-  const showPhoto = (i: number) => (shot = { side, i: (i + photos.length) % photos.length });
+  /** inner stops of the running course as % of the bar: by the per-segment distances (a missing one counts 0, as in the
+   *  server's progressPct), else evenly */
+  const stopTicks = $derived.by((): number[] => {
+    const stops = vehicle?.currentCourse?.stops;
+    if (!stops || stops.length < 3 || stops.length > MAX_TICKS) return [];
+    const total = stops.reduce((sum, st) => sum + (st.distanceMeters ?? 0), 0);
+    const byDistance = total > 0;
+    let run = 0;
+    const at = stops.map((st, i) => (byDistance ? ((run += st.distanceMeters ?? 0) / total) * 100 : (i / (stops.length - 1)) * 100));
+    return at.slice(1, -1);
+  });
 
   // a course picked in the day chart may sit past LOG_HEAD
   function reveal(id: string) {
@@ -365,88 +411,12 @@
   </div>
 {/snippet}
 
-{#snippet hero(v: FleetVehicleDetail)}
-  {@const p = photos[photoAt]}
-  {@const n = photos.length}
-  <section aria-label="Zdjęcia pojazdu" class={p ? "" : "mb-3"}>
-    <div class="relative grid h-[200px] place-items-center overflow-hidden bg-surface-3 text-text-faint md:h-[280px]">
-      {#if p}
-        <!-- the thumbnail is all phototrans lets us hotlink (300x200): a wide card frames it with its own blur -->
-        <img
-          src={p.thumb}
-          alt=""
-          aria-hidden="true"
-          referrerpolicy="no-referrer"
-          class="absolute inset-0 hidden h-full w-full scale-110 object-cover opacity-50 blur-2xl md:block"
-        />
-        <img
-          src={p.thumb}
-          alt="Pojazd #{label}, zdjęcie {photoAt + 1} z {n}, fot. {p.author}"
-          width="300"
-          height="200"
-          decoding="async"
-          referrerpolicy="no-referrer"
-          class="absolute inset-0 h-full w-full object-cover md:object-contain"
-          onerror={() => (brokenPhotos = new Set(brokenPhotos).add(p.thumb))}
-        />
-        <span class="absolute bottom-2.5 left-3 rounded bg-black/55 px-1.5 text-[12px] leading-5 text-white">phototrans.eu</span>
-        {#if n > 1}
-          <span class="absolute right-3 bottom-2.5 rounded bg-black/55 px-1.5 text-[12px] leading-5 text-white tabular-nums">
-            {photoAt + 1} z {n}
-          </span>
-          <button
-            type="button"
-            onclick={() => showPhoto(photoAt - 1)}
-            aria-label="Poprzednie zdjęcie"
-            class="absolute top-1/2 left-2 -mt-[22px] grid h-11 w-11 place-items-center rounded-full bg-bg/70 text-text transition-colors hover:bg-bg/90"
-          >
-            <Svg icon={CHEVRON_LEFT} size={20} />
-          </button>
-          <button
-            type="button"
-            onclick={() => showPhoto(photoAt + 1)}
-            aria-label="Następne zdjęcie"
-            class="absolute top-1/2 right-2 -mt-[22px] grid h-11 w-11 place-items-center rounded-full bg-bg/70 text-text transition-colors hover:bg-bg/90"
-          >
-            <Svg icon={CHEVRON_RIGHT} size={20} />
-          </button>
-        {/if}
-      {:else}
-        <Icon icon={v.company === TRAM_COMPANY ? TramIcon : BusIcon} size={72} />
-        <span class="absolute bottom-2.5 left-3 text-[12px] text-text-mute">Brak zdjęcia w phototrans.eu</span>
-      {/if}
-    </div>
-    {#if p}
-      <p class="flex min-h-11 items-center justify-between gap-2 pr-2 pl-4 text-[12.5px] text-text-mute">
-        <span class="min-w-0 truncate">Zdjęcie: phototrans.eu · {photoCredit(p)}</span>
-        <a href={p.page} target="_blank" rel="noopener" class="inline-flex min-h-11 shrink-0 items-center px-2 font-medium text-primary hover:underline">
-          Oryginał
-        </a>
-      </p>
-      {#if n > 1}
-        <div class="-mt-1.5 flex justify-center" role="group" aria-label="Wybór zdjęcia">
-          {#each photos as d, i (d.thumb)}
-            <button
-              type="button"
-              onclick={() => showPhoto(i)}
-              aria-label="Zdjęcie {i + 1} z {n}"
-              aria-pressed={i === photoAt}
-              class="grid h-11 w-9 place-items-center"
-            >
-              <span class="h-2 w-2 rounded-full transition-colors {i === photoAt ? 'bg-primary' : 'bg-surface-3'}"></span>
-            </button>
-          {/each}
-        </div>
-      {/if}
-    {/if}
-  </section>
-{/snippet}
-
 {#snippet statusBlock(v: FleetVehicleDetail)}
   {#if v.currentCourse && v.status === "active"}
     {@const c = v.currentCourse}
-    {@const exec = liveExec(v, c)}
+    {@const exec = liveExec(v, c, city)}
     {@const brigade = brigadeOf(c)}
+    {@const train = trainOf(c)}
     {@const driven = c.drivenMeters !== undefined ? c.drivenMeters / 1000 : null}
     {@const length = c.lengthMeters !== undefined ? c.lengthMeters / 1000 : null}
     {@const next = c.stops?.[c.currentStopIndex + 1]}
@@ -460,8 +430,11 @@
       </div>
 
       <div class="flex min-w-0 items-center gap-2">
-        <LineBadge line={c.lineName} operator={v.operator} big />
-        <p class="min-w-0 flex-1 truncate text-[16px] font-semibold text-text">→ {c.direction}</p>
+        <LineBadge line={c.lineName} operator={v.operator} {city} agency={lineAg(c.lineName)} big />
+        <p class="flex min-w-0 flex-1 items-center gap-1 text-[16px] font-semibold text-text">
+          <Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" /><span class="sr-only">kierunek</span>
+          <span class="truncate">{c.direction}</span>
+        </p>
         {#if !c.notStarted}
           <DelayBadge sec={c.delaySec} size="md" />
         {/if}
@@ -469,12 +442,16 @@
 
       <dl class="grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-1 text-[13px]">
         <dt class="text-text-mute">Kurs</dt>
-        <dd class="text-text tabular-nums">z {c.firstStopName}, {c.startTime}–{c.endTime}{brigade ? `, brygada ${brigade}` : null}</dd>
+        <dd class="text-text tabular-nums">{train ? `${train}, ` : null}z {c.firstStopName}, {c.startTime}–{c.endTime}{brigade ? `, brygada ${brigade}` : null}</dd>
         {#if !c.notStarted}
           <!-- currentStopName is the last stop served: between stops the vehicle is past it -->
           <dt class="text-text-mute">Teraz</dt>
           <dd class="text-text">
-            {c.atStop ? "na przystanku" : c.nextStopName ? "za przystankiem" : "ostatni przystanek:"}
+            {#if rail}
+              {c.atStop ? "na stacji" : c.nextStopName ? "za stacją" : "ostatnia stacja:"}
+            {:else}
+              {c.atStop ? "na przystanku" : c.nextStopName ? "za przystankiem" : "ostatni przystanek:"}
+            {/if}
             <span class="font-semibold">{c.currentStopName}</span>
           </dd>
           {#if c.nextStopName}
@@ -486,20 +463,20 @@
 
       {#if c.notStarted}
         <p class="rounded-xl bg-tint/6 px-3 py-2.5 text-[13px] text-text">
-          Czeka na odjazd o <span class="font-semibold tabular-nums">{c.startTime}</span> z przystanku {c.firstStopName}.
+          Czeka na odjazd o <span class="font-semibold tabular-nums">{c.startTime}</span> {rail ? "ze stacji" : "z przystanku"} {c.firstStopName}.
         </p>
       {:else}
         <div class="flex flex-col gap-1.5">
-          <p class="flex justify-between gap-3 text-[12px] text-text-mute tabular-nums">
+          <p class="flex flex-wrap justify-between gap-x-3 text-[12px] text-text-mute tabular-nums">
             <span>Postęp kursu {Math.round(c.progressPct)}%</span>
-            <span>
-              {driven !== null && length !== null && length > 0
-                ? `${fmtKm(driven)} z ${fmtKm(length)}`
-                : `przystanek ${c.currentStopIndex + 1} z ${c.stopsCount}`}
-            </span>
+            {#if c.stopsCount > 0}<span>
+              {rail ? "stacja" : "przystanek"} {c.currentStopIndex + 1} z {c.stopsCount}{driven !== null && length !== null && length > 0
+                ? ` · ${km1.format(driven)} z ${fmtKm(length)}`
+                : null}
+            </span>{/if}
           </p>
           <div
-            class="h-1.5 overflow-hidden rounded-full bg-surface-3"
+            class="relative h-1.5 overflow-hidden rounded-full bg-surface-3"
             role="progressbar"
             aria-label="Postęp kursu"
             aria-valuemin={0}
@@ -507,6 +484,14 @@
             aria-valuenow={Math.round(c.progressPct)}
           >
             <div class="h-full rounded-full" style:width="{Math.min(100, Math.max(0, c.progressPct))}%" style:background={SERIES_FILL}></div>
+            <!-- a tick on the fill is a notch in the card's surface, on the track a faint mark -->
+            {#each stopTicks as at, i (i)}
+              <span
+                aria-hidden="true"
+                class="absolute inset-y-0 w-px {at <= c.progressPct ? 'bg-surface' : 'bg-text-faint'}"
+                style:left="{at}%"
+              ></span>
+            {/each}
           </div>
         </div>
       {/if}
@@ -554,7 +539,7 @@
           {#if v.lastSeenAt > 0}
             Ostatnio w trasie {fmtAgo(v.lastSeenAt, nowEpoch.current)}{loc?.name ? `. ${loc.name}` : ""}
           {:else}
-            Dziś nie wyjechał na trasę.
+            Dziś nie {rail ? "wyruszył w kurs" : "wyjechał na trasę"}.
           {/if}
         </p>
       </div>
@@ -570,7 +555,7 @@
         </button>
         {#if v.lastSeenAt > 0 && hasCoords && loc}
           <a
-            href="/?{v.operator === 'GZM' ? 'city=gzm&' : ''}map={loc.lat.toFixed(5)},{loc.lon.toFixed(5)},16"
+            href={mapHref(city, loc.lat, loc.lon)}
             class="{PILL} bg-surface-3 text-text hover:bg-tint/12"
           >
             <Svg icon={MAP} size={15} />
@@ -599,11 +584,11 @@
     <div class="mb-2 flex items-center justify-between gap-3">
       <h3 class="text-[15px] font-semibold text-text">{guess ? "Następny kurs (szacunek)" : "Następny kurs"}</h3>
       <span class="rounded-full bg-tint/6 px-2 py-0.5 text-[11.5px] font-medium text-text-mute">
-        {SOURCE_LABEL[p.source]}{p.seen ? `, ${p.seen.days} z ${p.seen.of} dni` : ""}
+        {rail && p.source === "schedule" ? "rozkład" : SOURCE_LABEL[p.source]}{p.seen ? `, ${p.seen.days} z ${p.seen.of} dni` : ""}
       </span>
     </div>
     <div class="flex items-center gap-2.5">
-      <LineBadge line={p.lineName} {operator} />
+      <LineBadge line={p.lineName} {operator} {city} agency={lineAg(p.lineName)} />
       <p class="min-w-0 flex-1 text-[13.5px] text-text">
         <span class="font-medium">{p.direction}</span><span class="block text-[12.5px] text-text-mute tabular-nums">
           {guess
@@ -622,7 +607,7 @@
         {#each p.later as l, i (i)}
           <li class="flex min-h-10 items-center gap-2.5 px-1 py-1.5">
             <span class="w-11 shrink-0 text-[12.5px] text-text-mute tabular-nums">{l.departureTime}</span>
-            <LineBadge line={l.lineName} {operator} />
+            <LineBadge line={l.lineName} {operator} {city} agency={lineAg(l.lineName)} />
             <span class="min-w-0 flex-1">
               <span class="block truncate text-[13px] text-text">{l.direction}</span>
               <span class="block truncate text-[11.5px] text-text-faint">z {l.fromStopName}</span>
@@ -641,10 +626,11 @@
   {@const open = expanded.has(c.id)}
   {@const panelId = `${uid}-${c.id}`}
   {@const brigade = brigadeOf(c)}
+  {@const train = trainOf(c)}
   {@const notStarted = live && "notStarted" in c && Boolean(c.notStarted)}
   {@const cancelled = c.status === "cancelled"}
   {@const km = c.drivenMeters !== undefined ? c.drivenMeters / 1000 : null}
-  {@const extra = [brigade ? `brygada ${brigade}` : null, km !== null && km > 0 ? fmtKm(km) : null].filter(Boolean).join(", ")}
+  {@const extra = [train, brigade ? `brygada ${brigade}` : null, km !== null && km > 0 ? fmtKm(km) : null].filter(Boolean).join(", ")}
   {@const expandable = (c.stops?.length ?? 0) > 0 || (cancelled && Boolean(c.cancelledReason))}
   <!-- a past GZM course keeps no stop list: such a row has nothing to expand -->
   <li id="course-{c.id}" class="scroll-mt-16">
@@ -653,10 +639,10 @@
       <span class="hidden w-[5.5rem] shrink-0 text-[12.5px] text-text-mute tabular-nums sm:block">
         {c.startTime}–{c.endTime}
       </span>
-      <LineBadge line={c.lineName} {operator} />
+      <LineBadge line={c.lineName} {operator} {city} agency={lineAg(c.lineName)} />
       <span class="min-w-0 flex-1">
         <span class="line-clamp-2 text-[13px] text-text">
-          {c.firstStopName} → {c.lastStopName}
+          {c.firstStopName} <Icon icon={ArrowRightIcon} size="0.88em" class="inline-block align-[-0.1em]" /><span class="sr-only">do</span> {c.lastStopName}
         </span>
         <span class="block text-[11.5px] text-text-faint tabular-nums">
           <span class="text-text-mute sm:hidden">{c.startTime}–{c.endTime}{extra ? ", " : ""}</span>{extra}
@@ -701,7 +687,7 @@
               <table class="w-full text-[12.5px] tabular-nums">
                 <thead class="sticky top-0 bg-surface-2 text-left text-text-mute">
                   <tr>
-                    <th scope="col" class="px-3 py-1.5 font-medium">Przystanek</th>
+                    <th scope="col" class="px-3 py-1.5 font-medium">{rail ? "Stacja" : "Przystanek"}</th>
                     <th scope="col" class="px-2 py-1.5 text-right font-medium">Rozkład</th>
                     <th scope="col" class="px-3 py-1.5 text-right font-medium">{c.status === "in_progress" ? "Prognoza" : "Ostatnia prognoza"}</th>
                   </tr>
@@ -733,7 +719,7 @@
               </table>
             </div>
           {:else}
-            <p class="text-[12.5px] text-text-mute">Brak listy przystanków dla tego kursu.</p>
+            <p class="text-[12.5px] text-text-mute">Brak listy {rail ? "stacji" : "przystanków"} dla tego kursu.</p>
           {/if}
         {/if}
       </div>
@@ -813,7 +799,7 @@
           <ul class="flex flex-wrap gap-2" aria-label="Linie obsłużone dziś">
             {#each v.lines as l (l)}
               <li>
-                <LineBadge line={l} operator={v.operator} big={l === v.mainLine} />
+                <LineBadge line={l} operator={v.operator} {city} agency={lineAg(l)} big={l === v.mainLine} />
               </li>
             {/each}
           </ul>
@@ -822,8 +808,10 @@
         {/if}
         <p class="mt-3 flex gap-2 text-[12px] leading-snug text-text-faint">
           <Svg icon={INFO} size={14} class="mt-px shrink-0" />
-          {v.operator === "GZM"
-            ? "Brygady kursów i następny kurs pochodzą z rozkładu GZM."
+          {rail
+            ? `Numery pociągów i następny kurs pochodzą ${brand.distSource}.`
+            : v.operator === "GZM"
+            ? `Brygady kursów i następny kurs pochodzą ${brand.distSource}.`
             : "MZK nie publikuje numerów brygad, dlatego pokazujemy linie obsłużone dziś przez ten pojazd."}
         </p>
       </Block>
@@ -871,18 +859,39 @@
       </Block>
     {:else if cardTab === "historia"}
       {#key v.sideNumber}
-        <VehicleHistory side={v.sideNumber} operator={v.operator} tile={kpi} />
+        <VehicleHistory side={v.sideNumber} {city} operator={v.operator} agency={zbAgency} tile={kpi} />
       {/key}
     {:else}
       {@const t = v.tech}
       <Block title="Dane techniczne">
-        {#if v.operator === "GZM"}
+        {#if rail}
+          <!-- the series' data from the server's lib/rail-models.json (unimaps-backend): no per-unit year, length class or equipment -->
+          <dl class="grid grid-cols-[minmax(0,130px)_1fr] gap-x-4 gap-y-2 text-[13px]">
+            <dt class="text-text-mute">Numer pojazdu</dt>
+            <dd class="font-semibold text-text tabular-nums">{v.label ?? v.sideNumber}</dd>
+            <dt class="text-text-mute">Przewoźnik</dt>
+            <dd class="text-text">{v.company || brand.name}</dd>
+            <dt class="text-text-mute">Seria</dt>
+            <dd class="text-text">{v.model || "–"}</dd>
+            {@render techRow("Producent", v.producer)}
+            {@render techRow("Rodzaj", t?.traction && TRACTION_LABEL[t.traction])}
+            {@render techRow("Człony", t?.cars && fmtCars(t.cars))}
+            {@render techRow("Długość", t?.lengthM && fmtMetres(t.lengthM))}
+            {@render techRow("Miejsca siedzące", t?.seats)}
+            {@render techRow("Prędkość maks.", t?.vmaxKmh && `${t.vmaxKmh} km/h`)}
+            {@render techRow("Lata produkcji serii", t?.builtYears)}
+          </dl>
+        {:else if v.operator === "GZM"}
           <!-- GZM publishes the model only: the rest comes from phototrans when it lists the vehicle -->
           <dl class="grid grid-cols-[minmax(0,130px)_1fr] gap-x-4 gap-y-2 text-[13px]">
             <dt class="text-text-mute">Numer taborowy</dt>
             <dd class="font-semibold text-text tabular-nums">#{v.label ?? v.sideNumber}</dd>
             <dt class="text-text-mute">Przewoźnik</dt>
-            <dd class="text-text">{v.company || "–"}</dd>
+            <dd class="flex items-center gap-1.5 text-text">
+              {#if agencyColor}<span class="h-2 w-2 shrink-0 rounded-full" style:background={agencyColor} aria-hidden="true"></span>{/if}
+              {v.company || "–"}
+            </dd>
+            {@render techRow("Wykonawca", t?.carrier)}
             {@render techRow("Producent", v.producer)}
             <dt class="text-text-mute">Model</dt>
             <dd class="text-text">{v.model || "–"}</dd>
@@ -918,34 +927,21 @@
             {@render techRow("Układ drzwi", t?.doors)}
           </dl>
         {/if}
-        {#if t}
+        {#if rail && t}
           <p class="mt-3 text-[12px] text-text-faint">
-            Źródło danych technicznych{photos.length > 0 ? " i zdjęć" : ""}:
+            Dane: <a href={t.page} target="_blank" rel="noopener" class="font-medium text-primary hover:underline">{sourceName(t.page)}</a>
+          </p>
+        {:else if t?.page.startsWith(MYTABOR_PAGE)}
+          <p class="mt-3 text-[12px] text-text-faint">
+            Dane: <a href={t.page} target="_blank" rel="noopener" class="font-medium text-primary hover:underline">mytabor.pl</a>
+          </p>
+        {:else if t}
+          <p class="mt-3 text-[12px] text-text-faint">
+            Źródło danych technicznych:
             <a href={t.page} target="_blank" rel="noopener" class="font-medium text-primary hover:underline">phototrans.eu</a>
           </p>
         {/if}
       </Block>
-
-      {#if photos.length > 0}
-        <Block title="Zdjęcia">
-          <ul class="-mx-1 divide-y divide-hairline">
-            {#each photos as p, i (p.thumb)}
-              <li class="flex min-h-11 items-center gap-3 pl-1">
-                <span class="min-w-0 flex-1 truncate text-[13px] text-text">{photoCredit(p)}</span>
-                <a
-                  href={p.page}
-                  target="_blank"
-                  rel="noopener"
-                  aria-label="Otwórz zdjęcie {i + 1} z {photos.length} na phototrans.eu"
-                  class="inline-flex min-h-11 shrink-0 items-center px-2 text-[13px] font-medium text-primary hover:underline"
-                >
-                  Otwórz
-                </a>
-              </li>
-            {/each}
-          </ul>
-        </Block>
-      {/if}
     {/if}
   </div>
 {/snippet}
@@ -972,15 +968,22 @@
       onpointercancel={onPullEnd}
     >
       <div aria-hidden="true" class="mx-auto mt-2 h-1 w-10 shrink-0 rounded-full bg-tint/15 md:hidden"></div>
-      <header class="flex shrink-0 items-center gap-2 border-b border-hairline px-4 pb-3 pt-2 md:pt-4">
+      <header
+        class="flex shrink-0 items-center gap-2 border-b border-hairline px-4 pb-3 pt-2 md:pt-4"
+        style:box-shadow="inset 3px 0 0 {accentOf(city, company, side)}"
+      >
         <div class="min-w-0 flex-1">
-          <h2 id={titleId} class="truncate text-[18px] font-bold text-text tabular-nums">
-            Pojazd #{label}
+          <p class="flex min-w-0 items-center gap-1.5 text-[12.5px] text-text-mute">
+            {#if rail}<KsLogo class="h-3 w-auto shrink-0" />{/if}
+            <span class="truncate">{company || brand.name}</span>
+          </p>
+          <h2 id={titleId} class="truncate text-[28px] leading-tight font-bold text-text tabular-nums">
+            <span class="sr-only">{"Pojazd "}</span>{hash}{label}
           </h2>
         </div>
         <ShareLink
-          title="Pojazd {brand.short} #{label}"
-          path="/brygady?{city === 'gzm' ? 'city=gzm&' : ''}tabor={encodeURIComponent(side)}"
+          title="Pojazd {brand.short} {hash}{label}"
+          path="/brygady?{city !== 'bb' ? `city=${city}&` : ''}tabor={encodeURIComponent(side)}"
         />
         {#if onStep && (prev || next)}
           <button
@@ -1016,9 +1019,11 @@
     <div bind:this={scroller} class="kb-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1.25rem,env(safe-area-inset-bottom))]">
       {#if !vehicle && notFound}
         <div class="px-4 py-12 text-center">
-          <p class="text-[15px] font-medium text-text">Nie znamy pojazdu #{label}</p>
+          <p class="text-[15px] font-medium text-text">Nie znamy {rail ? "pociągu" : "pojazdu"} {hash}{label}</p>
           <p class="mx-auto mt-1 max-w-sm text-[13px] text-text-mute">
-            {city === "gzm"
+            {rail
+              ? "Ten pociąg nie wyruszył dziś w kurs. Link mógł się zestarzeć albo numer ma literówkę."
+              : city !== "bb"
               ? "Ten pojazd nie wyjechał dziś na trasę. Link mógł się zestarzeć albo numer ma literówkę."
               : "Tego numeru nie ma we flocie MZK Bielsko-Biała. Link mógł się zestarzeć albo numer ma literówkę."}
           </p>
@@ -1042,12 +1047,7 @@
           </button>
         </div>
       {:else}
-        {#if vehicle}
-          {@render hero(vehicle)}
-        {:else}
-          <div class="skeleton mb-3 h-[200px] w-full md:h-[280px]"></div>
-        {/if}
-        <div class="flex flex-col gap-3.5 px-4 pt-1">
+        <div class="flex flex-col gap-3.5 px-4 pt-4">
           {#if vehicle && detail.error && !notFound}
             <p class="flex items-center gap-2 rounded-xl bg-surface px-3 py-2 text-[12.5px] text-late">
               <Svg icon={ALERT} size={14} />
@@ -1058,7 +1058,7 @@
           {#if model !== undefined}
             <div class="flex flex-col gap-1.5">
               <h3 class="text-[22px] leading-tight font-bold tracking-[-0.01em] text-text">{model || "Model nieustalony"}</h3>
-              <p class="text-[13px] text-text-mute tabular-nums">{idLine}</p>
+              {#if idLine}<p class="text-[13px] text-text-mute tabular-nums">{idLine}</p>{/if}
               {#if tags.length > 0}
                 <ul class="flex flex-wrap gap-1.5" aria-label="Cechy pojazdu">
                   {#each tags as t (t)}

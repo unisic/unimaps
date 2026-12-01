@@ -1,13 +1,13 @@
 /**
  * Crawls phototrans.eu into lib/phototrans.json: the current fleet of every mapped operator, each
- * vehicle's production year and its newest photos. Run it from a home connection (phototrans'
+ * vehicle's production year. Run it from a home connection (phototrans'
  * Cloudflare answers a datacenter IP with 403), then commit the file. One request per second; the
  * pages of a run are kept under --cache so a rerun the same day resumes, and removed after a
  * successful run (~2500 pages, ~250 MB while it runs, ~45 min).
  *
  * Usage:
  *   npm run build:phototrans
- *   npm run build:phototrans -- --cache output/phototrans-cache --photos 5
+ *   npm run build:phototrans -- --cache output/phototrans-cache
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -54,10 +54,8 @@ const OUT = path.join("lib", "phototrans.json");
 const { values } = parseArgs({
   options: {
     cache: { type: "string", default: path.join("output", "phototrans-cache") },
-    photos: { type: "string", default: "5" },
   },
 });
-const maxPhotos = Math.max(0, Math.trunc(Number(values.photos)) || 0);
 const cacheDir = path.join(values.cache as string, new Date().toISOString().slice(0, 10));
 fs.mkdirSync(cacheDir, { recursive: true });
 
@@ -122,7 +120,7 @@ async function main(): Promise<void> {
         const key = ptKey(o.city, o.prefix + veh.number);
         if ((listed.get(key) ?? -1) >= veh.photos) continue;
         listed.set(key, veh.photos);
-        const page = parseVehiclePage(await get(`15,${veh.id},${o.op}.html`), maxPhotos);
+        const page = parseVehiclePage(await get(`15,${veh.id},${o.op}.html`));
         // a group is written once, on its first kept vehicle: an operator mapped twice or ranged adds no empty groups
         let g = groupAt.get(`${o.op}/${og.id}`);
         if (g === undefined) {
@@ -141,7 +139,7 @@ async function main(): Promise<void> {
             }) - 1;
           groupAt.set(`${o.op}/${og.id}`, g);
         }
-        vehicles[key] = { g, v: veh.id, b: page.built, p: page.photos };
+        vehicles[key] = { g, v: veh.id, b: page.built };
         for (const f of page.former) {
           if (f.op === o.op && f.until >= recent && ours(f.number)) aliases.push([ptKey(o.city, o.prefix + f.number), vehicles[key]]);
         }
@@ -168,8 +166,7 @@ async function main(): Promise<void> {
   fs.writeFileSync(`${OUT}.tmp`, body);
   fs.renameSync(`${OUT}.tmp`, OUT);
   fs.rmSync(cacheDir, { recursive: true, force: true });
-  const withPhotos = keys.filter((k) => vehicles[k].p.length > 0).length;
-  console.log(`[phototrans] ${OUT}: ${groups.length} groups, ${keys.length} vehicles, ${withPhotos} with photos, ${fetched} pages fetched`);
+  console.log(`[phototrans] ${OUT}: ${groups.length} groups, ${keys.length} vehicles, ${fetched} pages fetched`);
 }
 
 main().catch((err: unknown) => {

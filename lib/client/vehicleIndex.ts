@@ -38,7 +38,14 @@ export function legVehicle(leg: ConnectionLeg, date: string | undefined, idx: Ve
   const id = String(leg.tripId);
   // KB legs carry the built feed's "<upstream id>_<service>" trip id, the bus the bare upstream id
   const v = idx.bySched.get(schedTripKey(leg.operator === "KB" ? id.split("_", 1)[0] : id));
-  return v && Math.abs(planTs - v.updated_at) < SAME_VISIT_SEC ? v : null;
+  // a region journey has legs of networks whose fleet this page does not load: never a bus of the other id dialect
+  if (!v || (leg.operator === "GZM") !== (v.operator === "GZM")) return null;
+  return Math.abs(planTs - v.updated_at) < SAME_VISIT_SEC ? v : null;
+}
+
+/** The leg's bus: the one on its trip, else the one the server named (still on the brigade's previous trip), or null. */
+export function legBus(leg: ConnectionLeg, date: string | undefined, idx: VehicleIndex): Vehicle | null {
+  return legVehicle(leg, date, idx) ?? (leg.vehicleId ? idx.byExec.get(leg.vehicleId) : null) ?? null;
 }
 
 /** A transfer the live delays break: the feeder arrives (plus the walk) after the next bus leaves.

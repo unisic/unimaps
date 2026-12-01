@@ -27,7 +27,7 @@ export const labelOf = (v: FleetSummaryItem) => v.label ?? v.sideNumber;
 export const knownModels = (vehicles: FleetSummaryItem[]): FleetSummaryItem[] =>
   vehicles.map((v) => (v.model.endsWith(`#${v.sideNumber}`) ? { ...v, model: "" } : v));
 
-/** GZM's only tram company: its vehicles without a photo get the tram glyph */
+/** GZM's only tram company: its models get the tram glyph in the model list */
 export const TRAM_COMPANY = "Tramwaje Śląskie";
 
 export const bySide = (a: FleetSummaryItem, b: FleetSummaryItem) =>
@@ -102,7 +102,6 @@ export interface ModelGroup {
   late: number;
   /** "2016-2025" from the vehicles' own years, else the fleet table's range */
   years: string;
-  thumb?: string;
   /** "mixed" = the model runs on more than one */
   fuel: FleetSummaryItem["fuelType"] | "mixed";
   length: FleetSummaryItem["lengthCategory"] | "mixed";
@@ -131,8 +130,6 @@ export function groupModels(list: FleetSummaryItem[]): ModelGroup[] {
       ...n,
       late: vs.filter(isLate).length,
       years: built.length === 0 ? (vs[0].year ?? "") : lo === hi ? String(lo) : `${lo}-${hi}`,
-      // a running vehicle's photo first: it is the one on the street today
-      thumb: (vs.find((v) => v.thumb && v.status === "active") ?? vs.find((v) => v.thumb))?.thumb,
       fuel: sameOr(vs.map((v) => v.fuelType)),
       length: sameOr(vs.map((v) => v.lengthCategory)),
     });

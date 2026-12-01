@@ -24,15 +24,6 @@ export type { VehicleFeatures };
 export type FleetFuelType = "diesel" | "electric" | "hydrogen" | "hybrid" | "cng";
 export type FleetLengthCategory = "MINI" | "MIDI" | "MAXI" | "MEGA";
 
-/** A phototrans photo: the browser loads `thumb` from phototrans, `page` shows the original. */
-export interface VehiclePhoto {
-  thumb: string;
-  page: string;
-  author: string;
-  /** YYYY-MM-DD, null when phototrans gives none */
-  date: string | null;
-}
-
 /** Technical data from phototrans that the fleet sources lack. */
 export interface VehicleTech {
   body?: string;
@@ -44,7 +35,17 @@ export interface VehicleTech {
   built?: number;
   /** year the operator took the vehicle over */
   since?: number;
-  /** the vehicle's phototrans page (source credit) */
+  /** the company running the vehicle for the organiser (mytabor.pl only) */
+  carrier?: string;
+  /** rail (ks, the server's lib/rail-models.json, unimaps-backend): EZT = electric unit, SZT = diesel unit */
+  traction?: "EZT" | "SZT";
+  cars?: number;
+  lengthM?: number;
+  seats?: number;
+  vmaxKmh?: number;
+  /** production years of the series, e.g. "1962-1993" */
+  builtYears?: string;
+  /** the vehicle's phototrans page, mytabor.pl's site, or the rail series' article (source credit) */
   page: string;
 }
 
@@ -73,6 +74,8 @@ export interface VehicleCourseRecord {
   endSecs: number;
   /** GZM: the trip's GTFS brigade, shown as "<line>/<brigade>" (MZK publishes none) */
   brigade?: string;
+  /** rail (ks): the raw trip_short_name, train number and name ("40124 Rawa") */
+  tripName?: string;
   /** last observed delay of the course (≈ arrival delay for a finished one) */
   delaySec: number;
   stopsCount: number;
@@ -144,6 +147,8 @@ export interface FleetHistoryCourse {
   startSecs: number;
   endSecs: number;
   brigade?: string;
+  /** rail (ks): the train's trip_short_name */
+  tripName?: string;
   delaySec: number;
   status: "completed" | "cancelled";
   drivenMeters: number;
@@ -202,7 +207,6 @@ export interface FleetVehicleDetail {
   stats: FleetVehicleStats;
   /** from the phototrans index; absent when phototrans has no such vehicle */
   tech?: VehicleTech;
-  photos?: VehiclePhoto[];
 }
 
 /**
@@ -223,6 +227,8 @@ export interface FleetSummaryItem {
   lineName?: string;
   direction?: string;
   brigade?: string;
+  /** rail (ks): the current course's raw trip_short_name ("40124 Rawa") */
+  tripName?: string;
   /** scheduled departure from the first stop of the current course, HH:MM */
   startTime?: string;
   firstStopName?: string;
@@ -242,13 +248,6 @@ export interface FleetSummaryItem {
   lastLineName?: string;
   /** production year, from the phototrans index */
   built?: number;
-  /** the newest phototrans thumbnail, "<dir>/<photo id>": see ptThumbUrl */
-  thumb?: string;
-}
-
-/** The URL of a FleetSummaryItem `thumb` (the card's VehiclePhoto.thumb is already one). */
-export function ptThumbUrl(thumb: string): string {
-  return `https://phototrans.eu/images/photos/thumbnail/${thumb}.jpg`;
 }
 
 export interface FleetStats {

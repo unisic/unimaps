@@ -23,8 +23,6 @@ export interface CityConfig {
   agency: string;
   center: [number, number];
   zoom: number;
-  /** zoom from which stop markers are drawn (GZM has ~7400 stops, so one level later) */
-  stopMinZoom: number;
   /** the operator's mark in the city chooser (a logo under /logos/ sits on a white tile); null = monogram */
   logo: string | null;
   /** a zbiorkom city's operator colour (vehicle pills, stops, line badges); null = BB, which colours by operator */
@@ -34,10 +32,15 @@ export interface CityConfig {
   vehiclesRefreshMs: number;
   /** extra data credit, plain text (no markup): rendered in the menu and in the Leaflet attribution */
   attribution: string | null;
+  /** a rail operator's network (Koleje Śląskie), not a city: never a page of its own, drawn over every city's map
+   *  (lib/client/railOverlay.ts), stations instead of poles */
+  rail?: boolean;
+  /** the "Utrudnienia" sheet's source line: the server scrapes this city's news (cities.json `news`) */
+  news?: string;
 }
 
 /* operator marks in public/logos (sources and licences: public/logos/SOURCES.md); the rest get a monogram */
-const LOGO_SVG = new Set(["elk", "krasnik", "opole", "poznan", "przemysl", "szczecin", "warsaw", "zielonaGora"]);
+const LOGO_SVG = new Set(["elk", "krasnik", "opole", "poznan", "przemysl", "rybnik", "szczecin", "warsaw", "zielonaGora"]);
 const LOGO_PNG = new Set([
   "bialystok", "boleslawiec", "chelm", "cieszyn", "czestochowa", "elblag", "gorzow", "kalisz", "kielce",
   "kolobrzeg", "konin", "koszalin", "krakow", "kutno", "legnica", "leszno", "lodz", "mielec", "olsztyn",
@@ -53,13 +56,14 @@ function zbConfig(slug: ZbSlug): CityConfig {
     agency: c.agency,
     center: c.center,
     zoom: c.zoom,
-    stopMinZoom: c.stopMinZoom ?? 14,
     logo: LOGO_SVG.has(slug) ? `/logos/${slug}.svg` : LOGO_PNG.has(slug) ? `/logos/${slug}.png` : null,
     color: c.color ?? "#475569",
     lineColors: c.lineColors,
     // zbiorkom publishes positions on a 10 s grid and the server polls it only while a page asks
     vehiclesRefreshMs: 10_000,
     attribution: c.agency,
+    rail: c.rail,
+    news: c.news,
   };
 }
 
@@ -69,7 +73,6 @@ export const CITY: Record<City, CityConfig> = {
     agency: "Komunikacja Beskidzka i MZK Bielsko-Biała",
     center: [49.822, 19.046],
     zoom: 11,
-    stopMinZoom: 14,
     logo: "/brand.svg",
     color: null,
     vehiclesRefreshMs: 4000,
@@ -84,21 +87,28 @@ export const CITY: Record<City, CityConfig> = {
     agency: "Autobusy, tramwaje i trolejbusy ZTM",
     center: [50.2615, 19.0273],
     zoom: 11,
-    stopMinZoom: 15,
     logo: "/gzm-logo.svg",
     color: ZB_CITIES.gzm.color ?? null,
     // the server's SDIP overlay moves a vehicle every ~5 s (p50); it polls SDIP only while this is requested
     vehiclesRefreshMs: 5000,
     attribution: "ZTM / Metropolia GZM (CC BY)",
+    news: ZB_CITIES.gzm.news,
   },
 };
 
-/** every zbiorkom city but GZM, by Polish name: the "Inne miasto" lists */
+/** A city a page can show: every one but a rail network, which is drawn over every page instead. */
+export const isPageCity = (v: unknown): v is City => isCity(v) && !CITY[v].rail;
+
+/** every zbiorkom city but GZM and the rail networks, by Polish name: the "Inne miasto" lists */
 export const OTHER_CITIES: readonly { id: ZbSlug; label: string }[] =
-  ZB_SLUGS.filter((s) => s !== "gzm")
+  ZB_SLUGS.filter((s) => s !== "gzm" && !CITY[s].rail)
     .map((id) => ({ id, label: CITY[id].name }))
     .sort((a, b) => a.label.localeCompare(b.label, "pl"));
 
+
+/** The networks one connection search covers: a journey from any of their pages may ride all three. */
+export const REGION: readonly City[] = ["bb", "gzm", "ks"];
+export const inRegion = (c: City): boolean => REGION.includes(c);
 
 /** Shown instead of a generic error while the server answers 503 "Data is loading" (a city's feed still loading). */
 export const GZM_LOADING =
@@ -133,6 +143,8 @@ export function cityAt(lat: number, lon: number): City | null {
   let best: City | null = null;
   let bestRatio = 1;
   for (const c of Object.keys(CITY) as City[]) {
+    // a region-wide rail network would beat the city under it everywhere
+    if (CITY[c].rail) continue;
     const r = reachRatio(lat, lon, c);
     if (r <= bestRatio) [best, bestRatio] = [c, r];
   }
@@ -175,18 +187,24 @@ export function cityOfId(id: string | number | null | undefined): City {
 /**
  * Which city a page load shows. The URL decides first: ?city=<slug> or a prefixed stop/exec/trip id names
  * that city, any other app param (an old BB deep link) means BB. Without either, the stored choice; null
- * when there is none (show the picker).
+ * when there is none (show the picker). A rail network (?city=ks, a ks: id, a stored "ks") is no page: it
+ * is drawn over every map, so it opens on the stored city, else GZM (the network centres on Katowice).
  */
 export function resolveCity(search: string, stored: string | null): City | null {
   const p = new URLSearchParams(search);
   const c = p.get("city");
-  if (isCity(c)) return c;
+  if (isPageCity(c)) return c;
+  let rail = isCity(c);
   for (const k of ["stop", "exec", "trip"]) {
     const id = cityOfId(p.get(k));
-    if (id !== "bb") return id;
+    if (id === "bb") continue;
+    if (!CITY[id].rail) return id;
+    rail = true;
   }
+  if (rail) return isPageCity(stored) ? stored : "gzm";
   if (APP_PARAMS.some((k) => p.has(k))) return "bb";
-  return isCity(stored) ? stored : null;
+  // a stored "ks" (saved while it was a page) is no page city: GZM, but only after a BB deep link had its say
+  return isPageCity(stored) ? stored : isCity(stored) ? "gzm" : null;
 }
 
 /** A "?..." search string with the city marker; BB is returned unchanged. */

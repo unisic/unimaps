@@ -2,6 +2,7 @@
   import type { GeoHit } from "@/lib/client/api";
   import type { GeoPos } from "@/components/hooks.svelte";
   import type { BaseLayerId, TopBarSearchHandle } from "@/components/topbar";
+  import type { City } from "@/lib/client/city";
   import type { LineInfo, Stop, Vehicle } from "@/lib/client/types";
 
   export interface TopBarProps {
@@ -11,17 +12,19 @@
     onToggleStops: () => void;
     baseLayer: BaseLayerId;
     onBaseLayer: (id: BaseLayerId) => void;
-    /** opens the service-announcements sheet ("Utrudnienia") */
-    onOpenAnnouncements: () => void;
     /** opens the "Inne miasto" sheet (every city but BB and GZM) */
     onOpenCity: () => void;
     // Search props
     stops: Stop[];
+    /** the rail overlay's stations and trains, searched after the page's own */
+    railStops: Stop[];
+    railVehicles: Vehicle[];
     geoPos: GeoPos | null;
     onLocate: () => void;
     onPickStop: (s: Stop) => void;
     onPickVehicle: (v: Vehicle) => void;
-    onOpenLine: (l: LineInfo) => void;
+    /** `city`: the line's network when it is not the page's (a rail line) */
+    onOpenLine: (l: LineInfo, city?: City) => void;
     onClearView: () => void;
     onOpenNearby: () => void;
     onOpenConnections?: () => void;
@@ -45,7 +48,6 @@
     CaretDownIcon,
     DownloadSimpleIcon,
     HeartIcon,
-    MegaphoneSimpleIcon,
     MoonIcon,
     NavigationArrowIcon,
     SlidersHorizontalIcon,
@@ -59,8 +61,9 @@
   import { BASE_LAYERS } from "@/components/topbar";
   import Segmented from "@/components/ui/Segmented.svelte";
   import SwitchRow from "@/components/ui/SwitchRow.svelte";
-  import { announcementsOf } from "@/lib/client/announcements";
+  import { announcer, setAnnouncer } from "@/lib/client/announcer";
   import { CITY, getPageCity, switchCity, withCity } from "@/lib/client/city";
+  import { isFleetCity } from "@/lib/client/fleet";
   import { IOS_INSTALL_HINT, install, promptInstall } from "@/lib/client/install";
   import { setSmoothMotion, smoothMotion } from "@/lib/client/smoothMotion";
   import { setThemePref, themePref, type ThemePref } from "@/lib/client/theme";
@@ -72,9 +75,10 @@
     onToggleStops,
     baseLayer,
     onBaseLayer,
-    onOpenAnnouncements,
     onOpenCity,
     stops,
+    railStops,
+    railVehicles,
     geoPos,
     onLocate,
     onPickStop,
@@ -123,9 +127,6 @@
   let root = $state<HTMLDivElement>();
   const city = getPageCity();
   const bb = city === "bb";
-  /* the announcements store (and its poll) only runs while its button is rendered: it subscribes on read.
-     It notifies at most once per 15 min: no extra work in the 5 s cycle */
-  const announcements = announcementsOf(city);
 
   /* close the menu on outside tap */
   $effect(() => {
@@ -170,6 +171,8 @@
   <div class="surface flex h-12 items-center gap-1 rounded-full pl-3.5 pr-1.5">
     <TopBarSearch
       {stops}
+      {railStops}
+      {railVehicles}
       {geoPos}
       {onLocate}
       {onPickStop}
@@ -212,28 +215,6 @@
       <span class="h-1.5 w-1.5 rounded-full {offline ? 'bg-danger' : 'animate-pulse-dot bg-good'}" aria-hidden="true"
       ></span>{count ?? "…"}
     </span>
-
-    {#if bb || city === "gzm"}
-      <button
-        type="button"
-        aria-label={announcements.unseen ? "Utrudnienia w ruchu (nowe komunikaty)" : "Utrudnienia w ruchu"}
-        title="Utrudnienia w ruchu"
-        onclick={() => {
-          menu = false;
-          searchRef?.current?.blur();
-          onOpenAnnouncements();
-        }}
-        class="tap relative grid h-10 w-10 shrink-0 place-items-center rounded-full text-[19px] text-text-mute hover:bg-tint/8 hover:text-text md:h-9 md:w-9 md:text-[18px]"
-      >
-        <Icon icon={MegaphoneSimpleIcon} />
-        {#if announcements.unseen}
-          <span
-            class="absolute right-2 top-2 h-2 w-2 rounded-full bg-primary ring-2 ring-surface animate-pop md:right-1.5 md:top-1.5"
-            aria-hidden="true"
-          ></span>
-        {/if}
-      </button>
-    {/if}
 
     <!-- Map settings button -->
     <button
@@ -305,6 +286,15 @@
           label="Płynny ruch pojazdów"
           hint="Szacuje pozycję autobusu między aktualizacjami"
         />
+        <!-- recordings exist for GZM only -->
+        {#if city === "gzm"}
+          <SwitchRow
+            checked={announcer.current}
+            onToggle={() => setAnnouncer(!announcer.current)}
+            label="Zapowiedzi przystanków"
+            hint="Głosowo podaje następny przystanek w otwartym kursie"
+          />
+        {/if}
       </div>
 
       <div class="mt-1 border-t border-hairline pt-1">
@@ -315,8 +305,8 @@
         {@render setting("Motyw", themePick)}
       </div>
 
-      <!-- the fleet tracker exists for BB (MZK) and GZM only: /brygady?city=<other> would show BB -->
-      {#if bb || city === "gzm"}
+      <!-- the fleet tracker exists for BB (MZK) and the "fleet" cities only: /brygady?city=<other> would show BB -->
+      {#if isFleetCity(city)}
         <a
           href="/brygady{withCity('', city)}"
           class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"

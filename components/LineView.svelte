@@ -3,14 +3,15 @@
 
   import BottomSheet from "@/components/BottomSheet.svelte";
   import Icon from "@/components/Icon.svelte";
-  import { ArrowsDownUpIcon, CaretRightIcon, XIcon } from "@/components/icon-paths";
+  import { ArrowRightIcon, ArrowsDownUpIcon, CaretRightIcon, XIcon } from "@/components/icon-paths";
   import ErrorState from "@/components/ui/ErrorState.svelte";
   import IconButton from "@/components/ui/IconButton.svelte";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import ModeIcon from "@/components/ui/ModeIcon.svelte";
   import SkeletonRows from "@/components/ui/SkeletonRows.svelte";
   import { fetchJSON, isWarming } from "@/lib/client/api";
-  import { cityUrl, GZM_LOADING, type City } from "@/lib/client/city";
+  import { CITY, cityOfId, cityUrl, GZM_LOADING, type City } from "@/lib/client/city";
+  import { agencyStyle } from "@/lib/shared/cities";
   import {
     delayTxt,
     displayStopName,
@@ -19,9 +20,10 @@
     todayISO,
     transitMode,
     wozPlural,
+    pociagPlural,
   } from "@/lib/client/format";
-  import { buildDirection, onLine, placeVehicles, splitDirections } from "@/lib/client/lineRoute";
-  import type { LineInfo, LineResponse, LineVariant, Stop, Vehicle } from "@/lib/client/types";
+  import { buildDirection, onLine, placeVehicles, splitDirections, type LinePattern } from "@/lib/client/lineRoute";
+  import type { LineInfo, LineResponse, Stop, Vehicle } from "@/lib/client/types";
 
   /** A line as zbiorkom.live shows it: one direction at a time (all of its patterns merged into one stop list), the
    *  line's live vehicles on that list, each stop's departures of every course one tap away. Mounted only while open. */
@@ -38,6 +40,7 @@
   }: {
     desktop: boolean;
     line: LineInfo;
+    /** the line's network: the page's, or the rail overlay's (a rail line opened on any page) */
     city: City;
     /** the whole live fleet (the poll's array); the line's own are picked here */
     vehicles: readonly Vehicle[];
@@ -46,7 +49,7 @@
     onSelectStop: (s: Stop) => void;
     onPickVehicle: (v: Vehicle) => void;
     /** the direction on screen as one pattern (trunk shape, merged stops) for the map layer; null on close */
-    onVariant: (v: LineVariant | null) => void;
+    onVariant: (v: LinePattern | null) => void;
     onClose: () => void;
   } = $props();
 
@@ -110,14 +113,17 @@
   $effect(() => {
     const set = onVariant;
     const d = dir;
-    const trunk = d && data ? data.variants[d.variants[0]] : null;
-    const shown: LineVariant | null =
-      d && trunk ? { headsign: d.headsign, shape: trunk.shape, stops: d.rows, times: [], trips: [] } : null;
+    const vs = data?.variants;
+    const trunk = d && vs ? vs[d.variants[0]] : null;
+    const shown: LinePattern | null =
+      d && trunk && vs ? { headsign: d.headsign, shape: trunk.shape, stops: d.rows, branches: d.variants.slice(1).map((i) => vs[i]) } : null;
     untrack(() => set(shown));
   });
   onMount(() => () => onVariant(null));
 
-  const mine = $derived(vehicles.filter((v) => onLine(v, line)));
+  const mine = $derived(vehicles.filter((v) => onLine(v, line) && cityOfId(v.id) === city));
+  /* a rail network's line (lib/client/railOverlay.ts): trains, not buses, and no "#" before their numbers */
+  const rail = $derived(!!CITY[city].rail);
   const beads = $derived(data && dir ? placeVehicles(data.variants, dir, mine) : []);
   /* each bead in the row it is heading for, offset sideways from the ones already there */
   const beadsByRow = $derived.by(() => {
@@ -130,7 +136,9 @@
     }
     return rows;
   });
-  const color = $derived(operatorColor(line.operator, line.name));
+  const color = $derived(operatorColor(line.operator, line.name, city, line.agency));
+  /* a merged city's organiser of the line (rybnik: KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory, a gmina) */
+  const agency = $derived(line.operator === "GZM" ? agencyStyle(city, line.agency) : null);
   const nowMin = $derived(data && data.date === today ? clock : null);
 
   function swap() {
@@ -159,15 +167,18 @@
   {#snippet header()}
     <header class="px-4 pb-3 pt-2 md:pt-4">
       <div class="flex items-center gap-3">
-        <LineBadge line={line.name} operator={line.operator} big />
+        <LineBadge line={line.name} operator={line.operator} {city} agency={line.agency} big />
         <div class="min-w-0 flex-1">
-          <h2 class="truncate text-[17px] font-semibold leading-tight tracking-tight text-text">
-            {dir ? `→ ${displayStopName(dir.headsign)}` : `Linia ${line.name}`}
+          <h2 class="flex min-w-0 items-center gap-1 text-[17px] font-semibold leading-tight tracking-tight text-text">
+            {#if dir}<Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" /><span class="sr-only">kierunek</span>{/if}
+            <span class="truncate">{dir ? displayStopName(dir.headsign) : `Linia ${line.name}`}</span>
           </h2>
           <p class="mt-0.5 truncate text-[12px] text-text-faint">
-            {dir ? `z ${displayStopName(dir.rows[0].name)}, ` : ""}{mine.length > 0
-              ? `${mine.length} ${wozPlural(mine.length)} na trasie`
-              : "brak wozów na trasie"}
+            {agency ? `${agency.name} · ` : ""}{dir ? `z ${displayStopName(dir.rows[0].name)}, ` : ""}{mine.length > 0
+              ? `${mine.length} ${rail ? pociagPlural(mine.length) : wozPlural(mine.length)} na trasie`
+              : rail
+                ? "brak pociągów na trasie"
+                : "brak wozów na trasie"}
           </p>
         </div>
         {#if dirs.length > 1}
@@ -250,10 +261,10 @@
               <button
                 type="button"
                 onclick={() => onPickVehicle(b.v)}
-                aria-label={`${b.v.side_number ? `Wóz #${b.v.side_number}` : "Wóz"} → ${displayStopName(b.v.headsign)}${
+                aria-label={`${rail ? "Pociąg" : "Wóz"}${b.v.side_number ? ` ${rail ? "" : "#"}${b.v.side_number}` : ""} → ${displayStopName(b.v.headsign)}${
                   b.v.delay != null && !b.v.not_started ? `, ${delayTxt(b.v.delay)}` : ""
                 }`}
-                title={b.v.side_number ? `#${b.v.side_number}` : undefined}
+                title={b.v.side_number ? `${rail ? "" : "#"}${b.v.side_number}` : undefined}
                 class="tap absolute z-10 grid size-6 place-items-center rounded-full bg-(--line-c) text-[14px] text-white ring-2 ring-bg transition-transform duration-500"
                 style:left={`${15 + b.x * 14}px`}
                 style:top="0"
@@ -268,7 +279,7 @@
                   {@render hourGrid(r.times, nowMin)}
                 {:else}
                   <p class="text-[12.5px] text-text-faint">
-                    {i === rows.length - 1 ? "Przystanek końcowy." : "Tu kursy tylko kończą bieg."}
+                    {i === rows.length - 1 ? (rail ? "Stacja końcowa." : "Przystanek końcowy.") : "Tu kursy tylko kończą bieg."}
                   </p>
                 {/if}
                 {#if stop}

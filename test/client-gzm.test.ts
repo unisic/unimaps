@@ -4,7 +4,7 @@ import { afterEach, describe, it } from "node:test";
 import { tripAlertKey } from "../lib/client/alerts";
 import { getTrip, HttpError, isWarming, tripWarming } from "../lib/client/api";
 import { CITY, cityAt, cityOfId, cityToOffer, cityUrl, resolveCity, withCity } from "../lib/client/city";
-import { DENSE_FLEET, fleetMarkers, PILL_MIN_ZOOM } from "../lib/client/fleetMarkers";
+import { fleetMarkers, PILL_MIN_ZOOM } from "../lib/client/fleetMarkers";
 import { arrivedSecs, BRAND_GZM, BRAND_KB, BRAND_MZK, isMzk, operatorColor } from "../lib/client/format";
 import { loadDay } from "../lib/client/timetable";
 import { buildSearch, EMPTY_URL_STATE, parseUrlState } from "../lib/client/urlState";
@@ -29,18 +29,15 @@ describe("fleet markers", () => {
   const box = { s: 49.5, w: 19, n: 50.5, e: 19.1 };
   const fleet = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i, lat: 49 + (i % 3), lon: 19.05 }));
 
-  it("keeps every pill of a BB-sized fleet at any zoom", () => {
-    const small = fleet(DENSE_FLEET);
-    for (const zoom of [9, 12, 16]) assert.deepEqual(fleetMarkers(small, zoom, box), { dots: false, list: small });
-  });
-
-  it("draws a dense fleet as dots zoomed out and as pills in the box zoomed in", () => {
-    const big = fleet(DENSE_FLEET + 2);
-    assert.deepEqual(fleetMarkers(big, PILL_MIN_ZOOM - 0.5, box), { dots: true, list: big });
-    const near = fleetMarkers(big, PILL_MIN_ZOOM, box);
-    assert.equal(near.dots, false);
-    assert.deepEqual(new Set(near.list.map((v) => v.lat)), new Set([50]));
-    assert.equal(near.list.length, 84);
+  it("draws any fleet, small or dense, as dots zoomed out and as pills in the box zoomed in", () => {
+    for (const n of [3, 252]) {
+      const all = fleet(n);
+      assert.deepEqual(fleetMarkers(all, PILL_MIN_ZOOM - 0.5, box), { dots: true, list: all });
+      const near = fleetMarkers(all, PILL_MIN_ZOOM, box);
+      assert.equal(near.dots, false);
+      assert.deepEqual(new Set(near.list.map((v) => v.lat)), new Set([50]));
+      assert.equal(near.list.length, Math.floor((n + 1) / 3));
+    }
   });
 });
 
@@ -71,6 +68,15 @@ describe("city resolution", () => {
     assert.equal(withCity("?stop=x", "krakow"), "?stop=x&city=krakow");
   });
 
+  it("opens a rail network on the stored city, else GZM, and a stored rail network never beats a BB link", () => {
+    assert.equal(resolveCity("?city=ks", "bb"), "bb");
+    assert.equal(resolveCity("?city=ks", "ks"), "gzm");
+    assert.equal(resolveCity("?stop=ks%3A1", "ks"), "gzm");
+    assert.equal(resolveCity("", "ks"), "gzm");
+    assert.equal(resolveCity("?stop=123", "ks"), "bb");
+    assert.equal(resolveCity("?map=49.8,19.0,16", "ks"), "bb");
+  });
+
   it("tells the city of an id", () => {
     assert.equal(cityOfId("gzm:1_234"), "gzm");
     assert.equal(cityOfId("mzk:1:2"), "bb");
@@ -97,6 +103,18 @@ describe("city by location", () => {
     assert.equal(cityToOffer(49.6853, 19.1924, "bb"), null); // Żywiec: KB runs there
     assert.equal(cityToOffer(49.822, 19.046, "bb"), null);
     assert.equal(cityToOffer(55.2, 17.0, "bb"), null);
+  });
+
+  it("never picks a rail network by location", () => {
+    assert.equal(CITY.ks.rail, true);
+    // Koleje Śląskie reaches wider than GZM from the same centre: without the skip it wins in Gliwice
+    assert.equal(cityAt(50.2576, 19.0174), "gzm"); // Katowice
+    assert.equal(cityAt(50.2945, 18.6714), "gzm"); // Gliwice
+    for (const [lat, lon] of [[50.2576, 19.0174], [50.2945, 18.6714], [50.5, 19.1], [49.822, 19.046], [50.0614, 19.9366]]) {
+      assert.notEqual(cityAt(lat, lon), "ks");
+      assert.notEqual(cityToOffer(lat, lon, "bb"), "ks");
+    }
+    assert.equal(cityToOffer(50.2576, 19.0174, "bb"), "gzm");
   });
 });
 

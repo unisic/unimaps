@@ -1,7 +1,7 @@
 <script lang="ts">
-  /** Bus, tram, metro or trolleybus glyph at the font size (Phosphor has no trolleybus: its bus under two poles, as on the map pill). */
+  /** Bus, tram, metro, train or trolleybus glyph at the font size (Phosphor has no trolleybus: its bus under two poles, as on the map pill). */
   import Icon from "@/components/Icon.svelte";
-  import { BusIcon, SubwayIcon, TramIcon } from "@/components/icon-paths";
+  import { BusIcon, SubwayIcon, TrainIcon, TramIcon } from "@/components/icon-paths";
   import type { TransitMode } from "@/lib/client/format";
 
   let { mode, weight = "fill" }: { mode: TransitMode; weight?: "fill" | "bold" } = $props();
@@ -11,6 +11,8 @@
   <Icon icon={TramIcon} {weight} />
 {:else if mode === "metro"}
   <Icon icon={SubwayIcon} {weight} />
+{:else if mode === "train"}
+  <Icon icon={TrainIcon} {weight} />
 {:else if mode === "bus"}
   <Icon icon={BusIcon} {weight} />
 {:else}

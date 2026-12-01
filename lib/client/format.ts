@@ -1,5 +1,7 @@
 import { delayMinutes } from "../shared/departures";
-import { CITY, getPageCity } from "./city";
+import { agencyStyle, lineAgency, zbCityOf } from "../shared/cities";
+import { CITY, getPageCity, type City } from "./city";
+import type { ActiveStopResult } from "./geo";
 import type { Stop, TripExecutionResponse, TripTime, TripView, Vehicle } from "./types";
 
 /**
@@ -72,11 +74,17 @@ export function isMzk(operator?: string | null, line?: string | null): boolean {
   return s.length <= 2 || /^\d{1,2}[A-Z]$/i.test(s) || s.startsWith("N") || s.startsWith("P");
 }
 
-/** Constant brand color: red for KB, characteristic blue for MZK, amber for GZM, the page's own for any other zbiorkom city. */
-export function operatorColor(operator?: string | null, line?: string | null): string {
+/** Constant brand color: red for KB, characteristic blue for MZK, amber for GZM, the page's own for any other zbiorkom
+ *  city; in a merged city (`agencies`) the colour of the operator `agency` names. */
+export function operatorColor(
+  operator?: string | null,
+  line?: string | null,
+  city: City = getPageCity(),
+  agency?: string | null,
+): string {
   if (operator === "GZM") {
-    const c = CITY[getPageCity()];
-    return (line && c.lineColors?.[line]) || c.color || BRAND_GZM;
+    const c = CITY[city];
+    return (line && c.lineColors?.[line]) || agencyStyle(city, agency)?.color || c.color || BRAND_GZM;
   }
   return isMzk(operator, line) ? BRAND_MZK : BRAND_KB;
 }
@@ -90,17 +98,27 @@ export function hslColor(s: string | null | undefined): string {
   return `hsl(${h},58%,46%)`;
 }
 
-export type TransitMode = "bus" | "tram" | "trolleybus" | "metro";
+export type TransitMode = "bus" | "tram" | "trolleybus" | "metro" | "train";
 
-/** GZM sends the GTFS route_type (0 tram, 1 metro, 11 trolleybus, 3 bus); KB sends 0 for its buses, so only GZM is read. */
+export const MODE_LABEL: Record<TransitMode, string> = {
+  bus: "autobus",
+  tram: "tramwaj",
+  trolleybus: "trolejbus",
+  metro: "metro",
+  train: "pociąg",
+};
+
+/** GZM sends the GTFS route_type (0 tram, 1 metro, 2 train, 11 trolleybus, 3 bus); KB sends 0 for its buses, so only GZM is read. */
 export function transitMode(operator: string | null | undefined, vehicleType: number | null | undefined): TransitMode {
   if (operator !== "GZM") return "bus";
-  return vehicleType === 0 ? "tram" : vehicleType === 1 ? "metro" : vehicleType === 11 ? "trolleybus" : "bus";
+  return vehicleType === 0 ? "tram" : vehicleType === 1 ? "metro" : vehicleType === 2 ? "train" : vehicleType === 11 ? "trolleybus" : "bus";
 }
 
-/** Vehicle marker color: constant operator color (KB red, MZK characteristic blue). */
-export function vehColor(v: Pick<Vehicle, "at_stop" | "delay" | "line"> & { operator?: string }): string {
-  return operatorColor(v.operator, v.line);
+/** Vehicle marker color: constant operator color (KB red, MZK characteristic blue); a vehicle of another network
+ *  than the page's (a train of the rail overlay) by its id's network. */
+export function vehColor(v: Pick<Vehicle, "at_stop" | "delay" | "line" | "agency"> & { operator?: string; id?: string }): string {
+  const city = zbCityOf(v.id) ?? getPageCity();
+  return operatorColor(v.operator, v.line, city, lineAgency(city, v.agency, v.line));
 }
 
 export function secsFromHHMM(hhmm: string | null | undefined): number | null {
@@ -235,10 +253,19 @@ export function displayStopName(raw: string): string {
 
 /** Polish plural of "wóz": 1 wóz, 2–4 wozy, 5+ wozów (22 wozy, 12 wozów…). */
 export function wozPlural(n: number): string {
-  if (n === 1) return "wóz";
+  return plural(n, "wóz", "wozy", "wozów");
+}
+
+/** Polish plural of "pociąg": 1 pociąg, 2–4 pociągi, 5+ pociągów. */
+export function pociagPlural(n: number): string {
+  return plural(n, "pociąg", "pociągi", "pociągów");
+}
+
+function plural(n: number, one: string, few: string, many: string): string {
+  if (n === 1) return one;
   const d = n % 10;
   const h = n % 100;
-  return d >= 2 && d <= 4 && (h < 12 || h > 14) ? "wozy" : "wozów";
+  return d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many;
 }
 
 /** Diacritics-insensitive lowercase (handles Polish ł which NFD misses). */
@@ -377,6 +404,46 @@ export function notStartedEta(trip: Pick<TripView, "stop" | "rawTimes">, now: nu
   return eta;
 }
 
+/** seconds-of-day difference folded into ±12 h (a post-midnight time against a pre-midnight one) */
+export const wrapDay = (d: number): number => (d > 43200 ? d - 86400 : d < -43200 ? d + 86400 : d);
+
+/**
+ * The stop a trip with no live fix is at or heading to, by the clock: the timetable, or for a predicted
+ * train each stop's forecast (planned + its estimate) where it has one. A course across midnight: its
+ * times run on past 86400 (00:05 after 23:52) and "now" is placed on the course's side of midnight
+ * (±12 h around its first stop).
+ */
+export function clockActiveStop(
+  times: Pick<TripTime, "departure_time" | "estimate">[],
+  now: number,
+  predicted: boolean,
+): ActiveStopResult {
+  let carry = 0;
+  let last: number | null = null;
+  const at: Array<number | null> = [];
+  for (const t of times) {
+    const s = secsFromHHMM(t.departure_time);
+    if (s != null) {
+      if (last != null && s + carry < last - 43200) carry += 86400;
+      last = s + carry;
+    }
+    at.push(s == null || last == null ? null : last + (predicted ? (t.estimate?.time_diff ?? 0) : 0));
+  }
+  const first = at.find((s) => s != null) ?? null;
+  const nowU = carry > 0 && first != null ? first + wrapDay(now - first) : now;
+  for (let i = 0; i < times.length; i++) {
+    const s = at[i];
+    if (s != null && s > nowU) {
+      if (i === 0) return { index: 0, isAtStop: true, progress: 0 };
+      const prev = at[i - 1];
+      const progress = prev != null ? Math.min(1, Math.max(0, (nowU - prev) / (s - prev))) : 0;
+      return { index: i, isAtStop: false, progress };
+    }
+  }
+  // every time in the past: the course is over
+  return { index: times.length - 1, isAtStop: true, progress: 1 };
+}
+
 /** ETA line for the trip header. */
 export function computeEta(
   trip: TripView,
@@ -431,14 +498,18 @@ export function isBusStation(
 }
 
 /**
- * Returns "stanowisko X" for bus stations, or an empty string for regular bus stops
- * where platform/stand numbers are not applicable.
+ * Returns "stanowisko X" for bus stations, "peron X" for a railway station, or an empty string for regular
+ * bus stops where platform/stand numbers are not applicable.
  */
 export function formatPlatform(
   platform: string | number | null | undefined,
   isStation: boolean,
+  rail = false,
 ): string {
-  if (!platform || !isStation) return "";
+  if (!platform) return "";
+  // the feed's "BUS" marks a replacement bus leaving from the station forecourt: not a platform
+  if (rail) return String(platform).toUpperCase() === "BUS" ? "" : `peron ${platform}`;
+  if (!isStation) return "";
   return `stanowisko ${platform}`;
 }
 

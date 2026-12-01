@@ -81,7 +81,11 @@ export interface Stop {
   dirs?: number[];
   isStation?: boolean;
   showPlatforms?: boolean;
+  /** a railway station: one stop for all its platforms (rail networks only) */
+  rail?: boolean;
   operator?: "KB" | "MZK" | "GZM" | "BOTH";
+  /** a merged city's other operator: its zbiorkom agency id (cities.json `agencies`); absent = the city's own */
+  agency?: string;
   operators?: ("KB" | "MZK" | "GZM")[];
   symbol?: string;
   onRequest?: boolean;
@@ -111,7 +115,9 @@ export interface LineInfo {
   /** route_long_name — the terminus, e.g. "KANIÓW" */
   terminus: string;
   operator?: "KB" | "MZK" | "GZM";
-  /** GTFS route_type of a zbiorkom city's line: "0" tram, "1" metro, "3" bus, "11" trolleybus */
+  /** a merged city's other operator: its zbiorkom agency id (cities.json `agencies`); absent = the city's own */
+  agency?: string;
+  /** GTFS route_type of a zbiorkom city's line: "0" tram, "1" metro, "2" train, "3" bus, "11" trolleybus */
   type?: string;
 }
 
@@ -168,11 +174,19 @@ export interface DepartureRow {
   line_name?: string;
   symbol?: string;
   operator?: "KB" | "MZK" | "GZM";
+  /** a merged city's other operator: its zbiorkom agency id (cities.json `agencies`); absent = the city's own */
+  agency?: string;
   side_number?: string;
   model?: string;
   features?: VehicleFeatures;
   /** whole-stop board (?all=1): the pole the row leaves from, the post number ("02") or for BB the compass way ("płn.") */
   pole?: string | null;
+  /** GTFS trip_short_name of a train: its number and name ("40126 Kłodnica") */
+  trip_name?: string;
+  /** a train: at most 3 station names between this station and the terminus, in trip order, the busiest ones */
+  via?: string[];
+  /** GZM: the bus is still on its brigade's previous trip; its details and delay are carried from that trip */
+  from_prev?: boolean;
 }
 
 export interface DeparturesResponse {
@@ -189,9 +203,13 @@ export interface TimetableDeparture {
   trip_id: number | string;
   departure: number;
   platform?: string;
+  /** a train's number and name */
+  trip_name?: string;
   line?: string;
   direction?: string;
   operator?: "KB" | "MZK" | "GZM";
+  /** a merged city's other operator: its zbiorkom agency id (cities.json `agencies`); absent = the city's own */
+  agency?: string;
 }
 
 export interface TimetableResponse {
@@ -208,6 +226,8 @@ export interface TripTime {
   departure_time: string;
   index: number;
   platform?: string;
+  /** the train skips this stop (operator's cancellation) */
+  canceled?: boolean;
   estimate?: { time_diff?: number };
 }
 
@@ -216,12 +236,20 @@ export interface Trip {
   direction?: string;
   line?: { name?: string };
   operator?: "KB" | "MZK" | "GZM";
+  /** a merged city's other operator: its zbiorkom agency id (cities.json `agencies`); absent = the city's own */
+  agency?: string;
   shape?: LatLng[];
   /** stored road geometry id (GET /api/shapes) */
   shape_id?: string;
   shape_status?: ShapeStatus;
   /** the server is snapping this shape to the roads: a newer revision of shape_id follows (GZM) */
   shape_matching?: boolean;
+  /** a train's number and name ("40126 Kłodnica") */
+  trip_name?: string;
+  /** the operator cancelled the whole trip */
+  canceled?: boolean;
+  /** short operator notices for this train ("Kolizja ze zwierzętami") */
+  alerts?: string[];
 }
 
 /** road: stored shape available · pending: being routed · none: no road geometry */
@@ -237,6 +265,8 @@ export interface TripExecutionResponse {
   shape_matching?: boolean;
   /** KB: recorded arrival epoch secs per trip.times position (null = unknown / not reached) */
   arrived?: (number | null)[];
+  /** a train no vehicle reports: the operator's per stop predictions, no position */
+  predicted?: boolean;
 }
 
 /** One upstream service announcement (utrudnienia/objazdy). Despite the field
@@ -248,6 +278,8 @@ export interface Announcement {
   operator?: string;
   /** the full article (GZM news) */
   url?: string;
+  /** the lines a rail notice names (its GTFS-RT routes by short name); absent = the whole network */
+  lines?: string[];
 }
 
 export interface AnnouncementsResponse {
@@ -291,12 +323,22 @@ export interface TripView {
   /** GTFS trip id for static routes — matches live vehicles sharing this trip */
   tripId?: string | number | null;
   operator?: "KB" | "MZK" | "GZM";
+  /** a merged city's other operator: its zbiorkom agency id (cities.json `agencies`); absent = the city's own */
+  agency?: string;
   /** stored road-shape id `routed` came from (null = browser routing / straight) */
   shapeId?: string | null;
   /** the server's shape reference for this trip (kept so a rebuild can reuse it) */
   routeHint?: { id?: string; status?: ShapeStatus; matching?: boolean } | null;
   /** live trips: recorded arrival per rawTimes position, Warsaw secs since midnight (arrivedSecs) */
   arrived?: (number | null)[] | null;
+  /** a train's number and name ("40126 Kłodnica") */
+  tripName?: string;
+  /** live times without a vehicle: the operator's per stop predictions */
+  predicted?: boolean;
+  /** the operator cancelled the whole trip */
+  canceled?: boolean;
+  /** short operator notices for this train */
+  alerts?: string[];
 }
 
 export interface ConnectionLegStop {
@@ -328,8 +370,14 @@ export interface ConnectionLeg {
   /** stored road geometry of the leg's trip (GET /api/shapes) */
   shape_id?: string;
   operator?: "KB" | "MZK" | "GZM";
+  /** a merged city's other operator: its zbiorkom agency id (cities.json `agencies`); absent = the city's own */
+  agency?: string;
+  /** GTFS route type of a zbiorkom leg (0 tram, 2 rail, 3 bus, 11 trolleybus) */
+  vehicle_type?: number;
   /** the bus's delay (s) at search time: the search boarded it at its live times, the times above are the timetable's */
   delaySec?: number;
+  /** GZM: /api/vehicles `Vehicle.id` of the bus serving the leg's trip, or of the one on its brigade's previous trip */
+  vehicleId?: string;
 }
 
 export interface ConnectionItinerary {

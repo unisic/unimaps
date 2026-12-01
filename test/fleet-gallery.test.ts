@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { DEFAULT_FILTERS, filtersFromParams, filtersToParams, hasActiveFilters, yearBin, type FleetFilters } from "@/components/brygady/fleetFilters";
+import { accentOf } from "@/components/brygady/common";
 import { byShelf, groupModels, knownModels, passFacets, passStatus, rankHits, rareModels } from "@/components/brygady/gallery";
 import type { FleetSummaryItem } from "@/lib/shared/fleet";
 
@@ -82,15 +83,15 @@ describe("fleet gallery", () => {
       veh("9", { model: "" }),
       veh("8", { model: "" }),
       veh("7", { model: "" }),
-      running("1", { built: 2016, delaySec: 400, thumb: "a" }),
-      veh("2", { built: 2021, fuelType: "hybrid", thumb: "b" }),
+      running("1", { built: 2016, delaySec: 400 }),
+      veh("2", { built: 2021, fuelType: "hybrid" }),
       veh("3", { model: "Jelcz M11", year: "1988" }),
     ]);
     assert.deepEqual(groups.map((g) => [g.model, g.vehicles.length]), [["Solaris Urbino 12", 2], ["Jelcz M11", 1], ["", 3]]);
     const [solaris, jelcz] = groups;
     assert.deepEqual(
-      [solaris.active, solaris.depot, solaris.late, solaris.years, solaris.fuel, solaris.length, solaris.thumb],
-      [1, 1, 1, "2016-2021", "mixed", "MAXI", "a"],
+      [solaris.active, solaris.depot, solaris.late, solaris.years, solaris.fuel, solaris.length],
+      [1, 1, 1, "2016-2021", "mixed", "MAXI"],
     );
     assert.equal(jelcz.years, "1988");
     assert.deepEqual(
@@ -107,5 +108,15 @@ describe("fleet gallery", () => {
     assert.equal(total, 6);
     assert.deepEqual(hits.map((v) => v.sideNumber), ["7_95", "95", "295", "9512"]);
     assert.deepEqual(rankHits(fleet, "  ", 4), { hits: [], total: 0 });
+  });
+});
+
+describe("accentOf", () => {
+  it("takes the merged city's agency by company, else by side number, else the city's brand", () => {
+    assert.equal(accentOf("rybnik", "BKM Żory", "3_12"), "#d7261f");
+    assert.equal(accentOf("rybnik", "nieznana", "3_JASTRZEBIE_12"), "#108745");
+    assert.equal(accentOf("rybnik", undefined, "3_12"), "#205fa6");
+    assert.equal(accentOf("gzm", "PKM Katowice", "108_600"), "var(--color-gzm)");
+    assert.equal(accentOf("bb", undefined, "250"), "var(--color-mzk)");
   });
 });

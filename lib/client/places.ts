@@ -8,7 +8,8 @@ import { external } from "@/lib/client/external";
 
 import { cityKey, type City } from "@/lib/client/city";
 
-export type Place = { designator: string } | { lat: number; lon: number; label: string };
+/** `name`: a stop of another network of the region, whose stop list may not be loaded when the place is shown */
+export type Place = { designator: string; name?: string } | { lat: number; lon: number; label: string };
 export type PlaceSlot = "home" | "work";
 export interface SavedRoute {
   from: Place;

@@ -74,7 +74,7 @@ Entry points and hot paths (from CLAUDE.md, confirm in code before relying on an
   SDIP), zbiorkom cities (`getZb`/`startZb`, idle drop), shape store + OSRM (`lib/shape-store.ts`, `lib/osrm.ts`,
   `lib/gzm-match.ts`), fleet trackers (`lib/fleet-tracker.ts`), push ticks (`lib/push-alerts.ts`,
   `lib/push-news.ts`), `lib/gtfs-refresh.ts`.
-* client: `MapShell.svelte` -> `MapApp.svelte`, `VehicleLayer` + `lib/client/fleetMarkers.ts` (`DENSE_FLEET`),
+* client: `MapShell.svelte` -> `MapApp.svelte`, `VehicleLayer` + `lib/client/fleetMarkers.ts` (`PILL_MIN_ZOOM`),
   `vehicleAnimator.ts`/`vehicleMotion.ts`, `StopsLayer`, `VectorBaseLayer`, `swr.svelte.ts`, `live-poll.ts`,
   `shapes.ts` (`fetchNewerShape`), `announcements.ts`.
 

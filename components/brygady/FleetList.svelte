@@ -6,7 +6,7 @@
   import type { Facet } from "./gallery";
 
   /*
-   * The "Pojazdy" tab as a catalogue: the fleet grouped by model, every vehicle a photo tile.
+   * The "Pojazdy" tab as a catalogue: the fleet grouped by model, every vehicle a number-plate tile.
    * From 900 px a facet rail beside one shelf per model; below it status views, facet sheets and a page
    * per model. The view (`filters`) is the parent's and lives in the URL; the search box is a jump to one
    * vehicle, never a filter.
@@ -77,11 +77,8 @@
 
   const isTram = (v: FleetSummaryItem | undefined) => v?.company === TRAM_COMPANY;
 
-  const LIST = "flex flex-col overflow-hidden rounded-2xl border border-hairline bg-surface";
   const GRID = "grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4";
   const STRIP_ROW = "-mx-4 flex gap-2.5 overflow-x-auto px-4 pb-1 [scrollbar-width:none]";
-  const PILL = "min-h-10 rounded-full bg-surface-3 px-4 text-[13px] font-semibold text-text hover:bg-tint/12";
-  const LINK = "min-h-9 rounded-lg px-2 text-[13px] font-medium text-primary hover:bg-primary-dim";
 </script>
 
 <script lang="ts">
@@ -89,13 +86,16 @@
   import { MediaQuery } from "svelte/reactivity";
 
   import Icon from "@/components/Icon.svelte";
-  import { BusIcon, TramIcon } from "@/components/icon-paths";
+  import { ArrowRightIcon, BusIcon, DropIcon, LeafIcon, LightningIcon, TrainIcon, TramIcon } from "@/components/icon-paths";
+  import KsLogo from "@/components/ui/KsLogo.svelte";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import ShareLink from "@/components/ui/ShareLink.svelte";
   import type { FleetCity } from "@/lib/client/fleet";
-  import { foldText, ptThumbUrl } from "@/lib/shared/fleet";
+  import { trainLabel } from "@/lib/client/rail";
+  import { foldText } from "@/lib/shared/fleet";
+  import { lineAgency, sideAgency } from "@/lib/shared/cities";
 
-  import { clockFromEpoch, FLEET_CITY, fmtInt, pluralPl, SERIES_FILL } from "./common";
+  import { accentOf, clockFromEpoch, FLEET_CITY, fmtInt, isRailFleet, LINK, LIST, PILL, pluralPl, SERIES_FILL, splitRailLabel } from "./common";
   import DelayBadge from "./DelayBadge.svelte";
   import { DEFAULT_FILTERS, filtersToParams, hasActiveFilters } from "./fleetFilters";
   import {
@@ -140,6 +140,13 @@
   const uid = $props.id();
   const searchId = `${uid}-q`;
   const brand = $derived(FLEET_CITY[city]);
+  /* a train is not in a depot between runs, and its printed number ("EN57AKŚ-224") takes no "#" */
+  const rail = $derived(isRailFleet(city));
+  const DEPOT = $derived(rail ? "Postój" : "W zajezdni");
+  const hash = $derived(rail ? "" : "#");
+  const statusLabel = (s: { key: StatusFilter; label: string }) => (s.key === "depot" ? DEPOT : s.label);
+  /** "KŚ 40124 Rawa" for a train with its number on the wire, else "linia 12" */
+  const runText = (v: FleetSummaryItem) => (rail && v.tripName ? trainLabel(v.tripName) : v.lineName ? `linia ${v.lineName}` : "");
 
   /* the rail (260) + gap + two tile columns need about 900 px */
   const desktopQuery = new MediaQuery("(min-width: 900px)", false);
@@ -222,7 +229,7 @@
   const activeChips = $derived.by(() => {
     const out: { text: string; clear: Partial<FleetFilters> }[] = [];
     if (filters.status !== "all") {
-      out.push({ text: `Status: ${STATUSES.find((s) => s.key === filters.status)?.label ?? ""}`, clear: { status: "all" } });
+      out.push({ text: `Status: ${statusLabel(STATUSES.find((s) => s.key === filters.status) ?? { key: "all", label: "" })}`, clear: { status: "all" } });
     }
     for (const f of FACETS) {
       const k = f.get(filters);
@@ -272,7 +279,7 @@
   );
   const quiet = $derived(vehicles.length > 0 && counts.active + counts.waiting === 0 && !hasActiveFilters(filters));
   const rareRule = $derived(
-    `${city === "gzm" ? "widać dziś" : `${brand.short} ma`} najwyżej ${RARE_MAX} ${pluralPl(RARE_MAX, "sztukę", "sztuki", "sztuk")}`,
+    `${city !== "bb" ? "widać dziś" : `${brand.short} ma`} najwyżej ${RARE_MAX} ${pluralPl(RARE_MAX, "sztukę", "sztuki", "sztuk")}`,
   );
 
   const found = $derived(rankHits(vehicles, q, desktop ? HITS : HITS_PHONE));
@@ -314,7 +321,7 @@
   }
 
   const waitText = (v: FleetSummaryItem) =>
-    [v.lineName ? `linia ${v.lineName}` : "", v.startTime ? `o ${v.startTime}` : "", v.firstStopName ? `z ${v.firstStopName}` : ""]
+    [runText(v), v.startTime ? `o ${v.startTime}` : "", v.firstStopName ? `z ${v.firstStopName}` : ""]
       .filter(Boolean)
       .join(" ");
   const depotText = (v: FleetSummaryItem) =>
@@ -323,8 +330,8 @@
       : "dziś nie wyjechał";
   function statusText(v: FleetSummaryItem): string {
     const s = vehicleState(v);
-    if (s === "active") return `W trasie, linia ${v.lineName ?? "?"}`;
-    return s === "waiting" ? `Czeka na odjazd, ${waitText(v)}` : `W zajezdni, ${depotText(v)}`;
+    if (s === "active") return `W trasie, ${runText(v) || "linia ?"}`;
+    return s === "waiting" ? `Czeka na odjazd, ${waitText(v)}` : `${DEPOT}, ${depotText(v)}`;
   }
   const units = (g: ModelGroup) => {
     const fleet = sizeOf.get(g.model) ?? g.vehicles.length;
@@ -334,30 +341,31 @@
     value === "mixed" ? "różny" : value ? labels[value] : NO_DATA;
 </script>
 
-<!-- A phototrans thumbnail, hotlinked like the card's photos; lazy, so only tiles near the viewport fetch
-     one. A photo phototrans has since removed hides itself and leaves the glyph. -->
-{#snippet photo(thumb: string | undefined, tram: boolean, cls: string, glyph: number)}
+<!-- The number board: the carrier's colour on the edge, the fleet number large. The button's aria-label
+     already names both, so the board stays out of the accessible name. -->
+{#snippet plate(v: FleetSummaryItem)}
+  {@const drive = v.fuelType === "electric" ? LightningIcon : v.fuelType === "hybrid" ? LeafIcon : v.fuelType === "hydrogen" ? DropIcon : null}
   <span
-    class="relative grid shrink-0 place-items-center overflow-hidden text-text-faint {cls} {thumb
-      ? 'bg-surface-3'
-      : 'border-b border-dashed border-tint/10 bg-surface-2'}"
+    aria-hidden="true"
+    style:box-shadow="inset 3px 0 0 {accentOf(city, v.company, v.sideNumber)}"
+    class="flex shrink-0 flex-col justify-between border-b border-hairline bg-surface-2 px-3 pb-2 pt-2.5 {desktop ? 'h-[92px]' : 'h-[76px]'}"
   >
-    <Icon icon={tram ? TramIcon : BusIcon} size={glyph} />
-    {#if thumb}
-      <img
-        src={ptThumbUrl(thumb)}
-        alt=""
-        width="300"
-        height="200"
-        loading="lazy"
-        decoding="async"
-        referrerpolicy="no-referrer"
-        onerror={(e) => ((e.currentTarget as HTMLImageElement).hidden = true)}
-        class="peer absolute inset-0 h-full w-full object-cover"
-      />
-      <span class="absolute bottom-1 left-1 rounded bg-black/55 px-1 text-[10px] leading-4 text-white peer-[[hidden]]:hidden">phototrans.eu</span>
+    <span class="flex min-w-0 items-center gap-2 text-text-faint">
+      <!-- a train's carrier is its logo: beside it the name truncated to "Kolej…" on a phone's plate -->
+      {#if rail}<KsLogo class="h-2.5 w-auto shrink-0" /><span class="flex-1"></span>{:else}<span
+          class="min-w-0 flex-1 truncate text-[11.5px]">{v.company || brand.short}</span
+        >{/if}
+      {#if drive}<Icon icon={drive} size={14} class="shrink-0" />{/if}
+    </span>
+    {#if rail}
+      <!-- a printed number is series + unit ("31WEbc-021"): too wide for the plate in one size -->
+      {@const p = splitRailLabel(labelOf(v))}
+      <span class="flex min-w-0 flex-col gap-0.5">
+        {#if p.series}<span class="truncate text-[12px] font-semibold leading-none text-text-mute">{p.series}</span>{/if}
+        <span class="truncate font-bold leading-none tabular-nums text-text {desktop ? 'text-[30px]' : 'text-[24px]'}">{p.unit}</span>
+      </span>
     {:else}
-      <span class="absolute bottom-1 left-1.5 text-[10px] leading-4">brak zdjęcia</span>
+      <span class="truncate font-bold leading-none tabular-nums text-text {desktop ? 'text-[30px]' : 'text-[24px]'}">{hash}{labelOf(v)}</span>
     {/if}
   </span>
 {/snippet}
@@ -375,29 +383,34 @@
   <button
     type="button"
     onclick={() => open(v, from)}
-    aria-label={`#${labelOf(v)}, ${[v.model, v.company, statusText(v), s === "active" && v.direction ? `kierunek ${v.direction}` : ""]
+    aria-label={`${hash}${labelOf(v)}, ${[v.model, v.company, statusText(v), s === "active" && v.direction ? `kierunek ${v.direction}` : ""]
       .filter(Boolean)
       .join(", ")}`}
     class="flex min-w-0 flex-col overflow-hidden border border-hairline bg-surface text-left transition-[background-color,border-color] hover:border-tint/15 hover:bg-surface-2 {desktop
       ? 'rounded-2xl'
       : 'rounded-[14px]'} {cls}"
   >
-    {@render photo(v.thumb, isTram(v), desktop ? "aspect-[3/2]" : "aspect-[16/10]", desktop ? 44 : 32)}
+    {@render plate(v)}
     <span class="flex min-w-0 flex-col gap-1.5 px-3 pb-3 pt-2.5">
-      <span class="flex min-w-0 items-center gap-1.5">
-        <span class="text-[15px] font-semibold tabular-nums text-text">#{labelOf(v)}</span>
-        {#if !desktop}{@render dot(v)}{/if}
-        <span class="min-w-0 truncate text-[12px] text-text-faint">{note}</span>
-      </span>
+      {#if note}
+        <span class="flex min-w-0 items-center gap-1.5">
+          {#if !desktop}{@render dot(v)}{/if}
+          <span class="min-w-0 truncate text-[12px] text-text-faint">{note}</span>
+        </span>
+      {/if}
       {#if s === "active"}
         <span class="flex items-center gap-1.5">
-          {#if v.lineName}<LineBadge line={v.lineName} operator={brand.operator} />{/if}
+          {#if v.lineName}<LineBadge line={v.lineName} operator={brand.operator} {city} agency={lineAgency(city, sideAgency(city, v.sideNumber), v.lineName)} />{/if}
+          {#if rail && v.tripName}<span class="min-w-0 truncate text-[12px] font-medium text-text">{trainLabel(v.tripName)}</span>{/if}
           {#if v.delaySec !== undefined}<DelayBadge sec={v.delaySec} />{/if}
         </span>
-        <span class="truncate text-[12px] text-text-mute">{v.direction ? `→ ${v.direction}` : "kierunek nieznany"}</span>
+        <span class="flex min-w-0 items-center gap-1 text-[12px] text-text-mute">
+          {#if v.direction}<Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" />{/if}
+          <span class="truncate">{v.direction || "kierunek nieznany"}</span>
+        </span>
       {:else}
         <span class="text-[12.5px] font-medium {s === 'waiting' ? 'text-primary' : 'text-text-mute'}">
-          {s === "waiting" ? "Czeka na odjazd" : "W zajezdni"}
+          {s === "waiting" ? "Czeka na odjazd" : DEPOT}
         </span>
         <span class="truncate text-[12px] text-text-mute">{s === "waiting" ? waitText(v) : depotText(v)}</span>
       {/if}
@@ -412,12 +425,13 @@
     onclick={() => open(v, from)}
     class="flex min-h-14 w-full items-center gap-2.5 border-b border-hairline px-3 py-1.5 text-left transition-colors last:border-b-0 hover:bg-surface-2"
   >
-    <span class="min-w-[52px] shrink-0 text-[15px] font-semibold tabular-nums text-text">#{labelOf(v)}</span>
-    {#if s !== "depot" && v.lineName}<LineBadge line={v.lineName} operator={brand.operator} />{/if}
+    <span class="min-w-[52px] shrink-0 text-[15px] font-semibold tabular-nums text-text">{hash}{labelOf(v)}</span>
+    {#if s !== "depot" && v.lineName}<LineBadge line={v.lineName} operator={brand.operator} {city} agency={lineAgency(city, sideAgency(city, v.sideNumber), v.lineName)} />{/if}
     <span class="min-w-0 flex-1">
       <span class="block truncate text-[13px] text-text">{v.model || "Model nieustalony"}</span>
-      <span class="block truncate text-[12px] text-text-mute">
-        {s === "active" ? (v.direction ? `→ ${v.direction}` : "W trasie") : statusText(v)}
+      <span class="flex items-center gap-1 text-[12px] text-text-mute">
+        {#if s === "active" && v.direction}<Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" /><span class="sr-only">kierunek</span>{/if}
+        <span class="truncate">{s === "active" ? v.direction || "W trasie" : statusText(v)}</span>
       </span>
     </span>
     {#if s === "active" && v.delaySec !== undefined}<DelayBadge sec={v.delaySec} />{:else}{@render dot(v)}{/if}
@@ -430,7 +444,9 @@
     onclick={() => pickModel(g.model)}
     class="flex min-h-[72px] w-full items-center gap-3 border-b border-hairline py-1 pl-1 pr-3 text-left transition-colors last:border-b-0 hover:bg-surface-2"
   >
-    {@render photo(g.thumb, isTram(g.vehicles[0]), "h-16 w-24 rounded-[10px]", 26)}
+    <span class="grid h-12 w-12 shrink-0 place-items-center rounded-[10px] bg-surface-2 text-text-faint">
+      <Icon icon={rail ? TrainIcon : isTram(g.vehicles[0]) ? TramIcon : BusIcon} size={22} />
+    </span>
     <span class="min-w-0 flex-1">
       <span class="block truncate text-[14px] font-semibold text-text">{g.model || "Model nieustalony"}</span>
       <span class="block truncate text-[12.5px] text-text-mute">
@@ -614,7 +630,7 @@
           maxlength="12"
           value={filters.line}
           oninput={(e) => onFiltersChange({ line: e.currentTarget.value.trim().toUpperCase() })}
-          placeholder="np. 12, T24, M2"
+          placeholder={rail ? "np. S1, S4" : "np. 12, T24, M2"}
           class="h-10 w-full rounded-xl border border-hairline bg-surface-2 px-3 text-[14px] text-text placeholder:text-text-faint focus:border-primary/60 focus:outline-none"
         />
         <p class="text-[12px] text-text-faint">Pojazdy na tej linii teraz albo ostatnio dziś.</p>
@@ -640,7 +656,13 @@
         onkeydown={(e) => {
           if (e.key === "Enter" && found.hits[0]) pickHit(found.hits[0]);
         }}
-        placeholder={desktop ? "Numer boczny, np. 4293 albo 95" : "Numer boczny lub model"}
+        placeholder={rail
+          ? desktop
+            ? "Numer pojazdu, np. EN57AKŚ-224 albo 224"
+            : "Numer pojazdu lub seria"
+          : desktop
+            ? "Numer boczny, np. 4293 albo 95"
+            : "Numer boczny lub model"}
         class="h-11 w-full rounded-xl border border-hairline bg-surface pl-10 pr-11 text-[14px] text-text placeholder:text-text-faint focus:border-primary/60 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
       />
       {#if q}
@@ -671,10 +693,10 @@
                 onclick={() => pickHit(v)}
                 class="flex min-h-11 w-full items-center gap-3 rounded-lg px-2.5 text-left hover:bg-tint/8"
               >
-                <span class="w-14 shrink-0 text-[14px] font-semibold tabular-nums text-text">#{labelOf(v)}</span>
+                <span class="{rail ? 'w-28' : 'w-14'} shrink-0 text-[14px] font-semibold tabular-nums text-text">{hash}{labelOf(v)}</span>
                 <span class="min-w-0 flex-1 truncate text-[12.5px] text-text-mute">{[v.company, v.model].filter(Boolean).join(" · ")}</span>
                 <span class="shrink-0 text-[12.5px] {s === 'active' ? 'text-good' : 'text-text-faint'}">
-                  {s === "active" ? `W trasie, linia ${v.lineName ?? "?"}` : s === "waiting" ? "Czeka na odjazd" : "W zajezdni"}
+                  {s === "active" ? `W trasie, ${runText(v) || "linia ?"}` : s === "waiting" ? "Czeka na odjazd" : DEPOT}
                 </span>
               </button>
             {/each}
@@ -696,7 +718,7 @@
             ? 'min-h-9'
             : 'min-h-11'} {on ? 'border-primary/50 bg-primary-dim text-text' : 'border-hairline bg-surface text-text-mute hover:text-text'}"
         >
-          {s.label}
+          {statusLabel(s)}
           <span class="tabular-nums {s.key === 'late' && counts.late > 0 ? 'text-late' : on ? 'text-text' : 'text-text-faint'}">
             {fmtInt(counts[s.key])}
           </span>
@@ -748,12 +770,12 @@
             units(g),
             `${fmtInt(g.active)} w trasie`,
             g.waiting > 0 ? `${fmtInt(g.waiting)} czeka` : "",
-            `${fmtInt(g.depot)} w zajezdni`,
+            `${fmtInt(g.depot)} ${rail ? "na postoju" : "w zajezdni"}`,
           ]
             .filter(Boolean)
             .join(" · "),
           tiles,
-          (v) => v.company ?? "",
+          (v) => String(v.built ?? v.year ?? ""),
           g.late,
         )}
       {/each}
@@ -787,7 +809,7 @@
             <table class="w-full min-w-[900px] text-left text-[13px] tabular-nums">
               <thead>
                 <tr class="text-[12px] text-text-mute">
-                  {#each ["Model", "Napęd", "Długość", "Rocznik", "Szt.", "W trasie", "Czeka", "W zajezdni", "Spóźnione"] as h, i (h)}
+                  {#each ["Model", "Napęd", "Długość", "Rocznik", "Szt.", "W trasie", "Czeka", DEPOT, "Spóźnione"] as h, i (h)}
                     <th scope="col" class="px-4 py-2 font-medium {i > 3 ? 'text-right' : ''}">{h}</th>
                   {/each}
                 </tr>
@@ -912,7 +934,7 @@
             onclick={() => (depotOpen = !depotOpen)}
             class="flex min-h-[52px] w-full items-center justify-between rounded-[14px] border border-hairline bg-surface px-3.5 text-left"
           >
-            <span class="text-[14px] font-semibold text-text">W zajezdni ({inDepot.length})</span>
+            <span class="text-[14px] font-semibold text-text">{DEPOT} ({inDepot.length})</span>
             <span class="text-[13px] font-medium text-primary">{depotOpen ? "Zwiń" : "Rozwiń"}</span>
           </button>
           {#if depotOpen}
@@ -1010,8 +1032,10 @@
             {/if}
           {/snippet}
           {@render empty(
-            "Żaden pojazd nie czeka teraz na odjazd",
-            "Tu pojawią się pojazdy stojące na pętli przed kursem, z godziną odjazdu.",
+            `Żaden ${rail ? "pociąg" : "pojazd"} nie czeka teraz na odjazd`,
+            rail
+              ? "Tu pojawią się pociągi stojące na stacji początkowej przed kursem, z godziną odjazdu."
+              : "Tu pojawią się pojazdy stojące na pętli przed kursem, z godziną odjazdu.",
             showRunning,
           )}
         {/if}
@@ -1039,14 +1063,14 @@
               <span class="text-[13px] font-medium text-primary">{neverOpen ? "Zwiń" : "Rozwiń"}</span>
             </button>
             {#if neverOpen}
-              <div class="grid grid-cols-4 gap-2 sm:grid-cols-6">
+              <div class="grid gap-2 {rail ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-4 sm:grid-cols-6'}">
                 {#each never as v (v.sideNumber)}
                   <button
                     type="button"
                     onclick={() => open(v, never)}
                     class="min-h-11 rounded-[10px] border border-hairline bg-surface text-[14px] font-medium tabular-nums text-text hover:bg-surface-2"
                   >
-                    #{labelOf(v)}
+                    {hash}{labelOf(v)}
                   </button>
                 {/each}
               </div>

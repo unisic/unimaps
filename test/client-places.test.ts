@@ -14,6 +14,8 @@ Object.assign(globalThis, {
 });
 store.set("kb:places", JSON.stringify({ home: { lat: "x" }, work: { designator: "123" }, routes: [{ to: 1 }, { from: { designator: "1" }, to: "2" }] }));
 store.set("kb:places:gzm", "{not json");
+// saved on the Koleje Śląskie page: a GZM stop (another network of the region) keeps its name
+store.set("kb:places:ks", JSON.stringify({ home: { designator: "gzm:5", name: "Katowice Dworzec" }, routes: [], recent: [] }));
 
 // imported after the window stub: the store reads localStorage on first use
 const places = () => import("../lib/client/places");
@@ -56,5 +58,20 @@ describe("places store", () => {
       read("bb").recent.map((r: { from: { designator: string } }) => r.from.designator),
       ["c", "f", "e", "d", "b"],
     );
+  });
+
+  it("a stop of another network round-trips with its name", async () => {
+    const { hasRoute, pushRecent, setPlace } = await places();
+    const bb = { designator: "1204", name: "Dworzec" };
+    setPlace("ks", "work", bb);
+    pushRecent("ks", { from: { designator: "ks:7" }, to: bb });
+    const saved = JSON.parse(store.get("kb:places:ks") ?? "{}");
+    assert.deepEqual(saved, {
+      home: { designator: "gzm:5", name: "Katowice Dworzec" },
+      routes: [],
+      recent: [{ from: { designator: "ks:7" }, to: bb }],
+      work: bb,
+    });
+    assert.equal(hasRoute({ routes: saved.recent, recent: [] }, { from: { designator: "ks:7" }, to: { ...bb } }), true);
   });
 });

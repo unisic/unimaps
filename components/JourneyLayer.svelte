@@ -2,7 +2,8 @@
   import L from "leaflet";
   import { onDestroy } from "svelte";
 
-  import { el, KeyedLayers } from "@/components/leafletLayers";
+  import { ArrowRightIcon } from "@/components/icon-paths";
+  import { el, KeyedLayers, ROUTE_CASING, routeLine, svgIcon } from "@/components/leafletLayers";
   import { walkRoute, walkRouteNow } from "@/lib/client/api";
   import { displayStopName } from "@/lib/client/format";
   import { legPoints } from "@/lib/client/journey";
@@ -25,6 +26,7 @@
   } = $props();
 
   const TIP: L.TooltipOptions = { direction: "top", sticky: true, className: "kb-tooltip" };
+  const ARROW = "shrink-0 text-[0.88em]";
 
   const selectedIdx = $derived(journey?.selectedLegIdx ?? null);
   /* bumped when a footpath lands, so the walk redraws along it */
@@ -147,23 +149,9 @@
       const pts = legPoints(legItem);
       if (pts.length < 2) return;
       const slot = slots[lIdx];
-      // Casing line
-      const casing = line(`journey-leg-${lIdx}-casing`, pts, {
-        color: "#0d1013",
-        className: "route-casing",
-        weight: isLegSelected ? 9 : 6,
-        opacity: isLegSelected ? 0.85 : 0.35,
-        lineCap: "round",
-        lineJoin: "round",
-      });
-      // Colored route line
-      const route = line(`journey-leg-${lIdx}`, pts, {
-        color,
-        weight: isLegSelected ? 5 : 3.5,
-        opacity: isLegSelected ? 0.95 : 0.4,
-        lineCap: "round",
-        lineJoin: "round",
-      });
+      // a selected leg at an opened trip's weights, well over the other routes of the search (JourneyAltLayer)
+      const casing = line(`journey-leg-${lIdx}-casing`, pts, isLegSelected ? ROUTE_CASING : { ...ROUTE_CASING, weight: 6, opacity: 0.35 });
+      const route = line(`journey-leg-${lIdx}`, pts, isLegSelected ? routeLine(color) : { ...routeLine(color), weight: 3.5, opacity: 0.4 });
       if (enter) {
         sweep(casing, slot.at, slot.ms);
         sweep(route, slot.at, slot.ms);
@@ -174,7 +162,7 @@
       const pl = preparePolyline(pts);
       const mid = pl ? pointAt(pl, pl.length / 2) : null;
       const label = pin(`journey-line-${lIdx}`, mid ? [mid.lat, mid.lon] : pts[pts.length >> 1], makeJourneyLineIcon(name, color), 200, () =>
-        el("div", "font-medium", `Linia ${name} → ${displayStopName(headsign)}`),
+        el("div", "flex items-center gap-1 font-medium", `Linia ${name}`, svgIcon(ArrowRightIcon, ARROW), displayStopName(headsign)),
       );
       // the number lands as the line passes the middle, where it sits
       if (enter) pinIn(label, slot.at + slot.ms * reach(0.5));
@@ -271,8 +259,10 @@
           el("div", "text-text-mute", "Czas na przesiadkę: ", el("span", "font-medium tabular-nums text-text", `${waitMins} min`)),
           el(
             "div",
-            "text-[11px] tabular-nums text-text-faint",
-            `Linia ${legItem.leg.line} (${transStop.arrivalTime}) → Linia ${nextLeg?.line ?? ""} (${nextLeg?.departureTime ?? ""})`,
+            "flex items-center gap-1 text-[11px] tabular-nums text-text-faint",
+            `Linia ${legItem.leg.line} (${transStop.arrivalTime})`,
+            svgIcon(ArrowRightIcon, ARROW),
+            `Linia ${nextLeg?.line ?? ""} (${nextLeg?.departureTime ?? ""})`,
           ),
         ),
       );
@@ -281,7 +271,7 @@
 
     // Origin start marker
     if (startStop && startStop.lat && startStop.lon) {
-      const start = pin("journey-start", [startStop.lat, startStop.lon], makeJourneyPinIcon("start"), 300, () =>
+      const start = pin("journey-start", [startStop.lat, startStop.lon], makeJourneyPinIcon("start", undefined, journey.legs[0]?.lineColor), 300, () =>
         el(
           "div",
           "",
@@ -301,7 +291,7 @@
 
     // Destination end marker
     if (endStop && endStop.lat && endStop.lon) {
-      const finish = pin("journey-end", [endStop.lat, endStop.lon], makeJourneyPinIcon("end"), 300, () =>
+      const finish = pin("journey-end", [endStop.lat, endStop.lon], makeJourneyPinIcon("end", undefined, journey.legs.at(-1)?.lineColor), 300, () =>
         el(
           "div",
           "",
