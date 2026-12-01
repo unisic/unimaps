@@ -50,6 +50,7 @@
   import ModeIcon from "@/components/ui/ModeIcon.svelte";
   import { CITY, getPageCity, inRegion } from "@/lib/client/city";
   import { legCity, legMode } from "@/lib/client/journey";
+  import { RAIL_NET } from "@/lib/client/railOverlay";
   import { notify } from "@/lib/client/alerts";
   import { useNow } from "@/components/hooks.svelte";
   import { addMinutesToHHMM, delayClass, displayStopName, MODE_LABEL, przystanekPlural, todayISO } from "@/lib/client/format";
@@ -130,25 +131,34 @@
     alarm = true;
     onShowToast(
       foreignLegs
-        ? `Powiadomię przystanek przed wysiadaniem, tylko na odcinkach sieci ${CITY[city].name}. Działa, gdy aplikacja jest otwarta.`
+        ? `Powiadomię przystanek przed wysiadaniem, tylko na odcinkach sieci ${CITY[city].name} i ${CITY[RAIL_NET].name}. Działa, gdy aplikacja jest otwarta.`
         : "Powiadomię przystanek przed wysiadaniem. Działa, gdy aplikacja jest otwarta.",
     );
   }
 
   const itinerary = $derived(journey.itinerary);
   const legs = $derived(itinerary.legs);
-  /* a region journey rides networks whose fleet this page does not load: their legs have no live bus, so no alarm */
+  /* a region journey rides networks whose fleet this page does not load: their legs have no live bus, so no alarm.
+     The rail overlay's trains are in every page's fleet */
   const city = getPageCity();
   const region = inRegion(city);
-  const foreignLegs = $derived(legs.filter((l) => legCity(l) !== city).length);
+  const foreignLegs = $derived(legs.filter((l) => legCity(l) !== city && !CITY[legCity(l)].rail).length);
   const fromTitle = $derived(legs[0]?.fromStopName || "Początek");
   const toTitle = $derived(legs[legs.length - 1]?.toStopName || "Koniec");
   const selectedLegIdx = $derived(journey.selectedLegIdx);
   /* each leg's bus delay now, else the one the search boarded it with (s, null = no live data) */
-  const ridden = $derived(legs.map((l) => legVehicle(l, itinerary.date, vix)));
+  /* legs seen on their own trip: the bus has started (or done) them, so the brigade's previous-trip fallback is over */
+  const served = new Set<number>();
+  const ridden = $derived(
+    legs.map((l, i) => {
+      const v = legVehicle(l, itinerary.date, vix);
+      if (v) served.add(i);
+      return v;
+    }),
+  );
   const delays = $derived(legs.map((l, i) => ridden[i]?.delay ?? l.delaySec ?? null));
   /* the bus on the leg's trip, else the one still finishing the brigade's previous trip */
-  const buses = $derived(legs.map((l, i) => ridden[i] ?? legBus(l, itinerary.date, vix)));
+  const buses = $derived(legs.map((l, i) => ridden[i] ?? (served.has(i) ? null : legBus(l, itinerary.date, vix))));
   const clock = useNow();
   const dimmed = (...legIdx: number[]) =>
     selectedLegIdx !== null && !legIdx.includes(selectedLegIdx) ? "opacity-50" : "";
