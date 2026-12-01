@@ -580,23 +580,33 @@
     if (t.gen !== tripSeq || (healed?.gen === t.gen && healed.maps === maps)) return;
     if (t.rawTimes.length === 0 || t.stops.length > 0) return;
     healed = { gen: t.gen, maps };
-    untrack(
-      () =>
-        void buildTrip(
-          t.gen,
-          { times: t.rawTimes, line: { name: t.line }, direction: t.direction, operator: t.operator, agency: t.agency },
-          t.vehicle,
-          t.vti,
-          t.stop,
-          t.isLive,
-          t.note,
-          t.execId,
-          t.tripId,
-          null,
-          t.routeHint,
-          t.arrived,
-        ),
-    );
+    untrack(() => {
+      void buildTrip(
+        t.gen,
+        {
+          times: t.rawTimes,
+          line: { name: t.line },
+          direction: t.direction,
+          operator: t.operator,
+          agency: t.agency,
+          trip_name: t.tripName,
+          canceled: t.canceled,
+          alerts: t.alerts,
+        },
+        t.vehicle,
+        t.vti,
+        t.stop,
+        t.isLive,
+        t.note,
+        t.execId,
+        t.tripId,
+        null,
+        t.routeHint,
+        t.arrived,
+      );
+      // buildTrip publishes the new state synchronously; `predicted` is set outside it by openTripLive
+      if (t.predicted && trip?.gen === t.gen) trip = { ...trip, predicted: true };
+    });
   });
 
   async function openTripStatic(tripId: string | number, stop: Stop | null, note: string | null = null) {
@@ -1075,9 +1085,11 @@
       dlConsumed = true;
       return;
     }
-    if (stops.length === 0) return;
-    // a station or train of the rail overlay waits for its stations too, unless they failed
-    const railLink = [dl.stop, dl.exec, dl.trip].some((id) => id != null && cityOfId(id) === RAIL_NET);
+    const ids = [dl.stop, dl.exec, dl.trip].filter((id) => id != null);
+    // each link waits for its own network's stops: a rail-only link must not hang on a failing page-city request
+    if (ids.some((id) => cityOfId(id) !== RAIL_NET) && stops.length === 0) return;
+    // a station or train of the rail overlay waits for its stations, unless they failed
+    const railLink = ids.some((id) => cityOfId(id) === RAIL_NET);
     if (railLink && railStops.length === 0 && railStopsQ.error === undefined) return;
     dlConsumed = true;
     const s = dl.stop ? (stopsMaps.byDesig.get(dl.stop) ?? null) : null;
