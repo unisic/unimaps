@@ -194,7 +194,7 @@ export function resolveCity(search: string, stored: string | null): City | null 
   const p = new URLSearchParams(search);
   const c = p.get("city");
   if (isPageCity(c)) return c;
-  let rail = isCity(c) || (isCity(stored) && !!CITY[stored].rail);
+  let rail = isCity(c);
   for (const k of ["stop", "exec", "trip"]) {
     const id = cityOfId(p.get(k));
     if (id === "bb") continue;
@@ -203,7 +203,8 @@ export function resolveCity(search: string, stored: string | null): City | null 
   }
   if (rail) return isPageCity(stored) ? stored : "gzm";
   if (APP_PARAMS.some((k) => p.has(k))) return "bb";
-  return isPageCity(stored) ? stored : null;
+  // a stored "ks" (saved while it was a page) is no page city: GZM, but only after a BB deep link had its say
+  return isPageCity(stored) ? stored : isCity(stored) ? "gzm" : null;
 }
 
 /** A "?..." search string with the city marker; BB is returned unchanged. */
