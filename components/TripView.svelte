@@ -44,6 +44,7 @@
   import { currentInstallKind, IOS_INSTALL_HINT } from "@/lib/client/install";
   import { holdWakeLock } from "@/lib/client/wakeLock";
   import {
+    clockActiveStop,
     computeEta,
     countdown,
     delayClass,
@@ -59,6 +60,7 @@
     notStartedEta,
     operatorColor,
     secsFromHHMM,
+    wrapDay,
     transitMode,
     tripTimeMatchesStop,
     withoutRequestTail,
@@ -140,8 +142,6 @@
   const railFill = (x: number) => Math.max(0, Math.min(100, x * 200));
   /** the travelled rail: opaque (it covers the line-coloured rail underneath) */
   const RAIL_DONE = "color-mix(in srgb, var(--color-tint) 16%, var(--color-surface))";
-  /** seconds-of-day difference folded into ±12 h (a post-midnight time against a pre-midnight one) */
-  const wrapDay = (d: number) => (d > 43200 ? d - 86400 : d < -43200 ? d + 86400 : d);
   const SAFE_PAD = "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)";
 
   const clock = useNow();
@@ -301,34 +301,8 @@
       }
     }
 
-    // Scheduled / no live GPS fix -> calculate from Europe/Warsaw schedule time.
-    // A course across midnight: its times run on past 86400 (00:05 after 23:52) and "now" is
-    // placed on the course's side of midnight (±12 h around its first stop).
-    let carry = 0;
-    let last: number | null = null;
-    const schedU: Array<number | null> = [];
-    for (const t of times) {
-      const s = secsFromHHMM(t.departure_time);
-      if (s != null) {
-        if (last != null && s + carry < last - 43200) carry += 86400;
-        last = s + carry;
-      }
-      schedU.push(s == null ? null : last);
-    }
-    const first = schedU.find((s) => s != null) ?? null;
-    const nowU = carry > 0 && first != null ? first + wrapDay(now - first) : now;
-    for (let i = 0; i < times.length; i++) {
-      const sched = schedU[i];
-      if (sched != null && sched > nowU) {
-        if (i === 0) return { index: 0, isAtStop: true, progress: 0 };
-        const prevSched = schedU[i - 1];
-        const progress =
-          prevSched != null ? Math.min(1, Math.max(0, (nowU - prevSched) / (sched - prevSched))) : 0;
-        return { index: i, isAtStop: false, progress };
-      }
-    }
-    // All scheduled times in the past -> course completed
-    return { index: times.length - 1, isAtStop: true, progress: 1 };
+    // no live GPS fix: by the clock (a predicted train by its per-stop forecasts)
+    return clockActiveStop(times, now, predicted);
   });
 
   const vti = $derived(activeStop.index);

@@ -1,6 +1,7 @@
 import { delayMinutes } from "../shared/departures";
 import { agencyStyle, lineAgency, zbCityOf } from "../shared/cities";
 import { CITY, getPageCity, type City } from "./city";
+import type { ActiveStopResult } from "./geo";
 import type { Stop, TripExecutionResponse, TripTime, TripView, Vehicle } from "./types";
 
 /**
@@ -401,6 +402,46 @@ export function notStartedEta(trip: Pick<TripView, "stop" | "rawTimes">, now: nu
     eta += ` · na ${displayStopName(stop.name)}: najwcześniej ${hhmmFromSecs(schedI + Math.max(0, overstay))}`;
   }
   return eta;
+}
+
+/** seconds-of-day difference folded into ±12 h (a post-midnight time against a pre-midnight one) */
+export const wrapDay = (d: number): number => (d > 43200 ? d - 86400 : d < -43200 ? d + 86400 : d);
+
+/**
+ * The stop a trip with no live fix is at or heading to, by the clock: the timetable, or for a predicted
+ * train each stop's forecast (planned + its estimate) where it has one. A course across midnight: its
+ * times run on past 86400 (00:05 after 23:52) and "now" is placed on the course's side of midnight
+ * (±12 h around its first stop).
+ */
+export function clockActiveStop(
+  times: Pick<TripTime, "departure_time" | "estimate">[],
+  now: number,
+  predicted: boolean,
+): ActiveStopResult {
+  let carry = 0;
+  let last: number | null = null;
+  const at: Array<number | null> = [];
+  for (const t of times) {
+    const s = secsFromHHMM(t.departure_time);
+    if (s != null) {
+      if (last != null && s + carry < last - 43200) carry += 86400;
+      last = s + carry;
+    }
+    at.push(s == null || last == null ? null : last + (predicted ? (t.estimate?.time_diff ?? 0) : 0));
+  }
+  const first = at.find((s) => s != null) ?? null;
+  const nowU = carry > 0 && first != null ? first + wrapDay(now - first) : now;
+  for (let i = 0; i < times.length; i++) {
+    const s = at[i];
+    if (s != null && s > nowU) {
+      if (i === 0) return { index: 0, isAtStop: true, progress: 0 };
+      const prev = at[i - 1];
+      const progress = prev != null ? Math.min(1, Math.max(0, (nowU - prev) / (s - prev))) : 0;
+      return { index: i, isAtStop: false, progress };
+    }
+  }
+  // every time in the past: the course is over
+  return { index: times.length - 1, isAtStop: true, progress: 1 };
 }
 
 /** ETA line for the trip header. */
