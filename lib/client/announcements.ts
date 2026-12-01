@@ -11,6 +11,7 @@ import { external } from "@/lib/client/external";
 
 import { fetchJSON } from "./api";
 import { CITY, cityUrl, type City } from "./city";
+import { LIVE_FETCH_TIMEOUT_MS } from "./live-poll";
 import { RAIL_NET } from "./railOverlay";
 import type { Announcement, AnnouncementsResponse } from "./types";
 
@@ -42,9 +43,11 @@ export interface AnnouncementsSnapshot {
   hash: string | null;
   /** the rail overlay's alerts are in `items` */
   rail: boolean;
+  /** sources whose feed failed with no earlier list to show: their trips get the retry state, not "no disruptions" */
+  failed: readonly City[];
 }
 
-const INITIAL: AnnouncementsSnapshot = { status: "idle", items: EMPTY, hash: null, rail: false };
+const INITIAL: AnnouncementsSnapshot = { status: "idle", items: EMPTY, hash: null, rail: false, failed: [] };
 
 let snapshot: AnnouncementsSnapshot = INITIAL;
 const subs = new Set<() => void>();
@@ -69,13 +72,7 @@ export async function refreshAnnouncements(): Promise<void> {
   // the page's own (BB and the `news` cities: the server 404s the rest), then the rail network's
   const sources: City[] = [...(hasOwnNews(city) ? [city] : []), ...(withRail ? [RAIL_NET] : [])];
   const rail = withRail;
-  const got = await Promise.all(
-    sources.map((c) =>
-      fetchJSON<AnnouncementsResponse>(cityUrl("/api/announcements", c), { cache: "no-store", signal: ac.signal }).catch(
-        () => null,
-      ),
-    ),
-  );
+  const got = await Promise.all(sources.map((c) => fetchFeed(c, ac.signal)));
   if (ac.signal.aborted) return;
   got.forEach((r, i) => {
     if (!r) return;
@@ -98,7 +95,23 @@ export async function refreshAnnouncements(): Promise<void> {
   const hashes = known.map((k) => k.hash);
   // one hash per source joined; a page with one source keeps that hash as is
   const hash = hashes.length === 0 || hashes.includes(null) ? null : hashes.join("|");
-  emit({ status: "ready", items: known.flatMap((k) => k.items), hash, rail });
+  const failed = sources.filter((c) => !lastGood.has(c));
+  emit({ status: "ready", items: known.flatMap((k) => k.items), hash, rail, failed });
+}
+
+/* fetchJSON adds its deadline only without a signal: each feed gets its own (a hung one must not hold the other's
+   list back), linked to the refresh's so a newer refresh still cancels it. No AbortSignal.any: Safari < 17.4. */
+function fetchFeed(c: City, refresh: AbortSignal): Promise<AnnouncementsResponse | null> {
+  const rq = new AbortController();
+  const stop = (): void => rq.abort();
+  refresh.addEventListener("abort", stop, { once: true });
+  const deadline = setTimeout(stop, LIVE_FETCH_TIMEOUT_MS);
+  return fetchJSON<AnnouncementsResponse>(cityUrl("/api/announcements", c), { cache: "no-store", signal: rq.signal })
+    .catch(() => null)
+    .finally(() => {
+      clearTimeout(deadline);
+      refresh.removeEventListener("abort", stop);
+    });
 }
 
 /** The server serves announcements for BB and the cities with `news` (cities.json); the rest have none of their own. */
@@ -178,6 +191,7 @@ export function announcementsOf(c: City): {
   readonly items: readonly SourcedAnnouncement[];
   /** the rail overlay's alerts are listed */
   readonly rail: boolean;
+  readonly failed: readonly City[];
   refresh: () => void;
 } {
   const store = external((fn) => subscribe(fn, c), getAnnouncementsSnapshot);
@@ -190,6 +204,9 @@ export function announcementsOf(c: City): {
     },
     get rail() {
       return store.current.rail;
+    },
+    get failed() {
+      return store.current.failed;
     },
     refresh,
   };

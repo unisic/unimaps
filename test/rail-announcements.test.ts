@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 
 import {
   getAnnouncementsSnapshot,
@@ -9,18 +9,23 @@ import {
   tripAnnouncements,
   type SourcedAnnouncement,
 } from "../lib/client/announcements";
+import { LIVE_FETCH_TIMEOUT_MS } from "../lib/client/live-poll";
 import { loadRegionStops, provideRegionStops, regionStopsNow } from "../lib/client/regionStops";
 import type { Stop } from "../lib/client/types";
 
-/* a fetch answering by the URL's city: a body, or a thrown network error for a failing feed */
+const HANG = Symbol("hang");
+
+/* a fetch answering by the URL's city: a body, a thrown network error for a failing feed, or HANG: pending until
+   its signal aborts */
 function serve(bodies: Record<string, unknown>): () => string[] {
   const seen: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     seen.push(url);
     const city = /[?&]city=([a-z]+)/.exec(url)?.[1] ?? "bb";
     const b = bodies[city];
     if (b instanceof Error) throw b;
+    if (b === HANG) return new Promise<Response>((_, rej) => init?.signal?.addEventListener("abort", () => rej(init.signal?.reason)));
     return Response.json(b);
   }) as typeof fetch;
   return () => seen;
@@ -47,6 +52,45 @@ describe("announcements with the rail overlay's alerts", () => {
     assert.equal(hasOwnNews("bb"), true);
     assert.equal(hasOwnNews("gzm"), true);
     assert.equal(hasOwnNews("warsaw"), false);
+  });
+
+  // before the merge test: the store is module state, and the network's feed must not have loaded yet
+  it("shows the page's list when the network's feed hangs or fails, and tells a failed feed from an empty one", async () => {
+    const realFetch = globalThis.fetch;
+    mock.timers.enable({ apis: ["setTimeout"] });
+    try {
+      setRailAnnouncements(true);
+      const bb = { hash: "b1", announcements: [{ id: 1, rev: 1, content_markdown: "Objazd" }] };
+      serve({ bb, ks: HANG });
+      const pending = refreshAnnouncements();
+      mock.timers.tick(LIVE_FETCH_TIMEOUT_MS);
+      await pending;
+      let snap = getAnnouncementsSnapshot();
+      assert.equal(snap.status, "ready");
+      assert.deepEqual(
+        snap.items.map((a) => a.content_markdown),
+        ["Objazd"],
+      );
+      assert.deepEqual(snap.failed, ["ks"]);
+
+      serve({ bb, ks: new TypeError("503") });
+      await refreshAnnouncements();
+      snap = getAnnouncementsSnapshot();
+      assert.equal(snap.status, "ready");
+      assert.deepEqual(snap.failed, ["ks"]);
+
+      // {} = upstream had nothing: loaded and empty, the sheet's empty state
+      serve({ bb, ks: {} });
+      await refreshAnnouncements();
+      snap = getAnnouncementsSnapshot();
+      assert.equal(snap.status, "ready");
+      assert.deepEqual(snap.failed, []);
+      assert.deepEqual(tripAnnouncements(snap.items, { alerts: [], network: "ks", line: "S1", rail: true }), []);
+    } finally {
+      mock.timers.reset();
+      globalThis.fetch = realFetch;
+      setRailAnnouncements(false);
+    }
   });
 
   it("keeps a page without the network on its own hash, merges both feeds and keeps one when the other fails", async () => {
