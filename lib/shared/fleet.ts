@@ -37,7 +37,15 @@ export interface VehicleTech {
   since?: number;
   /** the company running the vehicle for the organiser (mytabor.pl only) */
   carrier?: string;
-  /** the vehicle's phototrans page, or mytabor.pl's site (source credit) */
+  /** rail (ks, the server's lib/rail-models.json, unimaps-backend): EZT = electric unit, SZT = diesel unit */
+  traction?: "EZT" | "SZT";
+  cars?: number;
+  lengthM?: number;
+  seats?: number;
+  vmaxKmh?: number;
+  /** production years of the series, e.g. "1962-1993" */
+  builtYears?: string;
+  /** the vehicle's phototrans page, mytabor.pl's site, or the rail series' article (source credit) */
   page: string;
 }
 
@@ -66,6 +74,8 @@ export interface VehicleCourseRecord {
   endSecs: number;
   /** GZM: the trip's GTFS brigade, shown as "<line>/<brigade>" (MZK publishes none) */
   brigade?: string;
+  /** rail (ks): the raw trip_short_name, train number and name ("40124 Rawa") */
+  tripName?: string;
   /** last observed delay of the course (≈ arrival delay for a finished one) */
   delaySec: number;
   stopsCount: number;
@@ -137,6 +147,8 @@ export interface FleetHistoryCourse {
   startSecs: number;
   endSecs: number;
   brigade?: string;
+  /** rail (ks): the train's trip_short_name */
+  tripName?: string;
   delaySec: number;
   status: "completed" | "cancelled";
   drivenMeters: number;
@@ -215,6 +227,8 @@ export interface FleetSummaryItem {
   lineName?: string;
   direction?: string;
   brigade?: string;
+  /** rail (ks): the current course's raw trip_short_name ("40124 Rawa") */
+  tripName?: string;
   /** scheduled departure from the first stop of the current course, HH:MM */
   startTime?: string;
   firstStopName?: string;

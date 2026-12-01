@@ -10,7 +10,7 @@
   import ModeIcon from "@/components/ui/ModeIcon.svelte";
   import SkeletonRows from "@/components/ui/SkeletonRows.svelte";
   import { fetchJSON, isWarming } from "@/lib/client/api";
-  import { cityUrl, GZM_LOADING, type City } from "@/lib/client/city";
+  import { CITY, cityOfId, cityUrl, GZM_LOADING, type City } from "@/lib/client/city";
   import { agencyStyle } from "@/lib/shared/cities";
   import {
     delayTxt,
@@ -20,6 +20,7 @@
     todayISO,
     transitMode,
     wozPlural,
+    pociagPlural,
   } from "@/lib/client/format";
   import { buildDirection, onLine, placeVehicles, splitDirections, type LinePattern } from "@/lib/client/lineRoute";
   import type { LineInfo, LineResponse, Stop, Vehicle } from "@/lib/client/types";
@@ -39,6 +40,7 @@
   }: {
     desktop: boolean;
     line: LineInfo;
+    /** the line's network: the page's, or the rail overlay's (a rail line opened on any page) */
     city: City;
     /** the whole live fleet (the poll's array); the line's own are picked here */
     vehicles: readonly Vehicle[];
@@ -119,7 +121,9 @@
   });
   onMount(() => () => onVariant(null));
 
-  const mine = $derived(vehicles.filter((v) => onLine(v, line)));
+  const mine = $derived(vehicles.filter((v) => onLine(v, line) && cityOfId(v.id) === city));
+  /* a rail network's line (lib/client/railOverlay.ts): trains, not buses, and no "#" before their numbers */
+  const rail = $derived(!!CITY[city].rail);
   const beads = $derived(data && dir ? placeVehicles(data.variants, dir, mine) : []);
   /* each bead in the row it is heading for, offset sideways from the ones already there */
   const beadsByRow = $derived.by(() => {
@@ -132,7 +136,7 @@
     }
     return rows;
   });
-  const color = $derived(operatorColor(line.operator, line.name, undefined, line.agency));
+  const color = $derived(operatorColor(line.operator, line.name, city, line.agency));
   /* a merged city's organiser of the line (rybnik: KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory, a gmina) */
   const agency = $derived(line.operator === "GZM" ? agencyStyle(city, line.agency) : null);
   const nowMin = $derived(data && data.date === today ? clock : null);
@@ -163,7 +167,7 @@
   {#snippet header()}
     <header class="px-4 pb-3 pt-2 md:pt-4">
       <div class="flex items-center gap-3">
-        <LineBadge line={line.name} operator={line.operator} agency={line.agency} big />
+        <LineBadge line={line.name} operator={line.operator} {city} agency={line.agency} big />
         <div class="min-w-0 flex-1">
           <h2 class="flex min-w-0 items-center gap-1 text-[17px] font-semibold leading-tight tracking-tight text-text">
             {#if dir}<Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" /><span class="sr-only">kierunek</span>{/if}
@@ -171,8 +175,10 @@
           </h2>
           <p class="mt-0.5 truncate text-[12px] text-text-faint">
             {agency ? `${agency.name} · ` : ""}{dir ? `z ${displayStopName(dir.rows[0].name)}, ` : ""}{mine.length > 0
-              ? `${mine.length} ${wozPlural(mine.length)} na trasie`
-              : "brak wozów na trasie"}
+              ? `${mine.length} ${rail ? pociagPlural(mine.length) : wozPlural(mine.length)} na trasie`
+              : rail
+                ? "brak pociągów na trasie"
+                : "brak wozów na trasie"}
           </p>
         </div>
         {#if dirs.length > 1}
@@ -255,10 +261,10 @@
               <button
                 type="button"
                 onclick={() => onPickVehicle(b.v)}
-                aria-label={`${b.v.side_number ? `Wóz #${b.v.side_number}` : "Wóz"} → ${displayStopName(b.v.headsign)}${
+                aria-label={`${rail ? "Pociąg" : "Wóz"}${b.v.side_number ? ` ${rail ? "" : "#"}${b.v.side_number}` : ""} → ${displayStopName(b.v.headsign)}${
                   b.v.delay != null && !b.v.not_started ? `, ${delayTxt(b.v.delay)}` : ""
                 }`}
-                title={b.v.side_number ? `#${b.v.side_number}` : undefined}
+                title={b.v.side_number ? `${rail ? "" : "#"}${b.v.side_number}` : undefined}
                 class="tap absolute z-10 grid size-6 place-items-center rounded-full bg-(--line-c) text-[14px] text-white ring-2 ring-bg transition-transform duration-500"
                 style:left={`${15 + b.x * 14}px`}
                 style:top="0"
@@ -273,7 +279,7 @@
                   {@render hourGrid(r.times, nowMin)}
                 {:else}
                   <p class="text-[12.5px] text-text-faint">
-                    {i === rows.length - 1 ? "Przystanek końcowy." : "Tu kursy tylko kończą bieg."}
+                    {i === rows.length - 1 ? (rail ? "Stacja końcowa." : "Przystanek końcowy.") : "Tu kursy tylko kończą bieg."}
                   </p>
                 {/if}
                 {#if stop}

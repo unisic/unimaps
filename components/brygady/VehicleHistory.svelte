@@ -6,11 +6,12 @@
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import { isNotFound, type FleetCity } from "@/lib/client/fleet";
   import { useVehicleHistory } from "@/lib/client/fleet.svelte";
+  import { trainLabel } from "@/lib/client/rail";
   import { lineAgency } from "@/lib/shared/cities";
   import { compareLineNames, type FleetHistoryDay, type FleetVehicleDetail } from "@/lib/shared/fleet";
 
   import Block from "./Block.svelte";
-  import { clockFromSecs, fmtDay, fmtDelayMin, fmtKm, MORE_BUTTON, pluralPl, SERIES_FILL } from "./common";
+  import { clockFromSecs, fmtDay, fmtDelayMin, fmtKm, isRailFleet, MORE_BUTTON, pluralPl, SERIES_FILL } from "./common";
   import DelayBadge from "./DelayBadge.svelte";
   import { CHEVRON_DOWN } from "./icons";
   import Svg from "./Svg.svelte";
@@ -166,7 +167,11 @@
             {#if isOpen}
               {#each d.courses as c, i (i)}
                 {@const time = `${clockFromSecs(c.startSecs)}–${clockFromSecs(c.endSecs)}`}
-                {@const extra = [c.brigade ? `brygada ${c.brigade}` : null, c.status === "cancelled" && c.cancelledAtStopName ? `przerwany: ${c.cancelledAtStopName}` : null]
+                {@const extra = [
+                  isRailFleet(city) && c.tripName ? trainLabel(c.tripName) : null,
+                  c.brigade ? `brygada ${c.brigade}` : null,
+                  c.status === "cancelled" && c.cancelledAtStopName ? `przerwany: ${c.cancelledAtStopName}` : null,
+                ]
                   .filter(Boolean)
                   .join(", ")}
                 <li class="flex min-h-10 items-center gap-3 px-1 py-1.5">

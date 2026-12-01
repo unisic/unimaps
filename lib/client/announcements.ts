@@ -1,35 +1,50 @@
 /**
- * Service announcements ("Utrudnienia") — a module-level store modeled on
- * lib/client/favorites.ts, so the TopBar badge and the sheet stay in sync
- * without threading props through MapApp and without touching the 5 s vehicle
- * poll cycle. Fetches at most once per 15 min while the tab is visible.
- * Unread state = upstream's set `hash` vs the last seen hash in localStorage.
- * One city per page load (lib/client/city.ts): the first subscriber fixes it.
+ * Service announcements ("Utrudnienia"): a module-level store modeled on
+ * lib/client/favorites.ts, shared by an open trip's ⋮ menu (its count) and the
+ * sheet without threading props through MapApp and without touching the 5 s
+ * vehicle poll cycle. Polls only while something reads it (an open trip), at
+ * most once per 15 min while the tab is visible.
+ * One city per page load (lib/client/city.ts): the first subscriber fixes it. A page by the rail overlay's
+ * network (lib/client/railOverlay.ts `railNewsOn`) lists that network's alerts after its own.
  */
 import { external } from "@/lib/client/external";
 
 import { fetchJSON } from "./api";
-import { cityKey, cityUrl, type City } from "./city";
+import { CITY, cityUrl, type City } from "./city";
+import { RAIL_NET } from "./railOverlay";
 import type { Announcement, AnnouncementsResponse } from "./types";
 
 let city: City = "bb";
-const seenKey = (): string => cityKey("kb:annSeen", city);
+/** the rail overlay's alerts join the page's (set by MapApp once the network's extent is known) */
+let withRail = false;
 const REFRESH_MS = 15 * 60_000;
 const STALE_ON_OPEN_MS = 5 * 60_000;
-const EMPTY: readonly Announcement[] = [];
+const EMPTY: readonly SourcedAnnouncement[] = [];
+
+/** An announcement and the network whose feed listed it (the page's city or the rail overlay's). */
+export type SourcedAnnouncement = Announcement & { source: City };
+
+/* the last good list per source: a failing feed keeps its last list and never hides the other's */
+const lastGood = new Map<City, { items: SourcedAnnouncement[]; hash: string | null }>();
+
+/* the first refresh waits until MapApp knows whether the rail overlay's alerts join (its stations' extent), at most
+   this long: one fetch on load, not a second one a moment later */
+const RAIL_GATE_WAIT_MS = 3000;
+let railDecided = false;
+let holdTimer: ReturnType<typeof setTimeout> | null = null;
 
 export type AnnouncementsStatus = "idle" | "loading" | "ready" | "error";
 
 export interface AnnouncementsSnapshot {
   status: AnnouncementsStatus;
-  items: readonly Announcement[];
+  items: readonly SourcedAnnouncement[];
   /** upstream set hash; null until the first successful fetch */
   hash: string | null;
-  /** last hash the user has opened the sheet on */
-  seenHash: string | null;
+  /** the rail overlay's alerts are in `items` */
+  rail: boolean;
 }
 
-const INITIAL: AnnouncementsSnapshot = { status: "idle", items: EMPTY, hash: null, seenHash: null };
+const INITIAL: AnnouncementsSnapshot = { status: "idle", items: EMPTY, hash: null, rail: false };
 
 let snapshot: AnnouncementsSnapshot = INITIAL;
 const subs = new Set<() => void>();
@@ -37,16 +52,8 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let ctl: AbortController | null = null;
 let lastFetchAt = 0;
 
-function loadSeen(): string | null {
-  try {
-    return window.localStorage.getItem(seenKey());
-  } catch {
-    return null;
-  }
-}
-
 /* snapshot keeps a stable reference between changes (an external store
-   contract) — replaced only here */
+   contract), replaced only here */
 function emit(next: Partial<AnnouncementsSnapshot>): void {
   snapshot = { ...snapshot, ...next };
   subs.forEach((f) => f());
@@ -59,24 +66,66 @@ export async function refreshAnnouncements(): Promise<void> {
   ctl = ac;
   lastFetchAt = Date.now();
   if (snapshot.status !== "ready") emit({ status: "loading" });
-  try {
-    const resp = await fetchJSON<AnnouncementsResponse>(cityUrl("/api/announcements", city), {
-      cache: "no-store",
-      signal: ac.signal,
-    });
-    if (ac.signal.aborted) return;
-    // {} from the route = upstream had nothing (pyTruthy-false) — an empty
-    // list, not an error. Upstream text carries stray U+FEFF chars — strip.
-    const items = (Array.isArray(resp.announcements) ? resp.announcements : [])
+  // the page's own (BB and the `news` cities: the server 404s the rest), then the rail network's
+  const sources: City[] = [...(hasOwnNews(city) ? [city] : []), ...(withRail ? [RAIL_NET] : [])];
+  const rail = withRail;
+  const got = await Promise.all(
+    sources.map((c) =>
+      fetchJSON<AnnouncementsResponse>(cityUrl("/api/announcements", c), { cache: "no-store", signal: ac.signal }).catch(
+        () => null,
+      ),
+    ),
+  );
+  if (ac.signal.aborted) return;
+  got.forEach((r, i) => {
+    if (!r) return;
+    const source = sources[i];
+    // {} from the route = upstream had nothing (pyTruthy-false): an empty
+    // list, not an error. Upstream text carries stray U+FEFF chars: strip.
+    const items = (Array.isArray(r.announcements) ? r.announcements : [])
       .filter((a): a is Announcement => !!a && typeof a.content_markdown === "string")
-      .map((a) => ({ ...a, content_markdown: a.content_markdown.replace(/\uFEFF/g, "").trim() }))
+      .map((a) => ({ ...a, source, content_markdown: a.content_markdown.replace(/\uFEFF/g, "").trim() }))
       .filter((a) => a.content_markdown.length > 0);
-    emit({ status: "ready", items, hash: typeof resp.hash === "string" ? resp.hash : null });
-  } catch {
-    if (ac.signal.aborted) return;
-    // stale-while-error: a failed refresh keeps a loaded list (and its unread dot)
-    if (snapshot.status !== "ready") emit({ status: "error" });
+    lastGood.set(source, { items, hash: typeof r.hash === "string" ? r.hash : null });
+  });
+  // stale-while-error: a failed refresh keeps a loaded list
+  if (sources.length > 0 && got.every((r) => r == null) && snapshot.status === "ready") return;
+  const known = sources.flatMap((c) => lastGood.get(c) ?? []);
+  if (sources.length > 0 && known.length === 0) {
+    emit({ status: "error" });
+    return;
   }
+  const hashes = known.map((k) => k.hash);
+  // one hash per source joined; a page with one source keeps that hash as is
+  const hash = hashes.length === 0 || hashes.includes(null) ? null : hashes.join("|");
+  emit({ status: "ready", items: known.flatMap((k) => k.items), hash, rail });
+}
+
+/** The server serves announcements for BB and the cities with `news` (cities.json); the rest have none of their own. */
+export const hasOwnNews = (c: City): boolean => c === "bb" || !!CITY[c].news;
+
+/** "Utrudnienia" opened from a trip: the trip's own alerts, its network and its line. */
+export interface TripAlerts {
+  alerts: string[];
+  network: City;
+  line: string;
+  rail: boolean;
+}
+
+/** The trip's network's announcements that concern it: a notice naming its lines (rail) shows only on those. */
+export const tripAnnouncements = (items: readonly SourcedAnnouncement[], t: TripAlerts): SourcedAnnouncement[] =>
+  items.filter((a) => a.source === t.network && (!a.lines?.length || a.lines.includes(t.line)));
+
+/** Let the rail overlay's alerts join (or leave) the list. The first call releases the held first refresh; a later
+ *  change refetches at once while the store runs. */
+export function setRailAnnouncements(on: boolean): void {
+  const first = !railDecided;
+  railDecided = true;
+  if (holdTimer) clearTimeout(holdTimer);
+  holdTimer = null;
+  if (!first && on === withRail) return;
+  withRail = on;
+  if (subs.size > 0 && (!first || snapshot.status === "idle" || on !== snapshot.rail)) void refreshAnnouncements();
 }
 
 export const getAnnouncementsSnapshot = (): AnnouncementsSnapshot => snapshot;
@@ -87,46 +136,38 @@ export function refreshAnnouncementsIfStale(): void {
   if (Date.now() - lastFetchAt >= STALE_ON_OPEN_MS) void refreshAnnouncements();
 }
 
-/** Record the current set as seen (clears the TopBar dot, persists cross-tab). */
-export function markAnnouncementsSeen(): void {
-  if (snapshot.hash === null || snapshot.hash === snapshot.seenHash) return;
-  try {
-    window.localStorage.setItem(seenKey(), snapshot.hash);
-  } catch {
-    /* private mode — keep the in-memory state */
-  }
-  emit({ seenHash: snapshot.hash });
-}
-
 function tick(): void {
-  if (document.hidden) return;
+  if (document.hidden || !railDecided) return;
   if (Date.now() - lastFetchAt < REFRESH_MS) return;
   void refreshAnnouncements();
-}
-
-/* cross-tab: another tab opened the sheet → its markSeen clears our dot too */
-function onStorage(e: StorageEvent): void {
-  if (e.key === seenKey() || e.key === null) emit({ seenHash: loadSeen() });
 }
 
 function subscribe(fn: () => void, c: City): () => void {
   subs.add(fn);
   if (subs.size === 1) {
     city = c;
-    snapshot = { ...snapshot, seenHash: loadSeen() };
-    window.addEventListener("storage", onStorage);
     // catch-up when the tab returns after being hidden through a refresh window
     document.addEventListener("visibilitychange", tick);
     timer = setInterval(tick, 60_000);
-    if (snapshot.status === "idle") void refreshAnnouncements();
+    if (snapshot.status === "idle") {
+      if (railDecided) void refreshAnnouncements();
+      else if (!holdTimer) {
+        holdTimer = setTimeout(() => {
+          holdTimer = null;
+          railDecided = true;
+          void refreshAnnouncements();
+        }, RAIL_GATE_WAIT_MS);
+      }
+    }
   }
   return () => {
     subs.delete(fn);
     if (subs.size === 0) {
-      window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", tick);
       if (timer) clearInterval(timer);
       timer = null;
+      if (holdTimer) clearTimeout(holdTimer);
+      holdTimer = null;
     }
   };
 }
@@ -134,10 +175,10 @@ function subscribe(fn: () => void, c: City): () => void {
 /** Reactive announcements of `c` (the page's city): polling runs while something reads it. */
 export function announcementsOf(c: City): {
   readonly status: AnnouncementsStatus;
-  readonly items: readonly Announcement[];
-  readonly unseen: boolean;
+  readonly items: readonly SourcedAnnouncement[];
+  /** the rail overlay's alerts are listed */
+  readonly rail: boolean;
   refresh: () => void;
-  markSeen: () => void;
 } {
   const store = external((fn) => subscribe(fn, c), getAnnouncementsSnapshot);
   return {
@@ -147,11 +188,9 @@ export function announcementsOf(c: City): {
     get items() {
       return store.current.items;
     },
-    get unseen() {
-      const snap = store.current;
-      return snap.status === "ready" && snap.items.length > 0 && snap.hash !== null && snap.hash !== snap.seenHash;
+    get rail() {
+      return store.current.rail;
     },
     refresh,
-    markSeen: markAnnouncementsSeen,
   };
 }

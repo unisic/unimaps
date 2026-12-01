@@ -148,6 +148,7 @@
   } from "@/lib/client/format";
   import { formatDistance, formatWalk } from "@/lib/client/geo";
   import { createLivePoll, LIVE_STALE_MS, type LivePoll } from "@/lib/client/live-poll";
+  import { isReplacementBus, trainLabel, viaText } from "@/lib/client/rail";
   import { loadDay, NO_WARNINGS, type Warnings } from "@/lib/client/timetable";
   import type { DeparturesResponse, Stop, Vehicle } from "@/lib/client/types";
   import { indexVehicles, rowVehicle } from "@/lib/client/vehicleIndex";
@@ -226,6 +227,8 @@
   /* module-level store: the palette's favorites section updates live too */
   const fav = $derived(favorites.isFav(stop.designator));
   const isStation = $derived(isBusStation(stop.name, stop));
+  /* the stop's network: a rail station's lines take that network's colours on any page */
+  const stopCity = $derived(cityOfId(stop.designator));
 
   /* live departures: poll controller (lib/client/live-poll), 10 s cadence while visible, per-request timeout,
      backoff, immediate catch-up on visibility/pageshow/focus/online, never two requests in flight, a failing
@@ -597,6 +600,62 @@
   </div>
 {/snippet}
 
+<!--
+  A rail station's row, departure-board style: the planned time (struck when the train runs late, the live one beside
+  it), the line, destination, train, platform and the stations it runs through; the delay or "odwołany" on the right.
+-->
+{#snippet railRow(row: DepartureRow, timing: Timing, past: boolean, day: string | null, onOpen: () => void)}
+  {@const line = row.line_name || row.symbol || "?"}
+  {@const plan = timing.planTs != null ? hhmm(timing.planTs) : (row.time ?? "")}
+  {@const live = timing.estimated && !timing.canceled ? etaClock(timing) : ""}
+  {@const late = live !== "" && live !== plan}
+  {@const sub = [
+    day,
+    isReplacementBus(line, row.platform) ? "autobus zastępczy" : null,
+    row.trip_name ? trainLabel(row.trip_name) : null,
+    formatPlatform(row.platform, isStation, true),
+  ]
+    .filter(Boolean)
+    .join(" · ")}
+  {@const via = viaText(row.via)}
+  {@const dest = row.direction}
+  <button
+    type="button"
+    onclick={onOpen}
+    class="tap flex w-full min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8 {past
+      ? 'opacity-60'
+      : ''}"
+  >
+    <!-- rail-board style: the status under the time, so the text column keeps the row's width -->
+    <span class="flex w-[5.75rem] shrink-0 flex-col self-start tabular-nums">
+      <span class="flex items-baseline gap-1.5">
+        <span
+          class={timing.canceled || late
+            ? "text-[12.5px] text-text-faint line-through"
+            : "text-[15px] font-semibold text-text"}>{plan}</span
+        >
+        {#if late}<span class="text-[15px] font-semibold {delayClass(timing.delaySec)}">{live}</span>{/if}
+      </span>
+      {#if timing.canceled}
+        <span class="mt-0.5 text-[12px] font-semibold text-late">odwołany</span>
+      {:else if live}
+        <span class="mt-0.5 flex items-center gap-1 text-[12px] font-semibold {delayClass(timing.delaySec)}"
+          ><LiveMark />{delayTxt(timing.delaySec)}</span
+        >
+      {/if}
+    </span>
+    <LineBadge {line} operator={row.operator} city={stopCity} agency={row.agency} />
+    <span class="min-w-0 flex-1">
+      <span class="block truncate text-[13.5px] font-medium {timing.canceled ? 'text-text-faint line-through' : 'text-text'}"
+        >{dest ? displayStopName(dest) : `Linia ${line}`}</span
+      >
+      {#if sub}<span class="mt-0.5 block truncate text-[12px] tabular-nums text-text-faint">{sub}</span>{/if}
+      {#if via}<span class="mt-0.5 line-clamp-2 text-[12px] text-text-faint">{via}</span>{/if}
+    </span>
+    {@render chevron()}
+  </button>
+{/snippet}
+
 <!-- The bus is low-floor (MZK fleet data; KB and GZM boards carry no vehicle features). -->
 {#snippet lowFloorMark()}
   <span class="flex shrink-0 text-[13px]" role="img" aria-label="Niskopodłogowy"><Icon icon={WheelchairIcon} /></span>
@@ -625,6 +684,11 @@
   {@const lowFloor = !!veh?.features?.lowFloor}
   <!-- a countdown to a departure already behind us means nothing: past rows print the clock time -->
   {@const timeText = veh && !past ? etaLabel(timing, nowTs) : etaClock(timing)}
+  {#if stop.rail}
+    {@render railRow(row, timing, past, dayLabel(item.date), () =>
+      veh ? onShowLive(veh.id, item.trip_id) : onShowStatic(item.trip_id),
+    )}
+  {:else}
   <button
     type="button"
     onclick={() => (veh ? onShowLive(veh.id, item.trip_id) : onShowStatic(item.trip_id))}
@@ -645,9 +709,10 @@
     {@render timeCell(timing, timeText, veh && !past ? "w trasie" : null)}
     {@render chevron()}
   </button>
+  {/if}
 {/snippet}
 
-<BottomSheet {desktop} {onClose} ariaLabel={`Odjazdy z przystanku ${displayStopName(stop.name)}`} initialSnap="half">
+<BottomSheet {desktop} {onClose} ariaLabel={`Odjazdy z${stop.rail ? "e stacji" : " przystanku"} ${displayStopName(stop.name)}`} initialSnap="half">
   {#snippet header()}
     <header class="px-4 pb-3 pt-2 md:pt-4">
       <div class="flex items-start gap-2">
@@ -665,7 +730,7 @@
               {@render operatorTag("mzk", "MZK Bielsko-Biała")}
             {:else if stop.operator === "GZM"}
               {@const ag = agencyStyle(cityOfId(stop.designator), stop.agency)}
-              {@render operatorTag("gzm", ag?.name ?? CITY[cityOfId(stop.designator)].name, ag?.color)}
+              {@render operatorTag("gzm", ag?.name ?? CITY[stopCity].name, ag?.color ?? (stop.rail ? (CITY[stopCity].color ?? undefined) : undefined))}
             {:else}
               {@render operatorTag("kb", "Komunikacja Beskidzka")}
             {/if}
@@ -743,7 +808,7 @@
                   onclick={() => (lineSel = lineSel === k ? null : k)}
                   class="{chip(lineSel === k)} tabular-nums"
                 >
-                  <span class="h-2 w-2 rounded-full" style:background={operatorColor(l.operator, l.line, undefined, l.agency)} aria-hidden="true"
+                  <span class="h-2 w-2 rounded-full" style:background={operatorColor(l.operator, l.line, stopCity, l.agency)} aria-hidden="true"
                   ></span>
                   {l.line}
                 </button>
@@ -863,6 +928,11 @@
                     <li>
                       <div class="flex items-center">
                         <!-- a row matched to its bus by trip carries no exec id: that bus is the exec, so the trip opens live, on it -->
+                        {#if stop.rail}
+                          {@render railRow(row, timing, false, null, () =>
+                            onShowLive(row.trip_execution_id || veh?.id || "", row.trip_id ?? null),
+                          )}
+                        {:else}
                         <button
                           type="button"
                           onclick={() => onShowLive(row.trip_execution_id || veh?.id || "", row.trip_id ?? null)}
@@ -881,6 +951,7 @@
                           {@render timeCell(timing, etaLabel(timing, nowTs, row.time ?? ""), null)}
                           {@render chevron()}
                         </button>
+                        {/if}
                         <!-- set from the trip view; here only shown and cancelled -->
                         {#if al}
                           <button
@@ -939,7 +1010,12 @@
                 {#each items as s, j (ttKeys[from + j])}
                   {@const line = s.row.line_name || "?"}
                   {@const dir = s.row.direction}
-                  {@const plat = [s.row.trip_name, formatPlatform(s.row.platform, isStation, stop.rail)].filter(Boolean).join(" · ")}
+                  {@const plat = [
+                    stop.rail && s.row.trip_name ? trainLabel(s.row.trip_name) : s.row.trip_name,
+                    formatPlatform(s.row.platform, isStation, stop.rail),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                   {@const past = ttDay === day0 && s.planTs < nowTs}
                   <li>
                     <button
@@ -952,7 +1028,7 @@
                       <span class="w-11 shrink-0 text-[15px] font-semibold tabular-nums text-text">
                         {hhmm(s.planTs)}
                       </span>
-                      <LineBadge {line} operator={s.row.operator} agency={s.row.agency} />
+                      <LineBadge {line} operator={s.row.operator} city={stopCity} agency={s.row.agency} />
                       <div class="min-w-0 flex-1">
                         <p class="truncate text-[13.5px] font-medium text-text">
                           {dir ? displayStopName(dir) : `Linia ${line}`}

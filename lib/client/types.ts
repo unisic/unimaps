@@ -183,6 +183,8 @@ export interface DepartureRow {
   pole?: string | null;
   /** GTFS trip_short_name of a train: its number and name ("40126 Kłodnica") */
   trip_name?: string;
+  /** a train: at most 3 station names between this station and the terminus, in trip order, the busiest ones */
+  via?: string[];
   /** GZM: the bus is still on its brigade's previous trip; its details and delay are carried from that trip */
   from_prev?: boolean;
 }
@@ -276,6 +278,8 @@ export interface Announcement {
   operator?: string;
   /** the full article (GZM news) */
   url?: string;
+  /** the lines a rail notice names (its GTFS-RT routes by short name); absent = the whole network */
+  lines?: string[];
 }
 
 export interface AnnouncementsResponse {

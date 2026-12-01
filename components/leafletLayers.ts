@@ -51,6 +51,11 @@ export const routeLine = (color: string): L.PolylineOptions => ({ color, weight:
 /** A stop on a drawn route: a ring in the line colour around a fill in the map's contrast colour (.route-stop), wider than the casing. */
 export const routeStop = (color: string): L.CircleMarkerOptions => ({ color, weight: 3, radius: 5.5, opacity: 1, fillColor: "#0d1013", fillOpacity: 1, className: "route-stop" });
 
+/** A rail route over its line: dashes in the casing colour along the centre (.route-rail-ties), the railway map symbol. */
+export const RAIL_TIES: L.PolylineOptions = { color: "#0d1013", className: "route-rail-ties", weight: 3, opacity: 1, dashArray: "10 10", lineCap: "butt", lineJoin: "round", interactive: false };
+/** A station on a drawn rail route: a ring in the map's text colour around a fill of its ground (.route-station). */
+export const routeStation = (terminus: boolean): L.CircleMarkerOptions => ({ color: "#e8eaed", weight: 2.5, radius: terminus ? 6.5 : 5, opacity: 1, fillColor: "#0d1013", fillOpacity: 1, className: "route-station" });
+
 /** Tooltip DOM: strings become text nodes (upstream names are never parsed as HTML, as a Leaflet string would be). */
 export function el(tag: string, className: string, ...kids: (Node | string)[]): HTMLElement {
   const e = document.createElement(tag);

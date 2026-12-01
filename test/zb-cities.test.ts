@@ -38,7 +38,7 @@ describe("zbiorkom city registry", () => {
         }
       }
     }
-    assert.deepEqual(FLEET_SLUGS, ["gzm", "rybnik"]);
+    assert.deepEqual(FLEET_SLUGS, ["gzm", "ks", "rybnik"]);
     assert.equal(new Set(ZB_SLUGS).size, ZB_SLUGS.length);
   });
 

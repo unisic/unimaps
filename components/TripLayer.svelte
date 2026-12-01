@@ -2,13 +2,14 @@
   import L from "leaflet";
   import { onDestroy, untrack } from "svelte";
 
-  import { el, KeyedLayers, ROUTE_CASING, routeLine, routeStop } from "@/components/leafletLayers";
+  import { el, KeyedLayers, RAIL_TIES, ROUTE_CASING, routeLine, routeStation, routeStop } from "@/components/leafletLayers";
   import { getTrafficSpeed } from "@/lib/client/api";
-  import { getPageCity } from "@/lib/client/city";
+  import { CITY, cityOfId } from "@/lib/client/city";
   import { lineAgency } from "@/lib/shared/cities";
   import { displayStopName, formatPlatform, isBusStation, isMzk, operatorColor, transitMode, withoutRequestTail } from "@/lib/client/format";
   import { makeVehicleIcon } from "@/lib/client/leafletIcons";
   import { prefersReducedMotion } from "@/lib/client/motion";
+  import { RAIL_SMOOTH_M, RAIL_SNAP_M } from "@/lib/client/rail";
   import { segMeters, smoothRoute, snapStopsOnto } from "@/lib/shared/polyline";
   import { smoothMotion } from "@/lib/client/smoothMotion";
   import type { LatLng, Stop, TripView, Vehicle } from "@/lib/client/types";
@@ -55,8 +56,11 @@
 
   const tripOp = $derived(trip?.operator ?? lastLive?.operator ?? vehMeta?.operator);
   const isMzkTrip = $derived(isMzk(tripOp, trip?.line));
-  const tripAgency = $derived(trip?.agency ?? lineAgency(getPageCity(), lastLive?.agency ?? vehMeta?.agency, trip?.line));
-  const lineColor = $derived(trip ? operatorColor(tripOp, trip.line === "…" ? null : trip.line, getPageCity(), tripAgency) : "");
+  /* the trip's network from its ids (a ks: train on any page), never the page's; "bb" for KB/MZK */
+  const city = $derived(cityOfId(trip?.execId) !== "bb" ? cityOfId(trip?.execId) : cityOfId(trip?.tripId));
+  const rail = $derived(CITY[city].rail === true);
+  const tripAgency = $derived(trip?.agency ?? lineAgency(city, lastLive?.agency ?? vehMeta?.agency, trip?.line));
+  const lineColor = $derived(trip ? operatorColor(tripOp, trip.line === "…" ? null : trip.line, city, tripAgency) : "");
   const op = $derived<"KB" | "MZK" | "GZM">(tripOp === "GZM" ? "GZM" : isMzkTrip ? "MZK" : "KB");
 
   /* The tracked bus marker. A live fleet vehicle: an animator view bound to
@@ -80,7 +84,7 @@
   const sched = $derived(lastLive?.scheduled === true);
   const mode = $derived(transitMode(op, (lastLive ?? vehMeta)?.vehicle_type));
   const iconKey = $derived(
-    iconLine === null ? null : `${iconLine}|${lineColor}|${op}|${tripAgency ?? ""}|${mode}|${iconHeading ? 1 : 0}|${sched ? 1 : 0}`,
+    iconLine === null ? null : `${iconLine}|${lineColor}|${op}|${tripAgency ?? ""}|${mode}|${iconHeading ? 1 : 0}|${sched ? 1 : 0}|${city}`,
   );
   const staticLat = $derived(trip?.vehicle?.lat ?? (trip?.isLive && vehMeta ? vehMeta.lat : null));
   const staticLon = $derived(trip?.vehicle?.lon ?? (trip?.isLive && vehMeta ? vehMeta.lon : null));
@@ -137,14 +141,14 @@
     let cur = tracked;
     if (!cur) {
       const marker = L.marker(pos, {
-        icon: makeVehicleIcon(iconLine, lineColor, heading, op, mode, sched, tripAgency),
+        icon: makeVehicleIcon(iconLine, lineColor, heading, op, mode, sched, tripAgency, city),
         pane: BUS_PANE,
         keyboard: false,
       }).addTo(map);
       cur = { marker, key: iconKey };
       tracked = cur;
     } else if (cur.key !== iconKey) {
-      cur.marker.setIcon(makeVehicleIcon(iconLine, lineColor, heading, op, mode, sched, tripAgency));
+      cur.marker.setIcon(makeVehicleIcon(iconLine, lineColor, heading, op, mode, sched, tripAgency, city));
       cur.key = iconKey;
       anim.refreshViewDom(TRACKED);
     }
@@ -158,6 +162,7 @@
   });
 
   /* follow the drawn route, unless it IS the fleet shape the track already uses or the course has not begun */
+  /* MapApp's route: the feed shape, else straight stop to stop (never OSRM for a train) */
   const tripRoute = $derived(trip?.routed ?? null);
   const tripShapeId = $derived(trip?.shapeId ?? null);
   const liveShape = $derived(lastLive?.shape ?? null);
@@ -168,8 +173,10 @@
      centre line the route follows */
   const stopPts = $derived((tripStops ?? []).map(({ s }): LatLng => [s.lat, s.lon]));
   /* no sharp edges (smoothRoute); once per route: a live refresh keeps the route's identity and only moves the stops */
-  const routed = $derived(tripRoute && tripRoute.length >= 2 ? smoothRoute(tripRoute, untrack(() => stopPts)) : tripRoute);
-  const stopAt = $derived(routed && routed.length >= 2 ? snapStopsOnto(routed, stopPts) : stopPts);
+  const routed = $derived(
+    tripRoute && tripRoute.length >= 2 ? smoothRoute(tripRoute, untrack(() => stopPts), rail ? RAIL_SMOOTH_M : undefined) : tripRoute,
+  );
+  const stopAt = $derived(routed && routed.length >= 2 ? snapStopsOnto(routed, stopPts, rail ? RAIL_SNAP_M : undefined) : stopPts);
   $effect(() => {
     const anim = animator;
     const id = trackId;
@@ -294,7 +301,15 @@
         () => L.polyline(pts, line),
         (l) => l.setLatLngs(pts).setStyle(line),
       );
+      const ties = rail
+        ? layers.put(
+            "ties",
+            () => L.polyline(pts, RAIL_TIES),
+            (l) => l.setLatLngs(pts),
+          )
+        : null;
       // the route usually arrives after the stops: a new layer lands on top and would bury their circles
+      ties?.bringToBack();
       route.bringToBack();
       casing.bringToBack();
     }
@@ -302,7 +317,11 @@
     const ranked: { rank: number; label: L.Tooltip }[] = [];
     stops.forEach(({ t, s, selected }, i) => {
       const center = stopAt[i];
-      const style: L.CircleMarkerOptions = selected ? { ...routeStop("#ffd54a"), radius: 8 } : routeStop(color);
+      const style: L.CircleMarkerOptions = selected
+        ? { ...routeStop("#ffd54a"), radius: 8 }
+        : rail
+          ? routeStation(i === 0 || i === stops.length - 1)
+          : routeStop(color);
       const tip = () => {
         const platform = formatPlatform(t.platform, isBusStation(t.stop_name, s), s.rail);
         return el("span", "", `${displayStopName(t.stop_name)} · ${t.departure_time}${platform ? ` (${platform})` : ""}`);

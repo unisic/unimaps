@@ -4,7 +4,6 @@
     "agency": "ZTM / Metropolia GZM",
     "center": [50.2615, 19.0273],
     "zoom": 11,
-    "stopMinZoom": 15,
     "color": "#a16207",
     "fleet": true,
     "news": "Komunikaty ZTM (transportgzm.pl)"
@@ -14,7 +13,6 @@
     "agency": "Koleje Śląskie",
     "center": [50.2576, 19.0174],
     "zoom": 9,
-    "stopMinZoom": 10,
     "color": "#9c6e01",
     "lineColors": {
       "KŚ": "#00658b",
@@ -52,7 +50,8 @@
       "ZKA S75": "#006874"
     },
     "zb": { "city": "pkp", "agency": "KS" },
-    "rail": true
+    "rail": true,
+    "fleet": true
   },
   "bialystok": {
     "name": "Białystok",
@@ -383,7 +382,6 @@
     "agency": "Warszawski Transport Publiczny",
     "center": [52.2077, 21.0251],
     "zoom": 10,
-    "stopMinZoom": 15,
     "color": "#eb131c",
     "lineColors": {
       "M1": "#4048e1",

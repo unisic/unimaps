@@ -7,7 +7,7 @@
   import { preload } from "@/lib/client/swr.svelte";
   import Icon from "@/components/Icon.svelte";
   import { GpsFixIcon } from "@/components/icon-paths";
-  import { CITY, cityAt, cityUrl, loadCity, resolveCity, saveCity, setPageCity, type City } from "@/lib/client/city";
+  import { CITY, cityAt, cityUrl, isPageCity, loadCity, resolveCity, saveCity, setPageCity, type City } from "@/lib/client/city";
 
   /** The first vehicles request leaves with the city choice, alongside MapApp's chunk (Leaflet + MapLibre), not after
    *  it; useVehicles takes the request over. A failure is the poll's to report then. */
@@ -22,8 +22,9 @@
       if (c !== "pick") {
         setPageCity(c);
         warm(c);
-        // a city taken from the URL becomes the remembered one only when nothing is remembered yet
-        if (loadCity() == null) saveCity(c);
+        // a city taken from the URL becomes the remembered one only when nothing is remembered yet (a "ks"
+        // stored while it was a page of its own is no choice now)
+        if (!isPageCity(loadCity())) saveCity(c);
       }
       return c;
     })(),
