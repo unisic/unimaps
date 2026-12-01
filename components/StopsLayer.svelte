@@ -1,6 +1,7 @@
 <script module lang="ts">
-  /** Only reveal stops once zoomed in to street level: not the whole time. */
-  const ZOOM_THRESHOLD = 14;
+  /** One zoom for every marker of every network (poles, bus and railway stations): below it the map shows vehicles
+   *  only. At 15 the densest view (GZM's Katowice on a 1920x1080 screen, padded) holds ~460 markers, at 14 ~1190. */
+  const STOP_MIN_ZOOM = 15;
   /** Render a margin beyond the viewport so a small pan doesn't pop-in markers. */
   const BOUNDS_PAD = 0.25;
 </script>
@@ -8,7 +9,7 @@
 <script lang="ts">
   import L from "leaflet";
 
-  import { CITY, getPageCity } from "@/lib/client/city";
+  import { CITY, cityOfId } from "@/lib/client/city";
   import { displayStopName, isBusStation } from "@/lib/client/format";
   import { makeStopIcon } from "@/lib/client/leafletIcons";
   import type { Stop } from "@/lib/client/types";
@@ -16,30 +17,40 @@
   import { gzmStopKey } from "@/lib/shared/gzm-stop-key";
 
   /**
-   * Bus-stop markers with GTFS-derived direction arrows. Shown only at
-   * ZOOM_THRESHOLD+ and culled to the padded viewport, so at most a few dozen
-   * lightweight divIcons exist at once (the ~950-stop set never all mounts).
-   * Markers are diffed in/out on move so panning never re-pops the whole set.
+   * Every stop marker on the map (the page's stops and the rail overlay's) with GTFS-derived direction arrows.
+   * Shown only from STOP_MIN_ZOOM and culled to the padded viewport; markers are diffed in/out on moveend and
+   * zoomend (a cut glide fires zoomend alone, lib/client/mapGlide.ts) so panning never re-pops the whole set.
    */
   let {
     map,
     stops,
     visible,
     onSelect,
-    minZoom = ZOOM_THRESHOLD,
   }: {
     map: L.Map;
     stops: Stop[];
     visible: boolean;
     onSelect: (stop: Stop) => void;
-    /** zoom from which stops are drawn (default ZOOM_THRESHOLD; GZM's ~7400 stops start a level later) */
-    minZoom?: number;
   } = $props();
+
+  /** an element, never a string: Leaflet writes a string tooltip as innerHTML, and stop names come from the feeds */
+  const tooltipLabel = (s: Stop): HTMLElement => {
+    const opBadge =
+      s.operator === "BOTH"
+        ? " · KB + MZK"
+        : s.operator === "MZK"
+          ? " · MZK"
+          : s.operator === "GZM"
+            ? ` · ${agencyStyle(cityOfId(s.id), s.agency)?.name ?? CITY[cityOfId(s.id)].name}`
+            : " · KB";
+    const label = document.createElement("span");
+    label.textContent = `${displayStopName(s.name)}${s.symbol ? ` (${s.symbol})` : ""}${opBadge}`;
+    return label;
+  };
 
   $effect(() => {
     const list = stops;
     const on = visible;
-    const min = minZoom;
     const group = L.layerGroup().addTo(map);
     const shown = new Map<string, L.Marker>();
     const iconCache = new Map<string, L.DivIcon>();
@@ -49,7 +60,7 @@
       const dirs = isStation ? [] : (s.dirs ?? []);
       const op = s.operator ?? "KB";
       // a zbiorkom name ends in the pole's post number ("Katowice Dworzec 02"); BB names never carry one
-      const pole = op === "GZM" ? s.name.slice(gzmStopKey(s.name).length).trim() : "";
+      const pole = op === "GZM" && !s.rail ? s.name.slice(gzmStopKey(s.name).length).trim() : "";
       const key = `${s.rail ? "rail" : isStation ? "stn" : "stop"}-${op}-${s.agency ?? ""}-${dirs.length ? dirs.join(",") : "-"}-${pole}`;
       let ic = iconCache.get(key);
       if (!ic) {
@@ -61,10 +72,22 @@
 
     const render = (): void => {
       const desired = new Set<string>();
-      if (on && list.length && map.getZoom() >= min) {
+      if (on && list.length && map.getZoom() >= STOP_MIN_ZOOM) {
         const b = map.getBounds().pad(BOUNDS_PAD);
         for (const s of list) {
-          if (b.contains([s.lat, s.lon])) desired.add(s.id);
+          if (!b.contains([s.lat, s.lon])) continue;
+          desired.add(s.id);
+          if (shown.has(s.id)) continue;
+          const m = L.marker([s.lat, s.lon], {
+            icon: iconFor(s),
+            keyboard: false,
+            zIndexOffset: -50, // below the live vehicle pills
+          });
+          // built on first hover only: a pan adds hundreds of markers, few are ever hovered
+          m.bindTooltip(() => tooltipLabel(s), { direction: "top", offset: [0, -14], opacity: 1, className: "kb-tooltip" });
+          m.on("click", () => onSelect(s));
+          m.addTo(group);
+          shown.set(s.id, m);
         }
       }
       // drop markers that scrolled out of view (or that a zoom-out hid entirely)
@@ -72,31 +95,6 @@
         if (!desired.has(id)) {
           group.removeLayer(m);
           shown.delete(id);
-        }
-      }
-      // add newly-visible stops, keeping the ones already on the map untouched
-      if (desired.size) {
-        for (const s of list) {
-          if (!desired.has(s.id) || shown.has(s.id)) continue;
-          const m = L.marker([s.lat, s.lon], {
-            icon: iconFor(s),
-            keyboard: false,
-            zIndexOffset: -50, // below the live vehicle pills
-          });
-          const label = document.createElement("span");
-          const opBadge =
-            s.operator === "BOTH"
-              ? " · KB + MZK"
-              : s.operator === "MZK"
-                ? " · MZK"
-                : s.operator === "GZM"
-                  ? ` · ${agencyStyle(getPageCity(), s.agency)?.name ?? CITY[getPageCity()].name}`
-                  : " · KB";
-          label.textContent = `${displayStopName(s.name)}${s.symbol ? ` (${s.symbol})` : ""}${opBadge}`;
-          m.bindTooltip(label, { direction: "top", offset: [0, -14], opacity: 1, className: "kb-tooltip" });
-          m.on("click", () => onSelect(s));
-          m.addTo(group);
-          shown.set(s.id, m);
         }
       }
     };

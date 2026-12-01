@@ -21,7 +21,6 @@ plain fact that the file came from the operator's own site. Cities without a row
 | koszalin | koszalin.png (2 KB) | http://mzk.koszalin.pl/ | operator website, trademark (nominative use) |  |
 | krakow | krakow.png (0 KB) | https://commons.wikimedia.org/wiki/File:ZTP_stopka.png | Public domain | the ZTP mark cropped out of the full logo |
 | krasnik | krasnik.svg (4 KB) | https://www.mpk-krasnik.pl/ | operator website, trademark (nominative use) |  |
-| ks | ks.png (3 KB) | https://www.kolejeslaskie.pl/ | operator website, trademark (nominative use) | the site favicon (300 px) scaled to 144 px |
 | kutno | kutno.png (11 KB) | https://mzk.kutno.pl/ | operator website, trademark (nominative use) | the 256 px frame of the site favicon (.ico) |
 | legnica | legnica.png (1 KB) | http://mpk.legnica.pl | operator website, trademark (nominative use) |  |
 | leszno | leszno.png (3 KB) | https://mzk.leszno.pl | operator website, trademark (nominative use) |  |
@@ -62,3 +61,10 @@ Pill marks of the rybnik organisers (`agencies` in lib/shared/cities.json), blac
 | BKM | ../bkm-zory-logo.svg (3 KB) | https://www.zory.pl/typo3conf/ext/dqtemplate/Resources/Public/Images/logo-main.svg | city website, trademark (nominative use) | the flame of the Żory city logo only |
 | PAWLOWICE | ../pawlowice-logo.svg (3 KB) | https://commons.wikimedia.org/wiki/File:POL_gmina_Paw%C5%82owice_COA.svg | Public domain (municipal coat of arms, per Commons) | traced with potrace |
 | SWIERKLANY | ../swierklany-logo.svg (9 KB) | https://commons.wikimedia.org/wiki/File:POL_gmina_%C5%9Awierklany_COA.svg | Public domain (municipal coat of arms, per Commons) | traced with potrace |
+
+Koleje Śląskie marks in public/ (the `ks` rail overlay: the train pill and the /brygady headers; components/ui/KsLogo.svelte inlines the same paths):
+
+| file | source | licence / basis | note |
+|---|---|---|---|
+| ../ks-logo.svg (1 KB) | https://commons.wikimedia.org/wiki/File:Logo_Kolei_%C5%9Al%C4%85skich.svg | Public domain | the four bars (yellow, green, blue, black) closed into one path each, spaced evenly, wordmark-free |
+| ../rail-station.svg (1 KB) | train: npm `@tabler/icons` 3.44.0, `icons/filled/train.svg` | MIT License, Copyright (c) 2020-2026 Paweł Kuna | the station marker: the bus station's rounded square a size up, in the map's ink (#1c1a23, 17.2:1 under white) inside a 2 px white ring, no operator mark |

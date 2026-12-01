@@ -1,5 +1,5 @@
 import { delayMinutes } from "../shared/departures";
-import { agencyStyle, lineAgency } from "../shared/cities";
+import { agencyStyle, lineAgency, zbCityOf } from "../shared/cities";
 import { CITY, getPageCity, type City } from "./city";
 import type { Stop, TripExecutionResponse, TripTime, TripView, Vehicle } from "./types";
 
@@ -113,9 +113,10 @@ export function transitMode(operator: string | null | undefined, vehicleType: nu
   return vehicleType === 0 ? "tram" : vehicleType === 1 ? "metro" : vehicleType === 2 ? "train" : vehicleType === 11 ? "trolleybus" : "bus";
 }
 
-/** Vehicle marker color: constant operator color (KB red, MZK characteristic blue). */
-export function vehColor(v: Pick<Vehicle, "at_stop" | "delay" | "line" | "agency"> & { operator?: string }): string {
-  const city = getPageCity();
+/** Vehicle marker color: constant operator color (KB red, MZK characteristic blue); a vehicle of another network
+ *  than the page's (a train of the rail overlay) by its id's network. */
+export function vehColor(v: Pick<Vehicle, "at_stop" | "delay" | "line" | "agency"> & { operator?: string; id?: string }): string {
+  const city = zbCityOf(v.id) ?? getPageCity();
   return operatorColor(v.operator, v.line, city, lineAgency(city, v.agency, v.line));
 }
 
@@ -251,10 +252,19 @@ export function displayStopName(raw: string): string {
 
 /** Polish plural of "wóz": 1 wóz, 2–4 wozy, 5+ wozów (22 wozy, 12 wozów…). */
 export function wozPlural(n: number): string {
-  if (n === 1) return "wóz";
+  return plural(n, "wóz", "wozy", "wozów");
+}
+
+/** Polish plural of "pociąg": 1 pociąg, 2–4 pociągi, 5+ pociągów. */
+export function pociagPlural(n: number): string {
+  return plural(n, "pociąg", "pociągi", "pociągów");
+}
+
+function plural(n: number, one: string, few: string, many: string): string {
+  if (n === 1) return one;
   const d = n % 10;
   const h = n % 100;
-  return d >= 2 && d <= 4 && (h < 12 || h > 14) ? "wozy" : "wozów";
+  return d >= 2 && d <= 4 && (h < 12 || h > 14) ? few : many;
 }
 
 /** Diacritics-insensitive lowercase (handles Polish ł which NFD misses). */

@@ -60,7 +60,7 @@
   import { VERY_LATE_SEC, type FleetSummaryItem } from "@/lib/shared/fleet";
 
   import { delayClass } from "@/lib/client/format";
-  import { clockFromEpoch, fleetOf, fmtDelayMin, fmtInt, fmtKm, pluralPl } from "./brygady/common";
+  import { clockFromEpoch, fleetOf, fmtDelayMin, fmtInt, fmtKm, isRailFleet, pluralPl } from "./brygady/common";
   import { DEFAULT_FILTERS, filtersFromParams, filtersToParams, type FleetFilters, type StatusFilter } from "./brygady/fleetFilters";
   import FleetList from "./brygady/FleetList.svelte";
   import FleetStatsView from "./brygady/FleetStatsView.svelte";
@@ -430,7 +430,8 @@
     {#if city !== "bb"}
       <footer class="mt-10 border-t border-hairline pt-4 text-[12px] leading-relaxed text-text-faint">
         Dane na żywo: {CITY[city].attribution}. Kursy, opóźnienia i kilometry zbieramy od rana, gdy
-        pojazd jest w trasie. Brygady i następny kurs pochodzą {brand.distSource}, kilometry z długości kursów w rozkładzie.
+        {isRailFleet(city) ? "pociąg" : "pojazd"} jest w trasie. {isRailFleet(city) ? "Numery pociągów" : "Brygady"} i następny kurs pochodzą
+        {brand.distSource}, kilometry z długości kursów w rozkładzie.
       </footer>
     {:else}
       <footer class="mt-10 border-t border-hairline pt-4 text-[12px] leading-relaxed text-text-faint">

@@ -1,6 +1,7 @@
 <script module lang="ts">
   import L from "leaflet";
 
+  import { CITY, cityOfId } from "@/lib/client/city";
   import { delayClass, delayTxt, displayStopName, vehColor } from "@/lib/client/format";
   import type { LineInfo, Vehicle } from "@/lib/client/types";
   import type { VehicleAnimator } from "@/lib/client/vehicleAnimator";
@@ -54,7 +55,7 @@
         : v.delay != null
           ? chip(delayClass(v.delay), delayTxt(v.delay))
           : null;
-    const who = [v.side_number && `#${v.side_number}`, v.model].filter(Boolean).join(" · ");
+    const who = [v.side_number && `${CITY[cityOfId(v.id)].rail ? "" : "#"}${v.side_number}`, v.model].filter(Boolean).join(" · ");
     if (state || who) {
       const row = el("div", "flex items-center gap-2 text-[11.5px] leading-tight text-text-mute");
       if (state) row.append(state);
@@ -67,6 +68,7 @@
 
 <script lang="ts">
   import { vehiclesClock } from "@/lib/client/api";
+  import type { City } from "@/lib/client/city";
   import { fleetMarkers } from "@/lib/client/fleetMarkers";
   import { transitMode } from "@/lib/client/format";
   import { makeVehicleIcon } from "@/lib/client/leafletIcons";
@@ -86,23 +88,31 @@
   let {
     map,
     vehicles,
+    ingest = undefined,
     onVehicleClick,
     hidden = false,
     line = null,
+    lineCity = "bb",
     only = null,
     operatorFilter = "all",
   }: {
     map: L.Map;
     vehicles: Vehicle[];
+    /** what this layer feeds the map's one animator, when not `vehicles`: the whole fleet (the page's and the rail
+     *  overlay's trains, the animator keeps one fleet), or null when another layer feeds it. Each layer reconciles
+     *  only its own `vehicles`, so a 10 s train poll never re-diffs a GZM fleet of a thousand markers. */
+    ingest?: Vehicle[] | null;
     onVehicleClick: (v: Vehicle) => void;
     /** hide every live marker (e.g. while a trip route is drawn) so the selected
      *  vehicle isn't duplicated by TripLayer and the others don't obscure it */
     hidden?: boolean;
     /** the open line view's line: only its vehicles are drawn, whatever the operator filter */
     line?: LineInfo | null;
+    /** the open line's network (a rail line opened on any page, lib/client/railOverlay.ts) */
+    lineCity?: City;
     /** draw only these vehicle ids (an open journey's buses), whatever the other filters */
     only?: ReadonlySet<string> | null;
-    /** filter by operator */
+    /** filter by operator (BB's KB / MZK); the rail overlay's trains are never filtered out */
     operatorFilter?: "all" | "kb" | "mzk";
   } = $props();
 
@@ -141,7 +151,8 @@
   // every poll feeds the motion engine: all vehicles, regardless of filters or
   // `hidden`, so tracks stay warm (a tapped bus continues from where it was)
   $effect(() => {
-    animator?.ingest(vehicles, vehiclesClock.get(vehicles) ?? null);
+    const feed = ingest === undefined ? vehicles : ingest;
+    if (feed) animator?.ingest(feed, vehiclesClock.get(feed) ?? null);
   });
 
   // reconcile markers with the filtered set
@@ -164,10 +175,11 @@
     let shown = vehicles;
     const ids = only;
     const ln = line;
+    const lnCity = lineCity;
     if (ids) shown = shown.filter((v) => ids.has(v.id));
-    else if (ln) shown = shown.filter((v) => onLine(v, ln));
+    else if (ln) shown = shown.filter((v) => onLine(v, ln) && cityOfId(v.id) === lnCity);
     else if (operatorFilter === "kb") shown = shown.filter((v) => v.operator !== "MZK");
-    else if (operatorFilter === "mzk") shown = shown.filter((v) => v.operator === "MZK");
+    else if (operatorFilter === "mzk") shown = shown.filter((v) => v.operator === "MZK" || !!CITY[cityOfId(v.id)].rail);
     const b = map.getBounds().pad(BOUNDS_PAD);
     const { dots, list } = fleetMarkers(shown, map.getZoom(), {
       s: b.getSouth(),
@@ -190,7 +202,9 @@
       // rebuilding the DivIcon replays its pop animation and kills the glide
       const hasHeading = anim.headingKnown(v.id) || v.bearing != null;
       const mode = transitMode(v.operator, v.vehicle_type);
-      const key = dots ? color : `${v.line}|${color}|${v.operator ?? ""}|${v.agency ?? ""}|${mode}|${hasHeading ? 1 : 0}|${v.scheduled ? 1 : 0}`;
+      // the vehicle's own network: a train of the rail overlay wears its mark on any page
+      const net = cityOfId(v.id);
+      const key = dots ? color : `${v.line}|${color}|${v.operator ?? ""}|${v.agency ?? ""}|${mode}|${hasHeading ? 1 : 0}|${v.scheduled ? 1 : 0}|${net}`;
       const existing = views.get(v.id);
       if (!existing) {
         const d = anim.displayed(v.id);
@@ -207,7 +221,7 @@
               bubblingMouseEvents: false, // like a marker: a tap on a dot is not a map click
             })
           : L.marker(at, {
-              icon: makeVehicleIcon(v.line, color, heading, v.operator, mode, v.scheduled, v.agency),
+              icon: makeVehicleIcon(v.line, color, heading, v.operator, mode, v.scheduled, v.agency, net),
               zIndexOffset: 100,
               keyboard: false,
             });
@@ -231,7 +245,7 @@
         if (existing.marker instanceof L.Marker) {
           const d = anim.displayed(v.id);
           existing.marker.setIcon(
-            makeVehicleIcon(v.line, color, hasHeading ? (d?.heading ?? v.bearing ?? 0) : null, v.operator, mode, v.scheduled, v.agency),
+            makeVehicleIcon(v.line, color, hasHeading ? (d?.heading ?? v.bearing ?? 0) : null, v.operator, mode, v.scheduled, v.agency, net),
           );
           anim.refreshViewDom(v.id);
         } else existing.marker.setStyle({ fillColor: color });

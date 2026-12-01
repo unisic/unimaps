@@ -86,14 +86,16 @@
   import { MediaQuery } from "svelte/reactivity";
 
   import Icon from "@/components/Icon.svelte";
-  import { ArrowRightIcon, BusIcon, DropIcon, LeafIcon, LightningIcon, TramIcon } from "@/components/icon-paths";
+  import { ArrowRightIcon, BusIcon, DropIcon, LeafIcon, LightningIcon, TrainIcon, TramIcon } from "@/components/icon-paths";
+  import KsLogo from "@/components/ui/KsLogo.svelte";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import ShareLink from "@/components/ui/ShareLink.svelte";
   import type { FleetCity } from "@/lib/client/fleet";
+  import { trainLabel } from "@/lib/client/rail";
   import { foldText } from "@/lib/shared/fleet";
   import { lineAgency, sideAgency } from "@/lib/shared/cities";
 
-  import { accentOf, clockFromEpoch, FLEET_CITY, fmtInt, LINK, LIST, PILL, pluralPl, SERIES_FILL } from "./common";
+  import { accentOf, clockFromEpoch, FLEET_CITY, fmtInt, isRailFleet, LINK, LIST, PILL, pluralPl, SERIES_FILL, splitRailLabel } from "./common";
   import DelayBadge from "./DelayBadge.svelte";
   import { DEFAULT_FILTERS, filtersToParams, hasActiveFilters } from "./fleetFilters";
   import {
@@ -138,6 +140,13 @@
   const uid = $props.id();
   const searchId = `${uid}-q`;
   const brand = $derived(FLEET_CITY[city]);
+  /* a train is not in a depot between runs, and its printed number ("EN57AKŚ-224") takes no "#" */
+  const rail = $derived(isRailFleet(city));
+  const DEPOT = $derived(rail ? "Postój" : "W zajezdni");
+  const hash = $derived(rail ? "" : "#");
+  const statusLabel = (s: { key: StatusFilter; label: string }) => (s.key === "depot" ? DEPOT : s.label);
+  /** "KŚ 40124 Rawa" for a train with its number on the wire, else "linia 12" */
+  const runText = (v: FleetSummaryItem) => (rail && v.tripName ? trainLabel(v.tripName) : v.lineName ? `linia ${v.lineName}` : "");
 
   /* the rail (260) + gap + two tile columns need about 900 px */
   const desktopQuery = new MediaQuery("(min-width: 900px)", false);
@@ -220,7 +229,7 @@
   const activeChips = $derived.by(() => {
     const out: { text: string; clear: Partial<FleetFilters> }[] = [];
     if (filters.status !== "all") {
-      out.push({ text: `Status: ${STATUSES.find((s) => s.key === filters.status)?.label ?? ""}`, clear: { status: "all" } });
+      out.push({ text: `Status: ${statusLabel(STATUSES.find((s) => s.key === filters.status) ?? { key: "all", label: "" })}`, clear: { status: "all" } });
     }
     for (const f of FACETS) {
       const k = f.get(filters);
@@ -312,7 +321,7 @@
   }
 
   const waitText = (v: FleetSummaryItem) =>
-    [v.lineName ? `linia ${v.lineName}` : "", v.startTime ? `o ${v.startTime}` : "", v.firstStopName ? `z ${v.firstStopName}` : ""]
+    [runText(v), v.startTime ? `o ${v.startTime}` : "", v.firstStopName ? `z ${v.firstStopName}` : ""]
       .filter(Boolean)
       .join(" ");
   const depotText = (v: FleetSummaryItem) =>
@@ -321,8 +330,8 @@
       : "dziś nie wyjechał";
   function statusText(v: FleetSummaryItem): string {
     const s = vehicleState(v);
-    if (s === "active") return `W trasie, linia ${v.lineName ?? "?"}`;
-    return s === "waiting" ? `Czeka na odjazd, ${waitText(v)}` : `W zajezdni, ${depotText(v)}`;
+    if (s === "active") return `W trasie, ${runText(v) || "linia ?"}`;
+    return s === "waiting" ? `Czeka na odjazd, ${waitText(v)}` : `${DEPOT}, ${depotText(v)}`;
   }
   const units = (g: ModelGroup) => {
     const fleet = sizeOf.get(g.model) ?? g.vehicles.length;
@@ -342,10 +351,22 @@
     class="flex shrink-0 flex-col justify-between border-b border-hairline bg-surface-2 px-3 pb-2 pt-2.5 {desktop ? 'h-[92px]' : 'h-[76px]'}"
   >
     <span class="flex min-w-0 items-center gap-2 text-text-faint">
-      <span class="min-w-0 flex-1 truncate text-[11.5px]">{v.company || brand.short}</span>
+      <!-- a train's carrier is its logo: beside it the name truncated to "Kolej…" on a phone's plate -->
+      {#if rail}<KsLogo class="h-2.5 w-auto shrink-0" /><span class="flex-1"></span>{:else}<span
+          class="min-w-0 flex-1 truncate text-[11.5px]">{v.company || brand.short}</span
+        >{/if}
       {#if drive}<Icon icon={drive} size={14} class="shrink-0" />{/if}
     </span>
-    <span class="truncate font-bold leading-none tabular-nums text-text {desktop ? 'text-[30px]' : 'text-[24px]'}">#{labelOf(v)}</span>
+    {#if rail}
+      <!-- a printed number is series + unit ("31WEbc-021"): too wide for the plate in one size -->
+      {@const p = splitRailLabel(labelOf(v))}
+      <span class="flex min-w-0 flex-col gap-0.5">
+        {#if p.series}<span class="truncate text-[12px] font-semibold leading-none text-text-mute">{p.series}</span>{/if}
+        <span class="truncate font-bold leading-none tabular-nums text-text {desktop ? 'text-[30px]' : 'text-[24px]'}">{p.unit}</span>
+      </span>
+    {:else}
+      <span class="truncate font-bold leading-none tabular-nums text-text {desktop ? 'text-[30px]' : 'text-[24px]'}">{hash}{labelOf(v)}</span>
+    {/if}
   </span>
 {/snippet}
 
@@ -362,7 +383,7 @@
   <button
     type="button"
     onclick={() => open(v, from)}
-    aria-label={`#${labelOf(v)}, ${[v.model, v.company, statusText(v), s === "active" && v.direction ? `kierunek ${v.direction}` : ""]
+    aria-label={`${hash}${labelOf(v)}, ${[v.model, v.company, statusText(v), s === "active" && v.direction ? `kierunek ${v.direction}` : ""]
       .filter(Boolean)
       .join(", ")}`}
     class="flex min-w-0 flex-col overflow-hidden border border-hairline bg-surface text-left transition-[background-color,border-color] hover:border-tint/15 hover:bg-surface-2 {desktop
@@ -380,6 +401,7 @@
       {#if s === "active"}
         <span class="flex items-center gap-1.5">
           {#if v.lineName}<LineBadge line={v.lineName} operator={brand.operator} {city} agency={lineAgency(city, sideAgency(city, v.sideNumber), v.lineName)} />{/if}
+          {#if rail && v.tripName}<span class="min-w-0 truncate text-[12px] font-medium text-text">{trainLabel(v.tripName)}</span>{/if}
           {#if v.delaySec !== undefined}<DelayBadge sec={v.delaySec} />{/if}
         </span>
         <span class="flex min-w-0 items-center gap-1 text-[12px] text-text-mute">
@@ -388,7 +410,7 @@
         </span>
       {:else}
         <span class="text-[12.5px] font-medium {s === 'waiting' ? 'text-primary' : 'text-text-mute'}">
-          {s === "waiting" ? "Czeka na odjazd" : "W zajezdni"}
+          {s === "waiting" ? "Czeka na odjazd" : DEPOT}
         </span>
         <span class="truncate text-[12px] text-text-mute">{s === "waiting" ? waitText(v) : depotText(v)}</span>
       {/if}
@@ -403,7 +425,7 @@
     onclick={() => open(v, from)}
     class="flex min-h-14 w-full items-center gap-2.5 border-b border-hairline px-3 py-1.5 text-left transition-colors last:border-b-0 hover:bg-surface-2"
   >
-    <span class="min-w-[52px] shrink-0 text-[15px] font-semibold tabular-nums text-text">#{labelOf(v)}</span>
+    <span class="min-w-[52px] shrink-0 text-[15px] font-semibold tabular-nums text-text">{hash}{labelOf(v)}</span>
     {#if s !== "depot" && v.lineName}<LineBadge line={v.lineName} operator={brand.operator} {city} agency={lineAgency(city, sideAgency(city, v.sideNumber), v.lineName)} />{/if}
     <span class="min-w-0 flex-1">
       <span class="block truncate text-[13px] text-text">{v.model || "Model nieustalony"}</span>
@@ -423,7 +445,7 @@
     class="flex min-h-[72px] w-full items-center gap-3 border-b border-hairline py-1 pl-1 pr-3 text-left transition-colors last:border-b-0 hover:bg-surface-2"
   >
     <span class="grid h-12 w-12 shrink-0 place-items-center rounded-[10px] bg-surface-2 text-text-faint">
-      <Icon icon={isTram(g.vehicles[0]) ? TramIcon : BusIcon} size={22} />
+      <Icon icon={rail ? TrainIcon : isTram(g.vehicles[0]) ? TramIcon : BusIcon} size={22} />
     </span>
     <span class="min-w-0 flex-1">
       <span class="block truncate text-[14px] font-semibold text-text">{g.model || "Model nieustalony"}</span>
@@ -608,7 +630,7 @@
           maxlength="12"
           value={filters.line}
           oninput={(e) => onFiltersChange({ line: e.currentTarget.value.trim().toUpperCase() })}
-          placeholder="np. 12, T24, M2"
+          placeholder={rail ? "np. S1, S4" : "np. 12, T24, M2"}
           class="h-10 w-full rounded-xl border border-hairline bg-surface-2 px-3 text-[14px] text-text placeholder:text-text-faint focus:border-primary/60 focus:outline-none"
         />
         <p class="text-[12px] text-text-faint">Pojazdy na tej linii teraz albo ostatnio dziś.</p>
@@ -634,7 +656,13 @@
         onkeydown={(e) => {
           if (e.key === "Enter" && found.hits[0]) pickHit(found.hits[0]);
         }}
-        placeholder={desktop ? "Numer boczny, np. 4293 albo 95" : "Numer boczny lub model"}
+        placeholder={rail
+          ? desktop
+            ? "Numer pojazdu, np. EN57AKŚ-224 albo 224"
+            : "Numer pojazdu lub seria"
+          : desktop
+            ? "Numer boczny, np. 4293 albo 95"
+            : "Numer boczny lub model"}
         class="h-11 w-full rounded-xl border border-hairline bg-surface pl-10 pr-11 text-[14px] text-text placeholder:text-text-faint focus:border-primary/60 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
       />
       {#if q}
@@ -665,10 +693,10 @@
                 onclick={() => pickHit(v)}
                 class="flex min-h-11 w-full items-center gap-3 rounded-lg px-2.5 text-left hover:bg-tint/8"
               >
-                <span class="w-14 shrink-0 text-[14px] font-semibold tabular-nums text-text">#{labelOf(v)}</span>
+                <span class="{rail ? 'w-28' : 'w-14'} shrink-0 text-[14px] font-semibold tabular-nums text-text">{hash}{labelOf(v)}</span>
                 <span class="min-w-0 flex-1 truncate text-[12.5px] text-text-mute">{[v.company, v.model].filter(Boolean).join(" · ")}</span>
                 <span class="shrink-0 text-[12.5px] {s === 'active' ? 'text-good' : 'text-text-faint'}">
-                  {s === "active" ? `W trasie, linia ${v.lineName ?? "?"}` : s === "waiting" ? "Czeka na odjazd" : "W zajezdni"}
+                  {s === "active" ? `W trasie, ${runText(v) || "linia ?"}` : s === "waiting" ? "Czeka na odjazd" : DEPOT}
                 </span>
               </button>
             {/each}
@@ -690,7 +718,7 @@
             ? 'min-h-9'
             : 'min-h-11'} {on ? 'border-primary/50 bg-primary-dim text-text' : 'border-hairline bg-surface text-text-mute hover:text-text'}"
         >
-          {s.label}
+          {statusLabel(s)}
           <span class="tabular-nums {s.key === 'late' && counts.late > 0 ? 'text-late' : on ? 'text-text' : 'text-text-faint'}">
             {fmtInt(counts[s.key])}
           </span>
@@ -742,7 +770,7 @@
             units(g),
             `${fmtInt(g.active)} w trasie`,
             g.waiting > 0 ? `${fmtInt(g.waiting)} czeka` : "",
-            `${fmtInt(g.depot)} w zajezdni`,
+            `${fmtInt(g.depot)} ${rail ? "na postoju" : "w zajezdni"}`,
           ]
             .filter(Boolean)
             .join(" · "),
@@ -781,7 +809,7 @@
             <table class="w-full min-w-[900px] text-left text-[13px] tabular-nums">
               <thead>
                 <tr class="text-[12px] text-text-mute">
-                  {#each ["Model", "Napęd", "Długość", "Rocznik", "Szt.", "W trasie", "Czeka", "W zajezdni", "Spóźnione"] as h, i (h)}
+                  {#each ["Model", "Napęd", "Długość", "Rocznik", "Szt.", "W trasie", "Czeka", DEPOT, "Spóźnione"] as h, i (h)}
                     <th scope="col" class="px-4 py-2 font-medium {i > 3 ? 'text-right' : ''}">{h}</th>
                   {/each}
                 </tr>
@@ -906,7 +934,7 @@
             onclick={() => (depotOpen = !depotOpen)}
             class="flex min-h-[52px] w-full items-center justify-between rounded-[14px] border border-hairline bg-surface px-3.5 text-left"
           >
-            <span class="text-[14px] font-semibold text-text">W zajezdni ({inDepot.length})</span>
+            <span class="text-[14px] font-semibold text-text">{DEPOT} ({inDepot.length})</span>
             <span class="text-[13px] font-medium text-primary">{depotOpen ? "Zwiń" : "Rozwiń"}</span>
           </button>
           {#if depotOpen}
@@ -1004,8 +1032,10 @@
             {/if}
           {/snippet}
           {@render empty(
-            "Żaden pojazd nie czeka teraz na odjazd",
-            "Tu pojawią się pojazdy stojące na pętli przed kursem, z godziną odjazdu.",
+            `Żaden ${rail ? "pociąg" : "pojazd"} nie czeka teraz na odjazd`,
+            rail
+              ? "Tu pojawią się pociągi stojące na stacji początkowej przed kursem, z godziną odjazdu."
+              : "Tu pojawią się pojazdy stojące na pętli przed kursem, z godziną odjazdu.",
             showRunning,
           )}
         {/if}
@@ -1033,14 +1063,14 @@
               <span class="text-[13px] font-medium text-primary">{neverOpen ? "Zwiń" : "Rozwiń"}</span>
             </button>
             {#if neverOpen}
-              <div class="grid grid-cols-4 gap-2 sm:grid-cols-6">
+              <div class="grid gap-2 {rail ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-4 sm:grid-cols-6'}">
                 {#each never as v (v.sideNumber)}
                   <button
                     type="button"
                     onclick={() => open(v, never)}
                     class="min-h-11 rounded-[10px] border border-hairline bg-surface text-[14px] font-medium tabular-nums text-text hover:bg-surface-2"
                   >
-                    #{labelOf(v)}
+                    {hash}{labelOf(v)}
                   </button>
                 {/each}
               </div>

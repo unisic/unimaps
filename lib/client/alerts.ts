@@ -9,7 +9,7 @@
  * notification replaces the earlier one.
  */
 import { fetchJSON } from "@/lib/client/api";
-import { cityKey, cityOfId, type City } from "@/lib/client/city";
+import { CITY, cityKey, cityOfId, type City } from "@/lib/client/city";
 import { external } from "@/lib/client/external";
 import { nowSecs } from "@/lib/client/format";
 import { createLivePoll, type LivePoll } from "@/lib/client/live-poll";
@@ -48,9 +48,13 @@ export function tripAlertKey(execId: string, index: number, tripId?: string | nu
 }
 
 /* the city this page load shows (set by startAlertWatchers): the other city's alerts stay stored
-   untouched, they neither poll nor count against this city's cap */
+   untouched, they neither poll nor count against this city's cap. The rail overlay's stations are on every
+   page, so their alerts are every page's */
 let alertsCity: City = "bb";
-const mine = (a: Alert): boolean => cityOfId(a.designator) === alertsCity;
+const mine = (a: Alert): boolean => {
+  const c = cityOfId(a.designator);
+  return c === alertsCity || !!CITY[c].rail;
+};
 
 function isAlert(v: unknown): v is Alert {
   const a = v as Alert;

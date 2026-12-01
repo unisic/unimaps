@@ -73,6 +73,7 @@
     DELAY_FILL,
     DELAY_TEXT,
     FLEET_CITY,
+    isRailFleet,
     fleetCount,
     FUEL_LABEL_PLURAL,
     fmtDelayMin,
@@ -107,6 +108,7 @@
   // svelte-ignore state_referenced_locally
   const timeline = useFleetTimeline(() => true, city);
   const brand = $derived(FLEET_CITY[city]);
+  const rail = $derived(isRailFleet(city));
   let lineSort = $state<LineSort>("line");
   let allLines = $state(false);
   let allModels = $state(false);
@@ -421,7 +423,7 @@
 
   <section aria-labelledby="sec-km" class={SECTION}>
     {@render heading("sec-km", "Najwięcej kilometrów dziś", null)}
-    <p class={NOTE}>Długość przejechanych kursów, odległości między przystankami {brand.distSource}.</p>
+    <p class={NOTE}>Długość przejechanych kursów, odległości między {rail ? "stacjami" : "przystankami"} {brand.distSource}.</p>
     {#if day.topKm.length > 0}
       <div class={LIST}>
         {#each day.topKm as v (v.sideNumber)}
@@ -431,7 +433,7 @@
             aria-label="Pojazd {labelOf(v)}, {v.company ?? v.model}: {fmtKm(v.kmToday)}. Otwórz kartę pojazdu."
             class={ROW}
           >
-            <span class={SIDE}>#{labelOf(v)}</span>
+            <span class={SIDE}>{rail ? "" : "#"}{labelOf(v)}</span>
             <span class="min-w-0 flex-1">
               <span class="block truncate text-[13px] text-text">{v.company ?? v.model}</span>
               {@render track((v.kmToday / day.topKm[0].kmToday) * 100, "mt-1")}
@@ -448,12 +450,12 @@
 
   <section aria-labelledby="sec-cancelled" class={SECTION}>
     {@render heading("sec-cancelled", "Przerwane kursy", day.cancelledCourses)}
-    <p class={NOTE}>Pojazd zniknął przed przystankiem końcowym przy opóźnieniu ponad 10 min (awaria, utrata GPS albo zjazd).</p>
+    <p class={NOTE}>{rail ? "Pociąg zniknął przed stacją końcową" : "Pojazd zniknął przed przystankiem końcowym"} przy opóźnieniu ponad 10 min (awaria, utrata GPS albo zjazd).</p>
     {#if day.cancelled.length > 0}
       <div class={LIST}>
         {#each day.cancelled as v (v.sideNumber)}
           <button type="button" onclick={() => onOpenVehicle(v.sideNumber)} class={ROW}>
-            <span class={SIDE}>#{labelOf(v)}</span>
+            <span class={SIDE}>{rail ? "" : "#"}{labelOf(v)}</span>
             <span class="min-w-0 flex-1 truncate text-[13px] text-text-mute">{v.company ?? v.model}</span>
             <span class="shrink-0 text-[13px] font-semibold tabular-nums text-danger">
               {v.cancelledCoursesToday}

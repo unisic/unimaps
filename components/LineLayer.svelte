@@ -2,21 +2,25 @@
   import L from "leaflet";
   import { onDestroy, untrack } from "svelte";
 
-  import { el, KeyedLayers, ROUTE_CASING, routeLine, routeStop } from "@/components/leafletLayers";
+  import { el, KeyedLayers, RAIL_TIES, ROUTE_CASING, routeLine, routeStation, routeStop } from "@/components/leafletLayers";
+  import type { City } from "@/lib/client/city";
   import { displayStopName, operatorColor } from "@/lib/client/format";
   import { prefersReducedMotion } from "@/lib/client/motion";
   import { fetchRoute } from "@/lib/client/api";
   import { loadShapeLatest } from "@/lib/client/shapes";
   import { offTrunkRuns, type LinePattern } from "@/lib/client/lineRoute";
+  import { RAIL_SMOOTH_M, RAIL_SNAP_M } from "@/lib/client/rail";
   import { offRoute, pointAt, preparePolyline, projectOnPolyline, smoothRoute, snapStopsOnto, type Polyline } from "@/lib/shared/polyline";
   import type { LatLng, LineInfo, Stop } from "@/lib/client/types";
 
-  /** The open line view's pattern on the map: the stored road shape, else OSRM's (straight stop-to-stop until it lands), stops tappable. */
+  /** The open line view's pattern on the map: the stored road shape, else OSRM's (straight stop-to-stop until it lands), stops tappable.
+   *  A rail line: its feed shape (never OSRM; straight station to station without one), in the railway symbol. */
   let {
     map,
     line,
     variant,
     desktop,
+    city,
     rail = false,
     resolveStop,
     onSelectStop,
@@ -26,6 +30,8 @@
     /** the pattern the line view shows; null = nothing drawn */
     variant: LinePattern | null;
     desktop: boolean;
+    /** the line's network (its colours), not necessarily the page's */
+    city: City;
     /** a rail network: no road routing */
     rail?: boolean;
     resolveStop: (id: string) => Stop | null;
@@ -60,7 +66,9 @@
       live = false;
     };
   });
-  const pts = $derived<LatLng[]>(road && road.key === roadKey ? smoothRoute(road.pts, untrack(() => stopPts)) : stopPts);
+  const pts = $derived<LatLng[]>(
+    road && road.key === roadKey ? smoothRoute(road.pts, untrack(() => stopPts), rail ? RAIL_SMOOTH_M : undefined) : stopPts,
+  );
 
   /* each other pattern's road: its stored shape, else OSRM only through its own stops off the trunk (one request per
      such run, cached by fetchRoute); null = straight */
@@ -99,7 +107,7 @@
     variant.branches.forEach((b, i) => {
       const own = b.stops.flatMap((s): LatLng[] => (s.lat != null && s.lon != null ? [[s.lat, s.lon]] : []));
       const roads = branchRoads?.key === branchKey ? branchRoads.lines[i] : null;
-      for (const line of roads ? roads.map((r) => smoothRoute(r, own)) : [own]) {
+      for (const line of roads ? roads.map((r) => smoothRoute(r, own, rail ? RAIL_SMOOTH_M : undefined)) : [own]) {
         for (const run of offRoute(line, drawn)) {
           out.push(run);
           drawn.push(preparePolyline(run)!);
@@ -110,14 +118,14 @@
   });
   // the circles sit ON the road shape (TripLayer's stopAt), a branch's own stop on its dashed line
   const stopAt = $derived.by(() => {
-    const on = pts === stopPts ? stopPts : snapStopsOnto(pts, stopPts);
+    const on = pts === stopPts ? stopPts : snapStopsOnto(pts, stopPts, rail ? RAIL_SNAP_M : undefined);
     const branches = branchLines.map(preparePolyline);
     return on.map((p, i): LatLng => {
       if (stops[i].trunk) return p;
       let best: { pl: Polyline; s: number; d: number } | null = null;
       for (const pl of branches) {
         const hit = pl && projectOnPolyline(pl, p[0], p[1]);
-        if (pl && hit && hit.d <= 80 && (!best || hit.d < best.d)) best = { pl, s: hit.s, d: hit.d };
+        if (pl && hit && hit.d <= (rail ? RAIL_SNAP_M : 80) && (!best || hit.d < best.d)) best = { pl, s: hit.s, d: hit.d };
       }
       if (!best) return p;
       const q = pointAt(best.pl, best.s);
@@ -149,20 +157,31 @@
   onDestroy(() => layers.clear());
 
   $effect(() => {
+    const color = operatorColor(line?.operator, line?.name, city, line?.agency);
     if (variant && pts.length >= 2) {
       const path = pts;
-      const color = operatorColor(line?.operator, line?.name, undefined, line?.agency);
-      layers.put(
+      const casing = layers.put(
         "casing",
         () => L.polyline(path, ROUTE_CASING),
         (l) => l.setLatLngs(path),
       );
       const route = routeLine(color);
-      layers.put(
+      const trunk = layers.put(
         "route",
         () => L.polyline(path, route),
         (l) => l.setLatLngs(path).setStyle(route),
       );
+      const ties = rail
+        ? layers.put(
+            "ties",
+            () => L.polyline(path, RAIL_TIES),
+            (l) => l.setLatLngs(path),
+          )
+        : null;
+      // a rail shape lands after its stations: under their circles
+      ties?.bringToBack();
+      trunk.bringToBack();
+      casing.bringToBack();
       const dashed: L.PolylineOptions = { ...routeLine(color), weight: 4, opacity: 0.9, dashArray: "6 9" };
       branchLines.forEach((run, i) => {
         // under the trunk and the circles, where it leaves the trunk
@@ -174,8 +193,10 @@
           )
           .bringToBack();
       });
-      const style = routeStop(color);
+    }
+    if (variant && pts.length >= 2) {
       stops.forEach((s, i) => {
+        const style = rail ? routeStation(i === 0 || i === stops.length - 1) : routeStop(color);
         const center = stopAt[i];
         const tip = () => el("span", "", displayStopName(s.name));
         layers.put(

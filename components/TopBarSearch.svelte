@@ -5,15 +5,19 @@
   import type { GeoHit } from "@/lib/client/api";
   import { normalizeText } from "@/lib/client/format";
   import type { FleetVehicleSummary } from "@/lib/mzk-fleet";
+  import type { City } from "@/lib/client/city";
   import type { LineInfo, Stop, Vehicle, VehicleFeatures } from "@/lib/client/types";
 
   export interface TopBarSearchProps {
     stops: Stop[];
+    /** the rail overlay's stations and trains (lib/client/railOverlay.ts): listed after the page's own hits */
+    railStops: Stop[];
+    railVehicles: Vehicle[];
     geoPos: GeoPos | null;
     onLocate: () => void;
     onPickStop: (s: Stop) => void;
     onPickVehicle: (v: Vehicle) => void;
-    onOpenLine: (l: LineInfo) => void;
+    onOpenLine: (l: LineInfo, city?: City) => void;
     onToggleStops: () => void;
     stopsVisible: boolean;
     baseLayer: BaseLayerId;
@@ -42,7 +46,7 @@
   }
 
   type Item =
-    | { kind: "line"; l: LineInfo; live: number }
+    | { kind: "line"; l: LineInfo; live: number; city: City }
     | { kind: "veh"; v: Vehicle }
     | { kind: "fleet"; f: FleetVehicleSummary; liveVeh?: Vehicle }
     | { kind: "stop"; s: Stop; fav: boolean; dist: number | null }
@@ -59,7 +63,7 @@
      dedupes on name|detail only; a repeated key would throw in a keyed each */
   const itemKey = (it: Item): string =>
     it.kind === "action" ? `a-${it.a.id}`
-    : it.kind === "line" ? `l-${it.l.id}`
+    : it.kind === "line" ? `l-${it.city}-${it.l.id}`
     : it.kind === "veh" ? `v-${it.v.id}`
     : it.kind === "fleet" ? `f-${it.f.sideNumber}`
     : it.kind === "addr" ? `p-${it.g.lat},${it.g.lon},${it.g.name},${it.g.detail}`
@@ -163,21 +167,23 @@
     PersonSimpleWalkIcon,
     StarIcon,
     SunIcon,
-    TrainIcon,
     XCircleIcon,
     XIcon,
   } from "@/components/icon-paths";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import { geocode, HttpError } from "@/lib/client/api";
-  import { CITY, getPageCity, withCity } from "@/lib/client/city";
+  import { CITY, cityOfId, getPageCity, withCity } from "@/lib/client/city";
+  import { ownFirst, RAIL_NET } from "@/lib/client/railOverlay";
   import { agencyStyle, isForeignAgency, lineAgency } from "@/lib/shared/cities";
   import { favorites } from "@/lib/client/favorites";
-  import { delayTxt, displayStopName, wozPlural } from "@/lib/client/format";
+  import { delayTxt, displayStopName, pociagPlural, wozPlural } from "@/lib/client/format";
   import { formatDistance, haversineMeters } from "@/lib/client/geo";
   import { getAllFleetVehicles } from "@/lib/mzk-fleet";
 
   let {
     stops,
+    railStops,
+    railVehicles,
     geoPos,
     onLocate,
     onPickStop,
@@ -197,13 +203,18 @@
 
   const veh = useVehicles();
   const linesQ = useLines();
+  /* the rail overlay's lines: asked for on the first focus of the search, then kept (HTTP-cached an hour) */
+  let railLinesWanted = $state(false);
+  const railLinesQ = useLines(RAIL_NET, () => railLinesWanted);
 
-  const vehicles = $derived(veh.data?.vehicles ?? []);
+  const vehicles = $derived([...(veh.data?.vehicles ?? []), ...railVehicles]);
   const lines = $derived(linesQ.data?.lines ?? []);
+  const railLines = $derived(railLinesQ.data?.lines ?? []);
   const city = getPageCity();
-  // "GZM" on the wire = any zbiorkom city; its label is the page's city, or a merged city's operator
-  const opLabel = (op: keyof typeof OPERATOR_LABEL, agency?: string): string =>
-    op === "GZM" ? (agencyStyle(city, agency)?.name ?? CITY[city].name) : OPERATOR_LABEL[op];
+  // "GZM" on the wire = any zbiorkom city; its label is its network's name (the page's, or the rail overlay's for
+  // a train), or a merged city's operator
+  const opLabel = (op: keyof typeof OPERATOR_LABEL, agency?: string, net: City = city): string =>
+    op === "GZM" ? (agencyStyle(net, agency)?.name ?? CITY[net].name) : OPERATOR_LABEL[op];
   // the depot fleet list is MZK Bielsko-Biała's: nothing to search outside BB
   const allFleet = city !== "bb" ? [] : getAllFleetVehicles();
 
@@ -304,11 +315,15 @@
 
   // Pre-normalized stop names for quick matching
   const stopIndex = $derived(stops.map((s) => ({ s, n: normalizeText(s.name) })));
+  const railStopIndex = $derived(railStops.map((s) => ({ s, n: normalizeText(s.name) })));
 
   // Live vehicles count per line
   const liveByLine = $derived.by(() => {
     const m = new Map<string, number>();
-    for (const v of vehicles) if (v.line && !isForeignAgency(city, v.agency)) m.set(v.line, (m.get(v.line) ?? 0) + 1);
+    for (const v of vehicles) {
+      const net = cityOfId(v.id);
+      if (v.line && !isForeignAgency(net, v.agency)) m.set(`${net}|${v.line}`, (m.get(`${net}|${v.line}`) ?? 0) + 1);
+    }
     return m;
   });
 
@@ -409,24 +424,29 @@
 
     type Scored = { item: Item; rank: number; label: string; dist: number };
 
-    // 1. Lines
-    const lineHits: Scored[] = [];
-    for (const l of lines) {
-      const nl = normalizeText(l.name);
-      const nt = normalizeText(l.terminus);
-      let rank = -1;
-      if (nl === q) rank = 0;
-      else if (nl.startsWith(q)) rank = 1;
-      else if (nl.includes(q)) rank = 4;
-      else if (nt && nt.includes(q)) rank = 4.2;
-      if (rank < 0) continue;
-      lineHits.push({
-        item: { kind: "line", l, live: liveByLine.get(l.name) ?? 0 },
-        rank,
-        label: l.name,
-        dist: Infinity,
-      });
-    }
+    // 1. Lines: the page's, then the rail overlay's
+    const lineHitsOf = (list: readonly LineInfo[], net: City): Scored[] => {
+      const hits: Scored[] = [];
+      for (const l of list) {
+        const nl = normalizeText(l.name);
+        const nt = normalizeText(l.terminus);
+        let rank = -1;
+        if (nl === q) rank = 0;
+        else if (nl.startsWith(q)) rank = 1;
+        else if (nl.includes(q)) rank = 4;
+        else if (nt && nt.includes(q)) rank = 4.2;
+        if (rank < 0) continue;
+        hits.push({
+          item: { kind: "line", l, live: liveByLine.get(`${net}|${l.name}`) ?? 0, city: net },
+          rank,
+          label: l.name,
+          dist: Infinity,
+        });
+      }
+      return hits;
+    };
+    const lineHits = lineHitsOf(lines, city);
+    const railLineHits = lineHitsOf(railLines, RAIL_NET);
 
     // 2. Vehicles
     const vehHits: Scored[] = [];
@@ -506,22 +526,27 @@
 
     // 5. Stops
     const favSet = favorites.favSet;
-    const stopHits: Scored[] = [];
-    for (const { s, n } of stopIndex) {
-      let rank = -1;
-      if (n.startsWith(q)) rank = 2;
-      else if (n.includes(q)) rank = 3;
-      if (rank < 0) continue;
-      const fav = favSet.has(s.designator);
-      if (fav) rank -= 0.5; // favorites float higher
-      const d = stopDist(s);
-      stopHits.push({
-        item: { kind: "stop", s, fav, dist: d },
-        rank,
-        label: s.name,
-        dist: d ?? Infinity,
-      });
-    }
+    const stopHitsOf = (index: readonly { s: Stop; n: string }[]): Scored[] => {
+      const hits: Scored[] = [];
+      for (const { s, n } of index) {
+        let rank = -1;
+        if (n.startsWith(q)) rank = 2;
+        else if (n.includes(q)) rank = 3;
+        if (rank < 0) continue;
+        const fav = favSet.has(s.designator);
+        if (fav) rank -= 0.5; // favorites float higher
+        const d = stopDist(s);
+        hits.push({
+          item: { kind: "stop", s, fav, dist: d },
+          rank,
+          label: s.name,
+          dist: d ?? Infinity,
+        });
+      }
+      return hits;
+    };
+    const stopHits = stopHitsOf(stopIndex);
+    const railStopHits = stopHitsOf(railStopIndex);
 
     // Photon's order is its relevance: listed after stops that contain the query
     const addrItems: Item[] = addrHits.slice(0, CAP.addr).map((g) => ({
@@ -546,13 +571,19 @@
       }
       return { items: deduped, best: hits[0]?.rank ?? Infinity };
     };
+    // the page's own hits first, then the rail overlay's, in one section
+    const finishBoth = (own: Scored[], rail: Scored[], cap: number, dedupeByName = false): { items: Item[]; best: number } => {
+      const a = finish(own, cap, dedupeByName);
+      const b = finish(rail, cap, dedupeByName);
+      return { items: ownFirst(a.items, b.items, cap), best: Math.min(a.best, b.best) };
+    };
 
     const groups: Section[] = [
-      { title: "Linie", ...finish(lineHits, CAP.lines) },
+      { title: "Linie", ...finishBoth(lineHits, railLineHits, CAP.lines) },
       /* a line typed in full lists all of its courses (GZM's busiest ran 16 at once, measured) */
       { title: "Pojazdy na żywo", ...finish(vehHits, Math.max(CAP.vehs, vehHits.filter((h) => h.rank === 0.5).length)) },
       { title: "Tabor MZK", ...finish(fleetHits, CAP.fleet) },
-      { title: "Przystanki", ...finish(stopHits, CAP.stops, true) },
+      { title: "Przystanki", ...finishBoth(stopHits, railStopHits, CAP.stops, true) },
       { title: "Adresy i miejsca", items: addrItems, best: 3.5 },
       { title: "Akcje", ...finish(actionHits, CAP.actions) },
     ]
@@ -596,7 +627,7 @@
       window.location.href = `/brygady?tabor=${it.f.sideNumber}`;
       isFocused = false;
     } else if (it.kind === "line") {
-      onOpenLine(it.l);
+      onOpenLine(it.l, it.city);
       isFocused = false;
     } else if (it.kind === "addr") {
       onPickPlace?.(it.g);
@@ -649,7 +680,7 @@
 {/snippet}
 
 <!-- The map's stop marker in miniature: disc for a stop, rounded square for a station, operator colour. -->
-{#snippet stopGlyph(operator: "KB" | "MZK" | "GZM" | "BOTH", station: boolean, rail = false, agency?: string)}
+{#snippet stopGlyph(operator: "KB" | "MZK" | "GZM" | "BOTH", station: boolean, rail = false, agency?: string, net: City = city)}
   {@const fill =
     operator === "BOTH"
       ? "bg-[linear-gradient(90deg,var(--color-kb)_50%,var(--color-mzk)_50%)]"
@@ -659,14 +690,18 @@
           ? "bg-gzm"
           : "bg-kb"}
   <span class="grid h-7 w-9 shrink-0 place-items-center" aria-hidden="true">
-    <span
-      style:background={operator === "GZM" ? agencyStyle(city, agency)?.color : undefined}
-      class="grid place-items-center text-white {fill} {station
-        ? 'h-[22px] w-[22px] rounded-[7px] text-[14px]'
-        : 'h-[20px] w-[20px] rounded-full text-[12px]'}"
-    >
-      <Icon icon={rail ? TrainIcon : BusIcon} weight="fill" />
-    </span>
+    {#if rail}
+      <img src="/rail-station.svg" alt="" class="h-[22px] w-[22px]" />
+    {:else}
+      <span
+        style:background={operator === "GZM" ? (agencyStyle(net, agency)?.color ?? (net !== city ? CITY[net].color : undefined)) : undefined}
+        class="grid place-items-center text-white {fill} {station
+          ? 'h-[22px] w-[22px] rounded-[7px] text-[14px]'
+          : 'h-[20px] w-[20px] rounded-full text-[12px]'}"
+      >
+        <Icon icon={BusIcon} weight="fill" />
+      </span>
+    {/if}
   </span>
 {/snippet}
 
@@ -711,7 +746,10 @@
       hi = 0;
       isFocused = true;
     }}
-    onfocus={() => (isFocused = true)}
+    onfocus={() => {
+      isFocused = true;
+      railLinesWanted = true;
+    }}
     onkeydown={onKeyDown}
     class="no-focus-ring h-full min-w-0 flex-1 bg-transparent text-base md:text-[13.5px] text-text placeholder:text-text-faint focus:outline-none"
   />
@@ -767,9 +805,9 @@
                       : 'text-text-mute hover:bg-tint/6'}"
                   >
                     {#if it.kind === "stop"}
-                      {@render stopGlyph(it.s.operator ?? "KB", !!it.s.isStation || !!it.s.rail, it.s.rail, it.s.agency)}
+                      {@render stopGlyph(it.s.operator ?? "KB", !!it.s.isStation || !!it.s.rail, it.s.rail, it.s.agency, cityOfId(it.s.id))}
                       <span class="flex min-w-0 flex-1 items-baseline gap-1.5">
-                        <span class="sr-only">{`${opLabel(it.s.operator ?? "KB", it.s.agency)}: `}</span>
+                        <span class="sr-only">{`${opLabel(it.s.operator ?? "KB", it.s.agency, cityOfId(it.s.id))}: `}</span>
                         <span class="truncate font-medium text-text">{displayStopName(it.s.name)}</span>
                         {#if it.s.symbol}
                           <span class="shrink-0 text-[11.5px] tabular-nums text-text-faint">{it.s.symbol}</span>
@@ -784,20 +822,22 @@
                         </span>
                       {/if}
                     {:else if it.kind === "line"}
-                      <LineBadge line={it.l.name} operator={it.l.operator} agency={it.l.agency} />
+                      {@const train = it.city != null && CITY[it.city].rail === true}
+                      <LineBadge line={it.l.name} operator={it.l.operator} city={it.city} agency={it.l.agency} />
                       <span class="min-w-0 flex-1">
                         <span class="flex items-center gap-1 font-medium text-text">
                           {#if it.l.terminus}<Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" /><span class="sr-only">kierunek</span>{/if}
                           <span class="truncate">{it.l.terminus ? displayStopName(it.l.terminus) : `Linia ${it.l.name}`}</span>
                         </span>
                         <span class="mt-0.5 block truncate text-[11.5px] tabular-nums text-text-faint">
-                          {opLabel(it.l.operator || "KB", it.l.agency)} · {it.live > 0
-                            ? `${it.live} ${wozPlural(it.live)} na trasie`
-                            : "brak wozów na trasie"}
+                          {opLabel(it.l.operator || "KB", it.l.agency, it.city)} · {it.live > 0
+                            ? `${it.live} ${(train ? pociagPlural : wozPlural)(it.live)} na trasie`
+                            : `brak ${train ? "pociągów" : "wozów"} na trasie`}
                         </span>
                       </span>
                     {:else if it.kind === "veh"}
-                      <LineBadge line={it.v.line || "?"} operator={it.v.operator} agency={lineAgency(city, it.v.agency, it.v.line)} />
+                      {@const net = cityOfId(it.v.id)}
+                      <LineBadge line={it.v.line || "?"} operator={it.v.operator} city={net} agency={lineAgency(net, it.v.agency, it.v.line)} />
                       <span class="min-w-0 flex-1">
                         <span class="flex items-baseline gap-1.5">
                           <span class="truncate font-medium text-text">
@@ -807,7 +847,7 @@
                           </span>
                           {#if it.v.side_number}
                             <span class="shrink-0 text-[11.5px] font-medium tabular-nums text-text-mute">
-                              #{it.v.side_number}
+                              {CITY[cityOfId(it.v.id)].rail ? "" : "#"}{it.v.side_number}
                             </span>
                           {/if}
                         </span>
@@ -819,7 +859,7 @@
                             aria-hidden="true"
                           ></span>
                           <span class="truncate">
-                            {opLabel(it.v.operator || "KB", lineAgency(city, it.v.agency, it.v.line))} · {it.v.not_started
+                            {opLabel(it.v.operator || "KB", lineAgency(net, it.v.agency, it.v.line), net)} · {it.v.not_started
                               ? "czeka na odjazd"
                               : `na żywo${it.v.delay != null ? ` · ${delayTxt(it.v.delay)}` : ""}`}{it.v.model
                               ? ` · ${it.v.model}`

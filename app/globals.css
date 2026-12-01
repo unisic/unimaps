@@ -260,6 +260,12 @@ body {
   pointer-events: none;
 }
 .veh-mode .veh-poles { fill: none; stroke: currentColor; stroke-width: 16; stroke-linecap: round; }
+/* a train's pill: the rail operator's logo in white like .veh-bus, lower: its four bars are 4:1, 52 px wide at 13 px */
+.veh-rail {
+  display: block; height: 8px; width: auto; max-width: none; flex: none;
+  filter: brightness(0) invert(1);
+  pointer-events: none;
+}
 
 .veh-line { display: block; }
 /* hover growth only under a real mouse: on touch a tap leaves :hover stuck,
@@ -341,6 +347,15 @@ body {
   z-index: 3;
 }
 .stop-mk-sign.stop-mk-station svg { width: 14px; height: 14px; }
+/* a railway station: public/rail-station.svg, the bus station's sign a size up (24 px in its 2 px white ring) with a
+   side-view train, in the map's ink: no operator's colour, so it reads the same on every page and both basemaps;
+   its shadow is the bus station's */
+.stop-mk-rail {
+  position: absolute; top: 50%; left: 50%;
+  width: 28px; height: 28px; max-width: none; transform: translate(-50%, -50%);
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.4));
+  pointer-events: none;
+}
 
 /* a zbiorkom pole's post number over its marker: clear of a caret pointing north */
 .stop-mk-pole {
@@ -383,6 +398,8 @@ body {
 .stop-ping-marker.is-gzm { color: var(--color-gzm); }
 .stop-ping-marker.is-both { color: #3f4a57; }
 .stop-ping { position: relative; width: 20px; height: 20px; }
+/* the station is ink on either basemap: its ring takes the map's text tone, so it shows on the dark one too */
+.stop-ping.is-rail { width: 34px; height: 34px; color: var(--map-text); }
 .stop-ping .ring {
   position: absolute; inset: 0; border-radius: 999px;
   border: 2px solid currentColor;
@@ -428,6 +445,10 @@ body {
 .leaflet-overlay-pane .route-casing { stroke: var(--map-bg); }
 .leaflet-overlay-pane .route-walk { stroke: var(--map-text); }
 .leaflet-overlay-pane .route-stop { fill: var(--map-bg); }
+/* a rail route, the railway map symbol: the line colour broken by dashes of the casing colour along its centre; its
+   stations the symbol's ground-filled ring in the map's text colour */
+.leaflet-overlay-pane .route-rail-ties { stroke: var(--map-bg); }
+.leaflet-overlay-pane .route-station { stroke: var(--map-text); fill: var(--map-bg); }
 /* the other routes of a search under the chosen one: each leg a paler version of its own line colour (--alt-c, set
    on the path), the map's muted text colour where color-mix is missing; a hover brightens it */
 .leaflet-overlay-pane .journey-alt { stroke: var(--map-mute); transition: stroke-opacity 160ms ease; }
@@ -544,6 +565,7 @@ body {
   .veh-arrow { width: 12px; height: 12px; }
   .veh-bus { height: 14px; }
   .veh-mode { width: 14px; height: 14px; }
+  .veh-rail { height: 9px; }
 }
 
 .leaflet-control-attribution {

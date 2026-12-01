@@ -5,7 +5,7 @@
  * CLIENT-ONLY: imports leaflet, must only be reached from ssr:false trees.
  */
 import L from "leaflet";
-import { CITY, getPageCity } from "@/lib/client/city";
+import { CITY, getPageCity, type City } from "@/lib/client/city";
 import { agencyStyle, lineAgency } from "@/lib/shared/cities";
 import type { TransitMode } from "./format";
 
@@ -43,7 +43,6 @@ const PH_ARROWS_LEFT_RIGHT_BOLD =
 
 
 const BUS_SVG = `<svg viewBox="0 0 256 256" aria-hidden="true"><path d="${PH_BUS_FILL}"/></svg>`;
-const TRAIN_SVG = `<svg viewBox="0 0 256 256" aria-hidden="true"><path d="${PH_TRAIN_FILL}"/></svg>`;
 /* Phosphor has no trolleybus: its bus, scaled down, under two trolley poles */
 const MODE_SVG: Record<TransitMode, string> = {
   bus: `<svg class="veh-mode" viewBox="0 0 256 256" aria-hidden="true"><path d="${PH_BUS_FILL}"/></svg>`,
@@ -55,6 +54,8 @@ const MODE_SVG: Record<TransitMode, string> = {
     `<path class="veh-poles" d="M108 80 76 16M148 80 116 16"/></svg>`,
 };
 const ARROW_SVG = `<svg viewBox="0 0 256 256" aria-hidden="true"><path transform="rotate(45 128 128)" d="${PH_NAV_ARROW_FILL}"/></svg>`;
+/* one rail network (Koleje Śląskie): its four-bar logo (public/ks-logo.svg) as the pill's white silhouette, like .veh-bus */
+const RAIL_LOGO = `<img class="veh-rail" src="/ks-logo.svg" alt="" aria-hidden="true" draggable="false"/>`;
 
 /**
  * Vehicle pill icon: the operator logo, or a tram / metro / train / trolleybus glyph for those modes.
@@ -72,24 +73,31 @@ export function makeVehicleIcon(
   scheduled = false,
   /** a merged city's zbiorkom agency or organiser (the wire's `agency`); the pill shows its line's organiser's mark */
   agency?: string,
+  /** the vehicle's network (`cityOfId(v.id)`), when it is not the page's: a rail network's pill shows its mark */
+  city?: City,
 ): L.DivIcon {
   const hasHeading = bearing != null;
+  const rail = city != null && CITY[city].rail === true;
   const arrow = hasHeading
     ? `<span class="veh-arrow" style="transform:rotate(${bearing}deg)">${ARROW_SVG}</span>`
     : "";
-  // the pill draws the mark as a 13 px white silhouette: only marks made for that (app, MZK, GZM, a merged city's
-  // operators); most city logos would be a blob, so the other zbiorkom cities get the bus glyph on their own colour
-  const city = getPageCity();
+  // the pill draws the mark as a white silhouette (13 px high, the rail operator's 8 px): only marks made for that
+  // (app, MZK, GZM, a merged city's operators, the rail operator); most city logos would be a blob, so the other
+  // zbiorkom cities get the bus glyph on their own colour
+  const page = getPageCity();
   const logo =
     operator === "MZK"
       ? "/mzk-logo.svg"
       : operator !== "GZM"
         ? "/brand.svg"
-        : city === "gzm"
+        : page === "gzm"
           ? "/gzm-logo.svg"
-          : (agencyStyle(city, lineAgency(city, agency, line))?.logo ?? null);
-  const brandIcon =
-    mode === "bus" && logo ? `<img class="veh-bus" src="${logo}" alt="" aria-hidden="true" draggable="false"/>` : MODE_SVG[mode];
+          : (agencyStyle(page, lineAgency(page, agency, line))?.logo ?? null);
+  const brandIcon = rail
+    ? RAIL_LOGO
+    : mode === "bus" && logo
+      ? `<img class="veh-bus" src="${logo}" alt="" aria-hidden="true" draggable="false"/>`
+      : MODE_SVG[mode];
   const opClass = operator === "GZM" ? " veh-gzm" : operator === "MZK" ? " veh-mzk" : "";
 
   return L.divIcon({
@@ -114,12 +122,15 @@ function stopOpClass(operator?: "KB" | "MZK" | "GZM" | "BOTH"): string {
 /** Direction caret, cropped to the glyph so it sits flush against the stop disc. */
 const STOP_ARROW_SVG = `<svg class="stop-arrow-svg" viewBox="32 60 192 116" aria-hidden="true"><path d="${PH_CARET_UP_FILL}"/></svg>`;
 
+/** A railway station: the app's own mark (public/rail-station.svg), never an operator's logo. */
+const RAIL_STATION_HTML = `<div class="stop-mk is-rail" title="Stacja kolejowa"><img class="stop-mk-rail" src="/rail-station.svg" alt="" draggable="false"/></div>`;
+
 /**
  * Bus-stop marker, legible on both the light and the dark base map.
  * - Regular stops: an operator-coloured disc with a bus glyph and one caret
  *   per road direction, rotated about the disc centre.
  * - Bus stations (D.A.): a larger rounded square, no carets (multi-directional hub).
- * - A railway station: the station square with a train glyph.
+ * - A railway station: the bus station's sign a size up, in the map's ink with a side-view train, whatever the page.
  * - A zbiorkom pole carries its post number over the marker.
  */
 export function makeStopIcon(
@@ -132,24 +143,24 @@ export function makeStopIcon(
   /** a merged city's operator (the wire's `agency`): the marker takes its colour */
   agency?: string,
 ): L.DivIcon {
+  if (rail) return L.divIcon({ className: "stop-mk-icon", html: RAIL_STATION_HTML, iconSize: [34, 34], iconAnchor: [17, 17] });
   const opClass = stopOpClass(operator);
   const ag = operator === "GZM" ? agencyStyle(getPageCity(), agency) : null;
   // every part of the marker drawn in var(--color-gzm) follows
   const agStyle = ag ? ` style="--color-gzm:${ag.color}"` : "";
   const poleTag = pole ? `<span class="stop-mk-pole">${escapeHtml(pole)}</span>` : "";
-  const stnTitle = rail
-    ? "Stacja kolejowa"
-    : operator === "BOTH"
+  const stnTitle =
+    operator === "BOTH"
       ? "Komunikacja Beskidzka / MZK"
       : operator === "MZK"
         ? "MZK Bielsko-Biała"
         : operator === "GZM"
           ? (ag?.name ?? CITY[getPageCity()].name)
           : "Dworzec Autobusowy";
-  if (isStation || rail) {
+  if (isStation) {
     return L.divIcon({
       className: `stop-mk-icon${opClass}`,
-      html: `<div class="stop-mk is-station${opClass}"${agStyle}><span class="stop-mk-sign stop-mk-station" title="${stnTitle}">${rail ? TRAIN_SVG : BUS_SVG}</span>${poleTag}</div>`,
+      html: `<div class="stop-mk is-station${opClass}"${agStyle}><span class="stop-mk-sign stop-mk-station" title="${stnTitle}">${BUS_SVG}</span>${poleTag}</div>`,
       iconSize: [34, 34],
       iconAnchor: [17, 17],
     });
@@ -170,12 +181,22 @@ export function makeStopIcon(
   });
 }
 
-export function makeStopPingIcon(operator?: "KB" | "MZK" | "GZM" | "BOTH", agency?: string): L.DivIcon {
+/** `rail`: a railway station, pinged by a ring alone around its marker (a core would hide its train). */
+export function makeStopPingIcon(operator?: "KB" | "MZK" | "GZM" | "BOTH", agency?: string, rail = false): L.DivIcon {
+  if (rail) {
+    return L.divIcon({
+      className: "stop-ping-marker",
+      html: `<div class="stop-ping is-rail"><span class="ring"></span></div>`,
+      iconSize: [34, 34],
+      iconAnchor: [17, 17],
+    });
+  }
   const opClass = stopOpClass(operator);
   const ag = operator === "GZM" ? agencyStyle(getPageCity(), agency) : null;
+  const color = ag?.color;
   return L.divIcon({
     className: `stop-ping-marker${opClass}`,
-    html: `<div class="stop-ping"${ag ? ` style="color:${ag.color}"` : ""}><span class="ring"></span><span class="core"></span></div>`,
+    html: `<div class="stop-ping"${color ? ` style="color:${color}"` : ""}><span class="ring"></span><span class="core"></span></div>`,
     iconSize: [20, 20],
     iconAnchor: [10, 10],
   });

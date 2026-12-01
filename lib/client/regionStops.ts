@@ -82,6 +82,12 @@ export function suggestStops(
 const lists = new Map<City, StopEntry[]>();
 let loading: Promise<StopEntry[]> | null = null;
 
+/** A network's complete list the page loaded anyway (the rail overlay's stations): the search reuses its Stop
+ *  objects instead of fetching a copy. */
+export function provideRegionStops(c: City, stops: readonly Stop[]): void {
+  if (REGION.includes(c) && lists.get(c)?.[0]?.s !== stops[0]) lists.set(c, stopEntries(stops, c));
+}
+
 /** The other networks' stops loaded so far, in REGION order. */
 export const regionStopsNow = (page: City): StopEntry[] =>
   REGION.flatMap((c) => (c === page ? [] : (lists.get(c) ?? [])));

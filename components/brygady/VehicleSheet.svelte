@@ -30,6 +30,17 @@
     return c.courseLoid === undefined ? null : `mzk:${c.courseLoid}:${v.sideNumber}`;
   }
 
+  /** "Wikipedia" for a Wikipedia article, else the source's host */
+  function sourceName(page: string): string {
+    let host = page;
+    try {
+      host = new URL(page).hostname.replace(/^www\./, "");
+    } catch {
+      /* not a URL: show it as it is */
+    }
+    return host.endsWith("wikipedia.org") ? "Wikipedia" : host;
+  }
+
   /** "69/1" when the course has a brigade (GZM). */
   function brigadeOf(c: { lineName: string; brigade?: string }): string | null {
     return c.brigade ? `${c.lineName}/${c.brigade}` : null;
@@ -42,11 +53,13 @@
   import { useNow } from "@/components/hooks.svelte";
   import Icon from "@/components/Icon.svelte";
   import { ArrowRightIcon, XIcon } from "@/components/icon-paths";
+  import KsLogo from "@/components/ui/KsLogo.svelte";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import ShareLink from "@/components/ui/ShareLink.svelte";
   import { cityOfSide, isNotFound, type FleetCity, type FleetSummaryItem } from "@/lib/client/fleet";
   import { fleetWatches, forgetFleetWatch, setFleetWatch } from "@/lib/client/alerts";
   import { useVehicleDetail, useVehicleHistory } from "@/lib/client/fleet.svelte";
+  import { trainLabel } from "@/lib/client/rail";
   import type { PredictedNextCourse, VehicleCourseRecord } from "@/lib/shared/fleet";
   import { agencyOfCompany, agencyStyle, lineAgency, sideAgency } from "@/lib/shared/cities";
   import { MYTABOR_PAGE } from "@/lib/mytabor";
@@ -61,12 +74,17 @@
     fmtAgo,
     fmtDelay,
     fmtDelayMin,
+    fmtCars,
     fmtKm,
+    fmtMetres,
     FUEL_LABEL,
+    isRailFleet,
+    mapHref,
     LENGTH_LABEL,
     MORE_BUTTON,
     pluralPl,
     SERIES_FILL,
+    TRACTION_LABEL,
   } from "./common";
   import CourseDelayColumns from "./CourseDelayColumns.svelte";
   import CourseGantt from "./CourseGantt.svelte";
@@ -104,6 +122,11 @@
   let panel: HTMLDivElement | undefined = $state();
   const city = $derived(cityProp ?? cityOfSide(side));
   const brand = $derived(FLEET_CITY[city]);
+  /* a train: stations, its train number instead of a brigade, its printed number without "#" */
+  const rail = $derived(isRailFleet(city));
+  const hash = $derived(rail ? "" : "#");
+  /** "KŚ 40124 Rawa" of a train's course, null for a bus */
+  const trainOf = (c: { tripName?: string }) => (rail && c.tripName ? trainLabel(c.tripName) : null);
   // svelte-ignore state_referenced_locally
   const detail = useVehicleDetail(() => side, city);
   // svelte-ignore state_referenced_locally
@@ -193,13 +216,17 @@
       .join(" · "),
   );
   const tags = $derived(
-    vehicle
-      ? [
+    vehicle && rail
+      ? [vehicle.tech?.traction && TRACTION_LABEL[vehicle.tech.traction], vehicle.tech?.cars && fmtCars(vehicle.tech.cars)].filter(
+          (t): t is string => Boolean(t),
+        )
+      : vehicle
+        ? [
           vehicle.fuelType && FUEL_LABEL[vehicle.fuelType],
           vehicle.lengthCategory && LENGTH_LABEL[vehicle.lengthCategory],
           ...featureList(vehicle.features),
         ].filter((t): t is string => Boolean(t))
-      : [],
+        : [],
   );
 
   let cardTab = $state<CardTab>("dzis");
@@ -389,6 +416,7 @@
     {@const c = v.currentCourse}
     {@const exec = liveExec(v, c, city)}
     {@const brigade = brigadeOf(c)}
+    {@const train = trainOf(c)}
     {@const driven = c.drivenMeters !== undefined ? c.drivenMeters / 1000 : null}
     {@const length = c.lengthMeters !== undefined ? c.lengthMeters / 1000 : null}
     {@const next = c.stops?.[c.currentStopIndex + 1]}
@@ -414,12 +442,16 @@
 
       <dl class="grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-1 text-[13px]">
         <dt class="text-text-mute">Kurs</dt>
-        <dd class="text-text tabular-nums">z {c.firstStopName}, {c.startTime}–{c.endTime}{brigade ? `, brygada ${brigade}` : null}</dd>
+        <dd class="text-text tabular-nums">{train ? `${train}, ` : null}z {c.firstStopName}, {c.startTime}–{c.endTime}{brigade ? `, brygada ${brigade}` : null}</dd>
         {#if !c.notStarted}
           <!-- currentStopName is the last stop served: between stops the vehicle is past it -->
           <dt class="text-text-mute">Teraz</dt>
           <dd class="text-text">
-            {c.atStop ? "na przystanku" : c.nextStopName ? "za przystankiem" : "ostatni przystanek:"}
+            {#if rail}
+              {c.atStop ? "na stacji" : c.nextStopName ? "za stacją" : "ostatnia stacja:"}
+            {:else}
+              {c.atStop ? "na przystanku" : c.nextStopName ? "za przystankiem" : "ostatni przystanek:"}
+            {/if}
             <span class="font-semibold">{c.currentStopName}</span>
           </dd>
           {#if c.nextStopName}
@@ -431,14 +463,14 @@
 
       {#if c.notStarted}
         <p class="rounded-xl bg-tint/6 px-3 py-2.5 text-[13px] text-text">
-          Czeka na odjazd o <span class="font-semibold tabular-nums">{c.startTime}</span> z przystanku {c.firstStopName}.
+          Czeka na odjazd o <span class="font-semibold tabular-nums">{c.startTime}</span> {rail ? "ze stacji" : "z przystanku"} {c.firstStopName}.
         </p>
       {:else}
         <div class="flex flex-col gap-1.5">
           <p class="flex flex-wrap justify-between gap-x-3 text-[12px] text-text-mute tabular-nums">
             <span>Postęp kursu {Math.round(c.progressPct)}%</span>
             {#if c.stopsCount > 0}<span>
-              przystanek {c.currentStopIndex + 1} z {c.stopsCount}{driven !== null && length !== null && length > 0
+              {rail ? "stacja" : "przystanek"} {c.currentStopIndex + 1} z {c.stopsCount}{driven !== null && length !== null && length > 0
                 ? ` · ${km1.format(driven)} z ${fmtKm(length)}`
                 : null}
             </span>{/if}
@@ -507,7 +539,7 @@
           {#if v.lastSeenAt > 0}
             Ostatnio w trasie {fmtAgo(v.lastSeenAt, nowEpoch.current)}{loc?.name ? `. ${loc.name}` : ""}
           {:else}
-            Dziś nie wyjechał na trasę.
+            Dziś nie {rail ? "wyruszył w kurs" : "wyjechał na trasę"}.
           {/if}
         </p>
       </div>
@@ -523,7 +555,7 @@
         </button>
         {#if v.lastSeenAt > 0 && hasCoords && loc}
           <a
-            href="/?{city !== 'bb' ? `city=${city}&` : ''}map={loc.lat.toFixed(5)},{loc.lon.toFixed(5)},16"
+            href={mapHref(city, loc.lat, loc.lon)}
             class="{PILL} bg-surface-3 text-text hover:bg-tint/12"
           >
             <Svg icon={MAP} size={15} />
@@ -552,7 +584,7 @@
     <div class="mb-2 flex items-center justify-between gap-3">
       <h3 class="text-[15px] font-semibold text-text">{guess ? "Następny kurs (szacunek)" : "Następny kurs"}</h3>
       <span class="rounded-full bg-tint/6 px-2 py-0.5 text-[11.5px] font-medium text-text-mute">
-        {SOURCE_LABEL[p.source]}{p.seen ? `, ${p.seen.days} z ${p.seen.of} dni` : ""}
+        {rail && p.source === "schedule" ? "rozkład" : SOURCE_LABEL[p.source]}{p.seen ? `, ${p.seen.days} z ${p.seen.of} dni` : ""}
       </span>
     </div>
     <div class="flex items-center gap-2.5">
@@ -594,10 +626,11 @@
   {@const open = expanded.has(c.id)}
   {@const panelId = `${uid}-${c.id}`}
   {@const brigade = brigadeOf(c)}
+  {@const train = trainOf(c)}
   {@const notStarted = live && "notStarted" in c && Boolean(c.notStarted)}
   {@const cancelled = c.status === "cancelled"}
   {@const km = c.drivenMeters !== undefined ? c.drivenMeters / 1000 : null}
-  {@const extra = [brigade ? `brygada ${brigade}` : null, km !== null && km > 0 ? fmtKm(km) : null].filter(Boolean).join(", ")}
+  {@const extra = [train, brigade ? `brygada ${brigade}` : null, km !== null && km > 0 ? fmtKm(km) : null].filter(Boolean).join(", ")}
   {@const expandable = (c.stops?.length ?? 0) > 0 || (cancelled && Boolean(c.cancelledReason))}
   <!-- a past GZM course keeps no stop list: such a row has nothing to expand -->
   <li id="course-{c.id}" class="scroll-mt-16">
@@ -654,7 +687,7 @@
               <table class="w-full text-[12.5px] tabular-nums">
                 <thead class="sticky top-0 bg-surface-2 text-left text-text-mute">
                   <tr>
-                    <th scope="col" class="px-3 py-1.5 font-medium">Przystanek</th>
+                    <th scope="col" class="px-3 py-1.5 font-medium">{rail ? "Stacja" : "Przystanek"}</th>
                     <th scope="col" class="px-2 py-1.5 text-right font-medium">Rozkład</th>
                     <th scope="col" class="px-3 py-1.5 text-right font-medium">{c.status === "in_progress" ? "Prognoza" : "Ostatnia prognoza"}</th>
                   </tr>
@@ -686,7 +719,7 @@
               </table>
             </div>
           {:else}
-            <p class="text-[12.5px] text-text-mute">Brak listy przystanków dla tego kursu.</p>
+            <p class="text-[12.5px] text-text-mute">Brak listy {rail ? "stacji" : "przystanków"} dla tego kursu.</p>
           {/if}
         {/if}
       </div>
@@ -775,7 +808,9 @@
         {/if}
         <p class="mt-3 flex gap-2 text-[12px] leading-snug text-text-faint">
           <Svg icon={INFO} size={14} class="mt-px shrink-0" />
-          {v.operator === "GZM"
+          {rail
+            ? `Numery pociągów i następny kurs pochodzą ${brand.distSource}.`
+            : v.operator === "GZM"
             ? `Brygady kursów i następny kurs pochodzą ${brand.distSource}.`
             : "MZK nie publikuje numerów brygad, dlatego pokazujemy linie obsłużone dziś przez ten pojazd."}
         </p>
@@ -829,7 +864,24 @@
     {:else}
       {@const t = v.tech}
       <Block title="Dane techniczne">
-        {#if v.operator === "GZM"}
+        {#if rail}
+          <!-- the series' data from the server's lib/rail-models.json (unimaps-backend): no per-unit year, length class or equipment -->
+          <dl class="grid grid-cols-[minmax(0,130px)_1fr] gap-x-4 gap-y-2 text-[13px]">
+            <dt class="text-text-mute">Numer pojazdu</dt>
+            <dd class="font-semibold text-text tabular-nums">{v.label ?? v.sideNumber}</dd>
+            <dt class="text-text-mute">Przewoźnik</dt>
+            <dd class="text-text">{v.company || brand.name}</dd>
+            <dt class="text-text-mute">Seria</dt>
+            <dd class="text-text">{v.model || "–"}</dd>
+            {@render techRow("Producent", v.producer)}
+            {@render techRow("Rodzaj", t?.traction && TRACTION_LABEL[t.traction])}
+            {@render techRow("Człony", t?.cars && fmtCars(t.cars))}
+            {@render techRow("Długość", t?.lengthM && fmtMetres(t.lengthM))}
+            {@render techRow("Miejsca siedzące", t?.seats)}
+            {@render techRow("Prędkość maks.", t?.vmaxKmh && `${t.vmaxKmh} km/h`)}
+            {@render techRow("Lata produkcji serii", t?.builtYears)}
+          </dl>
+        {:else if v.operator === "GZM"}
           <!-- GZM publishes the model only: the rest comes from phototrans when it lists the vehicle -->
           <dl class="grid grid-cols-[minmax(0,130px)_1fr] gap-x-4 gap-y-2 text-[13px]">
             <dt class="text-text-mute">Numer taborowy</dt>
@@ -875,7 +927,11 @@
             {@render techRow("Układ drzwi", t?.doors)}
           </dl>
         {/if}
-        {#if t?.page.startsWith(MYTABOR_PAGE)}
+        {#if rail && t}
+          <p class="mt-3 text-[12px] text-text-faint">
+            Dane: <a href={t.page} target="_blank" rel="noopener" class="font-medium text-primary hover:underline">{sourceName(t.page)}</a>
+          </p>
+        {:else if t?.page.startsWith(MYTABOR_PAGE)}
           <p class="mt-3 text-[12px] text-text-faint">
             Dane: <a href={t.page} target="_blank" rel="noopener" class="font-medium text-primary hover:underline">mytabor.pl</a>
           </p>
@@ -917,13 +973,16 @@
         style:box-shadow="inset 3px 0 0 {accentOf(city, company, side)}"
       >
         <div class="min-w-0 flex-1">
-          <p class="truncate text-[12.5px] text-text-mute">{company || brand.name}</p>
+          <p class="flex min-w-0 items-center gap-1.5 text-[12.5px] text-text-mute">
+            {#if rail}<KsLogo class="h-3 w-auto shrink-0" />{/if}
+            <span class="truncate">{company || brand.name}</span>
+          </p>
           <h2 id={titleId} class="truncate text-[28px] leading-tight font-bold text-text tabular-nums">
-            <span class="sr-only">{"Pojazd "}</span>#{label}
+            <span class="sr-only">{"Pojazd "}</span>{hash}{label}
           </h2>
         </div>
         <ShareLink
-          title="Pojazd {brand.short} #{label}"
+          title="Pojazd {brand.short} {hash}{label}"
           path="/brygady?{city !== 'bb' ? `city=${city}&` : ''}tabor={encodeURIComponent(side)}"
         />
         {#if onStep && (prev || next)}
@@ -960,9 +1019,11 @@
     <div bind:this={scroller} class="kb-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[max(1.25rem,env(safe-area-inset-bottom))]">
       {#if !vehicle && notFound}
         <div class="px-4 py-12 text-center">
-          <p class="text-[15px] font-medium text-text">Nie znamy pojazdu #{label}</p>
+          <p class="text-[15px] font-medium text-text">Nie znamy {rail ? "pociągu" : "pojazdu"} {hash}{label}</p>
           <p class="mx-auto mt-1 max-w-sm text-[13px] text-text-mute">
-            {city !== "bb"
+            {rail
+              ? "Ten pociąg nie wyruszył dziś w kurs. Link mógł się zestarzeć albo numer ma literówkę."
+              : city !== "bb"
               ? "Ten pojazd nie wyjechał dziś na trasę. Link mógł się zestarzeć albo numer ma literówkę."
               : "Tego numeru nie ma we flocie MZK Bielsko-Biała. Link mógł się zestarzeć albo numer ma literówkę."}
           </p>

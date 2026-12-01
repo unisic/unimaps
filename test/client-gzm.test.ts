@@ -99,14 +99,14 @@ describe("city by location", () => {
     assert.equal(cityToOffer(55.2, 17.0, "bb"), null);
   });
 
-  it("never picks a rail network by location, and offers nothing from its page", () => {
+  it("never picks a rail network by location", () => {
     assert.equal(CITY.ks.rail, true);
     // Koleje Śląskie reaches wider than GZM from the same centre: without the skip it wins in Gliwice
     assert.equal(cityAt(50.2576, 19.0174), "gzm"); // Katowice
     assert.equal(cityAt(50.2945, 18.6714), "gzm"); // Gliwice
     for (const [lat, lon] of [[50.2576, 19.0174], [50.2945, 18.6714], [50.5, 19.1], [49.822, 19.046], [50.0614, 19.9366]]) {
       assert.notEqual(cityAt(lat, lon), "ks");
-      assert.equal(cityToOffer(lat, lon, "ks"), null);
+      assert.notEqual(cityToOffer(lat, lon, "bb"), "ks");
     }
     assert.equal(cityToOffer(50.2576, 19.0174, "bb"), "gzm");
   });

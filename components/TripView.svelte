@@ -65,8 +65,11 @@
   } from "@/lib/client/format";
   import { serverNowSec } from "@/lib/client/api";
   import { announceStop, announcer, endAnnouncement } from "@/lib/client/announcer";
+  import { announcementsOf, hasOwnNews, tripAnnouncements, type TripAlerts } from "@/lib/client/announcements";
   import { CITY, cityOfId, getPageCity } from "@/lib/client/city";
+  import { RAIL_NET } from "@/lib/client/railOverlay";
   import { isFleetCity } from "@/lib/client/fleet";
+  import { trainLabel } from "@/lib/client/rail";
   import { findActiveStop, haversineMeters, type ActiveStopResult } from "@/lib/client/geo";
   import type {
     LatLng,
@@ -94,6 +97,7 @@
     onRetry,
     onOpenVehicleCard,
     onShowToast,
+    onOpenAlerts,
     initialSnap = "half",
   }: {
     trip: TripViewState;
@@ -116,6 +120,8 @@
     /** open the MZK vehicle card over the map (closing it returns to this trip) */
     onOpenVehicleCard: (side: string) => void;
     onShowToast: (text: string) => void;
+    /** open "Utrudnienia" for this trip: its own alerts and its network's announcements */
+    onOpenAlerts: (ctx: TripAlerts) => void;
     initialSnap?: "peek" | "half" | "full";
   } = $props();
 
@@ -183,8 +189,20 @@
   const tripAgency = $derived(isGzmTrip ? (trip.agency ?? lineAgency(zbCity, currentVeh?.agency, trip.line)) : undefined);
   /* a merged city's organiser of the trip (rybnik: KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory, a gmina) */
   const agency = $derived(isGzmTrip ? agencyStyle(zbCity, tripAgency) : null);
-  const lineColor = $derived(operatorColor(tripOp, trip.line === "…" ? null : trip.line, undefined, tripAgency));
-  const mode = $derived(transitMode(tripOp, currentVeh?.vehicle_type));
+  /* a train of the rail network: on any page its colours, label and wording are that network's */
+  const rail = $derived(isGzmTrip && CITY[zbCity].rail === true);
+  const lineColor = $derived(operatorColor(tripOp, trip.line === "…" ? null : trip.line, isGzmTrip ? zbCity : undefined, tripAgency));
+  const mode = $derived(rail ? "train" : transitMode(tripOp, currentVeh?.vehicle_type));
+  /* reading the store keeps its poll running while a trip is open (lib/client/announcements.ts) */
+  const ann = announcementsOf(getPageCity());
+  const ownAlerts = $derived(trip.alerts ?? []);
+  const alertsCtx = $derived<TripAlerts>({ alerts: ownAlerts, network: zbCity, line: trip.line, rail });
+  const alertCount = $derived(ownAlerts.length + tripAnnouncements(ann.items, alertsCtx).length);
+  const hasFeed = $derived(
+    (zbCity === getPageCity() && hasOwnNews(zbCity)) || (zbCity === RAIL_NET && ann.rail),
+  );
+  /* the shared notes and ETA say "Pojazd"; a train's say "Pociąg" */
+  const vehWord = (s: string): string => (rail ? s.replace(/^Pojazd\b/, "Pociąg").replace(/\bpojazd na:/, "pociąg na:") : s);
   const loading = $derived(trip.status === "loading");
   const failed = $derived(trip.status === "error");
 
@@ -323,7 +341,7 @@
      (TopBar) and persists; switching it on applies the same rule at once. Unmount (the sheet is keyed by trip.gen)
      only ends the announcement in flight: the next live trip announces again while the switch is on */
   const ANNOUNCE_NEAR_M = 50;
-  const canAnnounce = $derived(getPageCity() === "gzm" && isLiveWithLoc && !notStarted);
+  const canAnnounce = $derived(getPageCity() === "gzm" && zbCity === "gzm" && isLiveWithLoc && !notStarted);
   // shortcut: straight-line metres, so a stop beside an earlier part of a loop is repeated early; use stopAlong - dist_m if that bites
   const nearStop = $derived.by(() => {
     if (!canAnnounce || isAtStop) return isAtStop;
@@ -352,9 +370,9 @@
     if (!a || a.fired || !isLiveWithLoc || !(vti >= a.idx || (vti === a.idx - 1 && isAtStop))) return;
     alight = { ...a, fired: true };
     untrack(() => {
-      void notify(`Wysiadasz: ${a.name}`, `Linia ${trip.line}, następny przystanek`, `alight:${trip.gen}`, `${location.pathname}${location.search}`);
+      void notify(`Wysiadasz: ${a.name}`, `Linia ${trip.line}, następn${rail ? "a stacja" : "y przystanek"}`, `alight:${trip.gen}`, `${location.pathname}${location.search}`);
       navigator.vibrate?.([300, 150, 300]);
-      onShowToast(`Następny przystanek: ${a.name}. Wysiadasz.`);
+      onShowToast(`${rail ? "Następna stacja" : "Następny przystanek"}: ${a.name}. Wysiadasz.`);
     });
   });
   $effect(() => {
@@ -369,7 +387,7 @@
     const name = displayStopName(rawTimes[idx].stop_name);
     alight = { idx, name, fired: false };
     if (typeof Notification !== "undefined" && Notification.permission === "default") await Notification.requestPermission();
-    onShowToast(`Powiadomię przed przystankiem ${name}. Zostaw aplikację otwartą.`);
+    onShowToast(`Powiadomię przed ${rail ? "stacją" : "przystankiem"} ${name}. Zostaw aplikację otwartą.`);
   }
 
   const activeProgress = $derived(Math.max(0, Math.min(1, activeStop.progress ?? (isAtStop ? 1 : 0.5))));
@@ -381,7 +399,7 @@
   const direction = $derived(trip.direction || vehMeta?.headsign);
   const loopStops = $derived(detectLoopStops(rawTimes));
   const eta = $derived(
-    loading || failed ? "" : notStarted ? notStartedEta(trip, now) : computeEta(trip, now, vti, isAtStop, headerDelay),
+    loading || failed ? "" : vehWord(notStarted ? notStartedEta(trip, now) : computeEta(trip, now, vti, isAtStop, headerDelay)),
   );
 
   const scrollTargetIdx = $derived.by(() => {
@@ -510,7 +528,7 @@
       coord,
       plat: formatPlatform(t.platform, isBusStation(t.stop_name, coord), coord?.rail),
       canceled: t.canceled === true,
-      status: t.canceled ? "odwołany" : passed && rowDiff != null ? delayStatus(rowDiff) : "",
+      status: t.canceled ? (rail ? "bez postoju" : "odwołany") : passed && rowDiff != null ? delayStatus(rowDiff) : "",
       selected,
       first: idx === 0,
       last,
@@ -538,35 +556,43 @@
     <header class="px-4 pb-3 pt-2 md:pt-4">
       <div class="flex items-center gap-2">
         {#if onBack}
-          <IconButton label="Wróć do przystanku" onClick={onBack}>
+          <IconButton label={rail ? "Wróć do stacji" : "Wróć do przystanku"} onClick={onBack}>
             <Icon icon={CaretLeftIcon} />
           </IconButton>
         {/if}
-        <LineBadge line={trip.line} operator={isGzmTrip ? "GZM" : isMzkTrip ? "MZK" : "KB"} agency={tripAgency} big />
+        <LineBadge
+          line={trip.line}
+          operator={isGzmTrip ? "GZM" : isMzkTrip ? "MZK" : "KB"}
+          city={isGzmTrip ? zbCity : undefined}
+          agency={tripAgency}
+          big
+        />
         <div class="min-w-0 flex-1 pl-0.5">
           <h2 class="truncate text-[16px] font-semibold leading-tight tracking-tight text-text">
             {loading ? "Wczytywanie…" : direction ? displayStopName(direction) : `Linia ${trip.line}`}
           </h2>
           <div class="mt-1 flex items-center gap-x-2 text-[12px] text-text-mute">
             {#if isLiveWithLoc && notStarted}
-              <span class="inline-flex items-center gap-1.5 font-medium text-late">
+              <span class="inline-flex shrink-0 items-center gap-1.5 font-medium text-late">
                 <span class="h-1.5 w-1.5 rounded-full bg-late" aria-hidden="true"></span>
                 Czeka na odjazd
               </span>
             {:else if isLiveWithLoc}
-              <span class="inline-flex items-center gap-1.5 font-medium text-good">
+              <span class="inline-flex shrink-0 items-center gap-1.5 font-medium text-good">
                 <span class="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-good" aria-hidden="true"></span>
                 Na żywo
               </span>
             {:else if predicted}
               <span class="shrink-0 font-medium text-good">Prognoza</span>
             {:else}
-              <span class="text-text-faint">Rozkładowy</span>
+              <span class="shrink-0 text-text-faint">Rozkładowy</span>
             {/if}
             {#if (isLiveWithLoc || predicted) && headerDelay != null}
               <span class="shrink-0 font-semibold tabular-nums {delayClass(headerDelay)}">{delayTxt(headerDelay)}</span>
             {/if}
-            {#if trip.tripName}<span class="truncate tabular-nums">{trip.tripName}</span>{/if}
+            {#if trip.tripName}<span class="truncate tabular-nums {rail ? 'font-medium text-text' : ''}"
+                >{rail ? trainLabel(trip.tripName) : trip.tripName}</span
+              >{/if}
             {#if trip.status === "routing"}
               <span
                 class="inline-block h-3 w-3 animate-spin rounded-full border-[1.5px] border-text-faint border-t-text align-[-1px]"
@@ -578,7 +604,9 @@
         {#if isLiveWithLoc && locateFix}
           {@const fix = locateFix}
           <IconButton
-            label={following ? "Przestań śledzić pojazd" : "Śledź pojazd na mapie"}
+            label={following
+              ? `Przestań śledzić ${rail ? "pociąg" : "pojazd"}`
+              : `Śledź ${rail ? "pociąg" : "pojazd"} na mapie`}
             pressed={following}
             onClick={() => {
               if (!following) onLocate({ id: currentVeh?.id ?? trip.execId, lat: fix.lat, lon: fix.lon });
@@ -592,15 +620,21 @@
           <button
             bind:this={menuBtn}
             type="button"
-            aria-label="Szczegóły kursu"
+            aria-label={ownAlerts.length ? `Szczegóły kursu, utrudnienia: ${ownAlerts.length}` : "Szczegóły kursu"}
             aria-haspopup="true"
             aria-expanded={menuAt != null}
             onclick={toggleMenu}
-            class="tap grid h-11 w-11 shrink-0 place-items-center rounded-full text-[18px] md:h-9 md:w-9 {menuAt
+            class="tap relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-[18px] md:h-9 md:w-9 {menuAt
               ? 'bg-tint/10 text-text'
               : 'text-text-mute hover:bg-tint/8 hover:text-text'}"
           >
             <Icon icon={DotsThreeVerticalIcon} weight="bold" />
+            {#if ownAlerts.length}
+              <span
+                class="absolute right-2 top-2 h-2 w-2 rounded-full bg-late ring-2 ring-surface md:right-1.5 md:top-1.5"
+                aria-hidden="true"
+              ></span>
+            {/if}
           </button>
         {/if}
         <IconButton label="Zamknij trasę" onClick={onClose}>
@@ -622,7 +656,7 @@
           <div class="flex items-center gap-2 pl-3">
             <span
               class="h-2 w-2 rounded-full {isGzmTrip ? 'bg-gzm' : isMzkTrip ? 'bg-mzk' : 'bg-kb'}"
-              style:background={agency?.color}
+              style:background={agency?.color ?? (rail ? CITY[zbCity].color : undefined)}
               aria-hidden="true"
             ></span>
             <span class="flex-1 text-[12px] font-medium text-text-faint">
@@ -647,7 +681,7 @@
               <span class="min-w-0 flex-1">
                 <span class="block">Karta pojazdu</span>
                 <span class="block truncate text-[12px] tabular-nums text-text-mute"
-                  >#{currentVeh?.side_number ?? side}{currentVeh?.model ? ` · ${currentVeh.model}` : ""}</span
+                  >{rail ? "" : "#"}{currentVeh?.side_number ?? side}{currentVeh?.model ? ` · ${currentVeh.model}` : ""}</span
                 >
               </span>
               <Icon
@@ -655,6 +689,22 @@
                 class="text-[14px] text-text-faint transition-transform duration-200 group-hover:translate-x-0.5"
               />
             </a>
+          {/if}
+          {#if ownAlerts.length || hasFeed}
+            <button
+              type="button"
+              onclick={() => {
+                menuAt = null;
+                onOpenAlerts(alertsCtx);
+              }}
+              class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text transition-colors hover:bg-tint/5"
+            >
+              <Icon icon={WarningCircleIcon} class="text-[17px] {ownAlerts.length ? 'text-late' : 'text-text-mute'}" />
+              <span class="min-w-0 flex-1">Utrudnienia</span>
+              {#if alertCount > 0}
+                <span class="text-[12.5px] tabular-nums text-text-mute">{alertCount}</span>
+              {/if}
+            </button>
           {/if}
           {#if fixAge != null}
             <p class="flex items-center gap-3 px-3 py-2.5 text-text">
@@ -692,7 +742,7 @@
       {/if}
       {#if trip.note}
         <p class="mt-2.5 inline-block rounded-full bg-late/10 px-2.5 py-0.5 text-[11.5px] font-medium text-late">
-          {trip.note}
+          {vehWord(trip.note)}
         </p>
       {/if}
       {#if trip.canceled}
@@ -701,12 +751,6 @@
           Kurs odwołany
         </p>
       {/if}
-      {#each trip.alerts ?? [] as text (text)}
-        <p class="mt-2.5 flex items-start gap-2 rounded-xl bg-late/10 px-3 py-2 text-[12.5px] text-late">
-          <Icon icon={WarningCircleIcon} class="mt-0.5 shrink-0 text-[14px]" />
-          Utrudnienie: {text}
-        </p>
-      {/each}
       {#if eta}
         <p class="mt-2.5 rounded-xl bg-tint/5 px-3 py-2 text-[12.5px] tabular-nums text-text-mute" aria-live="polite">
           {eta}
@@ -731,8 +775,10 @@
     {:else if rawTimes.length === 0}
       <p class="px-5 pb-6 pt-2 text-[13px] text-text-mute">
         {isLiveWithLoc
-          ? "Przewoźnik nie podaje teraz kursu tego pojazdu: skończył kursy na dziś, jedzie do zajezdni albo ma przerwę. Pozycja na mapie jest na żywo."
-          : "Brak przystanków tego kursu."}
+          ? `Przewoźnik nie podaje teraz kursu tego ${rail ? "pociągu" : "pojazdu"}: skończył kursy na dziś, jedzie do zajezdni albo ma przerwę. Pozycja na mapie jest na żywo.`
+          : rail
+            ? "Brak stacji tego kursu."
+            : "Brak przystanków tego kursu."}
       </p>
     {:else}
       <ol class="flex flex-col gap-1 px-4 pt-1" style:padding-bottom={SAFE_PAD}>
@@ -858,7 +904,9 @@
                 <button
                   type="button"
                   aria-pressed={r.alighting}
-                  aria-label={r.alighting ? "Wyłącz alarm wysiadania" : "Powiadom przed tym przystankiem"}
+                  aria-label={r.alighting
+                    ? "Wyłącz alarm wysiadania"
+                    : `Powiadom przed ${rail ? "tą stacją" : "tym przystankiem"}`}
                   onclick={() => void pickAlight(idx)}
                   class="tap grid h-11 w-10 shrink-0 place-items-center rounded-xl text-[16px] hover:bg-tint/5 {r.alighting
                     ? 'text-primary'

@@ -24,8 +24,6 @@ export interface ZbCity {
   agency: string;
   center: [number, number];
   zoom: number;
-  /** zoom from which stop markers are drawn (default 14; the ~7000-stop networks one level later) */
-  stopMinZoom?: number;
   /** vehicle pills, stops and line badges: the main colour of the operator's logo (public/logos), darkened to
    *  4.5:1 under white text; absent (no logo, or a grey one) = slate */
   color?: string;

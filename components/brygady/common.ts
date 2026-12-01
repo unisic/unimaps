@@ -42,10 +42,32 @@ export const FLEET_CITY = {
     vehsGen: "autobusów",
     distSource: "z rozkładu",
   },
+  ks: {
+    operator: "GZM",
+    name: CITY.ks.name,
+    short: "KŚ",
+    tab: "KŚ",
+    veh: "pociąg",
+    vehGen: "pociągu",
+    vehs: "pociągi",
+    Vehs: "Pociągi",
+    vehsGen: "pociągów",
+    distSource: "z rozkładu KŚ",
+  },
 } as const satisfies Record<FleetCity, { operator: "MZK" | "GZM" } & Record<string, string>>;
+
+/** a rail operator's fleet (Koleje Śląskie): stations, trains, train numbers instead of stops, buses, brigades */
+export const isRailFleet = (city: FleetCity): boolean => Boolean(CITY[city].rail);
+
+/** "/?city=ks&map=50.25000,19.00000,16": the main map at a vehicle's last position. A rail network keeps its
+ *  `city` (resolveCity opens it on the stored city, else GZM); without it the link would open BB. */
+export const mapHref = (city: FleetCity, lat: number, lon: number): string =>
+  `/?${city !== "bb" ? `city=${city}&` : ""}map=${lat.toFixed(5)},${lon.toFixed(5)},16`;
 
 /** A vehicle's accent stripe: its merged city's agency (by company, else by side number), else the city's brand. */
 export function accentOf(city: FleetCity, company?: string | null, side?: string): string {
+  const brand = isRailFleet(city) ? CITY[city].color : null;
+  if (brand) return brand;
   const agency = agencyOfCompany(city, company) ?? (side ? sideAgency(city, side) : undefined);
   const color = agencyStyle(city, agency)?.color;
   if (color) return color;
@@ -169,14 +191,16 @@ export function pluralPl(n: number, one: string, few: string, many: string): str
 /** "152 pojazdy MZK", "838 pojazdów GZM widzianych dziś" */
 export function fleetCount(city: FleetCity, n: number): string {
   const seen = city !== "bb" ? ` ${pluralPl(n, "widziany", "widziane", "widzianych")} dziś` : "";
-  return `${fmtInt(n)} ${pluralPl(n, "pojazd", "pojazdy", "pojazdów")} ${FLEET_CITY[city].short}${seen}`;
+  const [one, few, many] = isRailFleet(city) ? ["pociąg", "pociągi", "pociągów"] : ["pojazd", "pojazdy", "pojazdów"];
+  return `${fmtInt(n)} ${pluralPl(n, one, few, many)} ${FLEET_CITY[city].short}${seen}`;
 }
 
 /** the genitive after "z": "151 pojazdów", "838 pojazdów widzianych dziś" */
 export function fleetOf(city: FleetCity, n: number): string {
   const one = n === 1;
   const seen = city !== "bb" ? (one ? " widzianego dziś" : " widzianych dziś") : "";
-  return `${fmtInt(n)} ${one ? "pojazdu" : "pojazdów"}${seen}`;
+  const noun = isRailFleet(city) ? (one ? "pociągu" : "pociągów") : one ? "pojazdu" : "pojazdów";
+  return `${fmtInt(n)} ${noun}${seen}`;
 }
 
 export const FUEL_LABEL: Record<FleetFuelType, string> = {
@@ -208,6 +232,23 @@ export const LENGTH_LABEL_PLURAL: Record<FleetLengthCategory, string> = {
   MAXI: "Maxi (12 m)",
   MEGA: "Przegubowe (18 m)",
 };
+
+/** "EN57AKŚ-224" as series "EN57AKŚ" and unit "224" (split at the last "-"); no "-": the whole label as the unit */
+export function splitRailLabel(label: string): { series: string | null; unit: string } {
+  const i = label.lastIndexOf("-");
+  return i > 0 && i < label.length - 1 ? { series: label.slice(0, i), unit: label.slice(i + 1) } : { series: null, unit: label };
+}
+
+/** rail tech (the server's lib/rail-models.json, unimaps-backend): the traction code spelled out, the length and speed in Polish number format */
+export const TRACTION_LABEL = { EZT: "elektryczny zespół trakcyjny", SZT: "spalinowy zespół trakcyjny" } as const;
+
+const nf2 = new Intl.NumberFormat("pl-PL", { maximumFractionDigits: 2 });
+
+/** "64,97 m" */
+export const fmtMetres = (m: number): string => `${nf2.format(m)} m`;
+
+/** "3 człony" */
+export const fmtCars = (n: number): string => `${n} ${pluralPl(n, "człon", "człony", "członów")}`;
 
 export function featureList(f: VehicleFeatures): string[] {
   const out: string[] = [];
