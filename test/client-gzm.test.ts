@@ -68,6 +68,15 @@ describe("city resolution", () => {
     assert.equal(withCity("?stop=x", "krakow"), "?stop=x&city=krakow");
   });
 
+  it("opens a rail network on the stored city, else GZM, and a stored rail network never beats a BB link", () => {
+    assert.equal(resolveCity("?city=ks", "bb"), "bb");
+    assert.equal(resolveCity("?city=ks", "ks"), "gzm");
+    assert.equal(resolveCity("?stop=ks%3A1", "ks"), "gzm");
+    assert.equal(resolveCity("", "ks"), "gzm");
+    assert.equal(resolveCity("?stop=123", "ks"), "bb");
+    assert.equal(resolveCity("?map=49.8,19.0,16", "ks"), "bb");
+  });
+
   it("tells the city of an id", () => {
     assert.equal(cityOfId("gzm:1_234"), "gzm");
     assert.equal(cityOfId("mzk:1:2"), "bb");
