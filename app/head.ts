@@ -12,18 +12,26 @@ export const SITE_TITLE = "Unimaps: komunikacja miejska na żywo";
 export const SITE_DESCRIPTION =
   "Autobusy, tramwaje i trolejbusy na jednej mapie: Bielsko-Biała (Komunikacja Beskidzka, MZK), Metropolia GZM, Warszawa, Kraków, Łódź, Wrocław, Poznań i ponad 40 innych miast. Pozycje na żywo, opóźnienia, rozkłady przystanków i trasy linii.";
 
-export const PAGES: Record<string, { title: string; description: string }> = {
-  "index.html": { title: SITE_TITLE, description: SITE_DESCRIPTION },
+export const SITE_URL = "https://map.unisic.app";
+
+/** `path`: where the page is served; it gets Open Graph tags and the Discord embed (not the 404 page). */
+type Page = { title: string; description: string; path?: string };
+
+export const PAGES: Record<string, Page> = {
+  "index.html": { title: SITE_TITLE, description: SITE_DESCRIPTION, path: "/" },
   "brygady.html": {
+    path: "/brygady",
     title: "Brygady i tabor MZK Bielsko-Biała | Unimaps",
     description:
       "Autobusy MZK Bielsko-Biała na żywo: gdzie jest każdy pojazd, dzisiejsze kursy, przejechane kilometry, opóźnienia i statystyki punktualności floty.",
   },
   "prywatnosc.html": {
+    path: "/prywatnosc",
     title: "Prywatność i dane | Unimaps",
     description: "Co Unimaps robi z adresem IP, lokalizacją i powiadomieniami: bez kont, ciasteczek, analityki i reklam.",
   },
   "status.html": {
+    path: "/status",
     title: "Status danych na żywo | Unimaps",
     description: "Czy pozycje pojazdów na żywo docierają teraz z każdego miasta: Bielsko-Biała, Metropolia GZM i pozostałe miasta.",
   },
@@ -32,7 +40,52 @@ export const PAGES: Record<string, { title: string; description: string }> = {
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
-export function head(page: { title: string; description: string }): string {
+const button = (label: string, url: string) => ({ type: 2, style: 5, label, url });
+
+/** Discord shows this card instead of the Open Graph one. It runs no scripts, so the payload sits in the static
+    <head>; over 3000 bytes it is dropped (test/discord-embed.test.ts checks).
+    https://docs.discord.com/developers/link-previews/component-embeds */
+function share(page: Page, url: string): string[] {
+  const embed = JSON.stringify({
+    component: {
+      type: 17,
+      accent_color: 0x6153d0,
+      components: [
+        {
+          type: 9,
+          components: [
+            { type: 10, content: `## [${page.title}](${url})` },
+            { type: 10, content: `** **\n${page.description}` },
+          ],
+          accessory: { type: 11, media: { url: `${SITE_URL}/icon-512.png` } },
+        },
+        { type: 14, divider: true, spacing: 2 },
+        { type: 12, items: [{ media: { url: `${SITE_URL}/og.jpg` } }] },
+        { type: 14, divider: true, spacing: 1 },
+        {
+          type: 1,
+          components: [
+            button("Otwórz mapę", `${SITE_URL}/`),
+            button("GitHub", "https://github.com/unisic/unimaps"),
+            button("Discord", "https://discord.gg/U2Eyw6xQBz"),
+          ],
+        },
+      ],
+    },
+  }).replace(/</g, "\\u003c");
+  return [
+    `<meta property="og:type" content="website">`,
+    `<meta property="og:site_name" content="Unimaps">`,
+    `<meta property="og:title" content="${esc(page.title)}">`,
+    `<meta property="og:description" content="${esc(page.description)}">`,
+    `<meta property="og:url" content="${url}">`,
+    `<meta property="og:image" content="${SITE_URL}/og.jpg">`,
+    `<meta name="twitter:card" content="summary_large_image">`,
+    `<script id="discord:component-embed" type="application/json">${embed}</script>`,
+  ];
+}
+
+export function head(page: Page): string {
   return [
     `<meta charset="utf-8">`,
     // not black-translucent: iOS 26 standalone then sizes the web view one status bar short and leaves a
@@ -60,5 +113,6 @@ export function head(page: { title: string; description: string }): string {
     `<link rel="dns-prefetch" href="https://tiles.openfreemap.org">`,
     `<link rel="preconnect" href="https://tile.openstreetmap.org" crossorigin="">`,
     `<link rel="dns-prefetch" href="https://tile.openstreetmap.org">`,
+    ...(page.path === undefined ? [] : share(page, SITE_URL + page.path)),
   ].join("\n    ");
 }
