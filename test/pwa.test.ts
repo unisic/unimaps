@@ -173,6 +173,7 @@ describe("PWA Specification and Assets Verification", () => {
       assert.equal(await (await sw.dispatch("/brygady", "navigate"))!.text(), "brygady");
       assert.equal(await (await sw.dispatch("/?stop=1", "navigate"))!.text(), "map");
       assert.equal(await (await sw.dispatch("/other", "navigate"))!.text(), "map");
+      assert.equal(sw.pendingTimers(), 0, "a failed network releases the navigation timer");
     });
 
     it("a navigation the network does not answer in time gets that path's cached copy, online answers clear their timer", async () => {

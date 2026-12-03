@@ -159,8 +159,7 @@ self.addEventListener("fetch", (event) => {
           timer = setTimeout(resolve, NAV_TIMEOUT_MS, null);
         });
         try {
-          const resp = await Promise.race([net, slow]);
-          clearTimeout(timer);
+          const resp = await Promise.race([net, slow]).finally(() => clearTimeout(timer));
           if (resp) return fromNet(resp);
           // only this path's own copy beats a slow network: the map shell must not stand in for /status or the 404 page
           const hit = await cache.match(url.pathname);
