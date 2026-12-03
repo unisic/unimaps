@@ -11,6 +11,8 @@ import {
   stopClock,
   stopDelay,
   stopVisitIndex,
+  tripHeaderDelay,
+  tripMark,
 } from "../lib/client/format";
 import type { TripTime, TripView } from "../lib/client/types";
 
@@ -104,13 +106,64 @@ describe("midnight in both directions", () => {
     assert.equal(countdown(24 * H + 600, 300), "5 min");
     assert.equal(minsToLeave(24 * H + 600, 300), 5);
   });
-  it("a 00:10 to 00:40 course opened at 23:55 has not started", () => {
-    const times = [{ departure_time: "00:10" }, { departure_time: "00:40" }];
-    assert.deepEqual(clockActiveStop(times, 23 * H + 55 * 60, false), { index: 0, isAtStop: true, progress: 0 });
+  it("a stop 12 to 24 h ahead prints its clock, not 'teraz' (22:00 seen at 08:00)", () => {
+    assert.equal(countdown(22 * H, 8 * H), "22:00");
+    assert.equal(countdown(22 * H, 22 * H + 120), "teraz");
+    assert.equal(minsToLeave(22 * H, 8 * H), null);
   });
-  it("a course seen within 12 h of its middle after it ended is over", () => {
-    const times = [{ departure_time: "08:00" }, { departure_time: "09:00" }];
-    assert.deepEqual(clockActiveStop(times, 20 * H, false), { index: 1, isAtStop: true, progress: 1 });
+});
+
+describe("clockActiveStop across midnight", () => {
+  const notStarted = { index: 0, isAtStop: true, progress: 0 };
+  const over = { index: 1, isAtStop: true, progress: 1 };
+  const course = (a: string, b: string) => [{ departure_time: a }, { departure_time: b }];
+  it("reads a course on the day of 'now' when no day's shift brings it near", () => {
+    assert.deepEqual(clockActiveStop(course("22:00", "23:00"), 6 * H, false), notStarted);
+    assert.deepEqual(clockActiveStop(course("05:00", "06:00"), 20 * H, false), over);
+  });
+  it("shifts a day when that puts 'now' next to the course", () => {
+    assert.deepEqual(clockActiveStop(course("00:10", "00:40"), 23 * H + 55 * 60, false), notStarted);
+    assert.deepEqual(clockActiveStop(course("23:00", "23:40"), 600, false), over);
+  });
+  it("a course across midnight is under way on both sides of it", () => {
+    const times = course("23:50", "00:20");
+    assert.deepEqual(clockActiveStop(times, 23 * H + 55 * 60, false), { index: 1, isAtStop: false, progress: 1 / 6 });
+    assert.deepEqual(clockActiveStop(times, 300, false), { index: 1, isAtStop: false, progress: 0.5 });
+  });
+});
+
+describe("tripHeaderDelay", () => {
+  it("delay_src unknown: withheld, the stop's estimate does not come back", () => {
+    assert.equal(tripHeaderDelay({ delay: null, delay_src: "unknown" }, 300, false, false), null);
+  });
+  it("gps and gps-held: the vehicle's delay", () => {
+    assert.equal(tripHeaderDelay({ delay: 120, delay_src: "gps" }, 300, false, false), 120);
+    assert.equal(tripHeaderDelay({ delay: 120, delay_src: "gps-held" }, 300, false, false), 120);
+  });
+  it("no delay_src: the vehicle's, else the estimate", () => {
+    assert.equal(tripHeaderDelay({ delay: 120 }, 300, false, false), 120);
+    assert.equal(tripHeaderDelay({ delay: null }, 300, false, false), 300);
+    assert.equal(tripHeaderDelay(null, undefined, false, false), null);
+  });
+  it("not started or cancelled: none", () => {
+    assert.equal(tripHeaderDelay({ delay: 120 }, 300, true, false), null);
+    assert.equal(tripHeaderDelay({ delay: 120, delay_src: "gps" }, 300, false, true), null);
+  });
+});
+
+describe("tripMark", () => {
+  it("a cancelled course wins over any live state", () => {
+    assert.equal(tripMark(true, {}, true, false), "canceled");
+    assert.equal(tripMark(true, null, false, true), "canceled");
+  });
+  it("a timetable-placed metro is no live fix", () => {
+    assert.equal(tripMark(false, { scheduled: true }, true, false), "timetable");
+    assert.equal(tripMark(undefined, { not_started: true }, true, false), "waiting");
+    assert.equal(tripMark(undefined, {}, true, false), "live");
+  });
+  it("without coordinates: forecast or plan", () => {
+    assert.equal(tripMark(undefined, { scheduled: true }, false, true), "predicted");
+    assert.equal(tripMark(undefined, null, false, false), "plan");
   });
 });
 
