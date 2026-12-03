@@ -13,11 +13,31 @@ export function isWarming(err: unknown): boolean {
   return err instanceof HttpError && err.status === 503;
 }
 
-/** A caller without its own signal gets a timeout: a hung socket must not wedge an swr poll chain. */
+/** a cold /api/status sweep takes up to ~45 s (MapApp, StatusApp) */
+const STATUS_TIMEOUT_MS = 60_000;
+
+/**
+ * Every request gets a deadline, a caller's own signal included: a hung socket must not wedge an swr poll chain
+ * or keep a caller's controller set forever. No AbortSignal.any: Safari < 17.4.
+ */
 export async function fetchJSON<T>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(url, init?.signal ? init : { ...init, signal: AbortSignal.timeout(LIVE_FETCH_TIMEOUT_MS) });
-  if (!r.ok) throw new HttpError(r.status, url);
-  return (await r.json()) as T;
+  const ctrl = new AbortController();
+  const caller = init?.signal;
+  const onAbort = (): void => ctrl.abort(caller?.reason);
+  if (caller?.aborted) onAbort();
+  else caller?.addEventListener("abort", onAbort, { once: true });
+  const deadline = setTimeout(
+    () => ctrl.abort(new DOMException("signal timed out", "TimeoutError")),
+    url.startsWith("/api/status") ? STATUS_TIMEOUT_MS : LIVE_FETCH_TIMEOUT_MS,
+  );
+  try {
+    const r = await fetch(url, { ...init, signal: ctrl.signal });
+    if (!r.ok) throw new HttpError(r.status, url);
+    return (await r.json()) as T;
+  } finally {
+    clearTimeout(deadline);
+    caller?.removeEventListener("abort", onAbort);
+  }
 }
 
 /**
@@ -286,7 +306,7 @@ export function walkRoute(a: LatLng, b: LatLng): Promise<LatLng[] | null> {
   const hit = walkCache.get(key);
   if (hit) return hit;
   const p = (async (): Promise<LatLng[] | null> => {
-    const now = Date.now();
+    const now = performance.now();
     const wait = Math.max(0, footNextAt - now);
     footNextAt = Math.max(footNextAt, now) + 1_000;
     if (wait) await new Promise((r) => setTimeout(r, wait));
