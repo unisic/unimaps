@@ -5,7 +5,7 @@
   import { preload } from "@/lib/client/swr.svelte";
   import Icon from "@/components/Icon.svelte";
   import { GpsFixIcon } from "@/components/icon-paths";
-  import { CITY, cityAt, cityUrl, isPageCity, loadCity, PAGE_CITIES, resolveCity, saveCity, setPageCity, type City } from "@/lib/client/city";
+  import { CITY, cityAt, cityUrl, dropHiddenLink, isPageCity, loadCity, PAGE_CITIES, resolveCity, saveCity, setPageCity, type City } from "@/lib/client/city";
 
   /** The first vehicles request leaves with the city choice, alongside MapApp's chunk (Leaflet + MapLibre), not after
    *  it; useVehicles takes the request over. A failure is the poll's to report then. */
@@ -16,7 +16,11 @@
   /* read once per page load: switching city navigates */
   let choice = $state<City | "pick">(
     (() => {
-      const c = resolveCity(window.location.search, loadCity()) ?? "pick";
+      const { search, pathname, hash } = window.location;
+      // a hidden city's map view or ids would open on the page city: gone from the URL before MapApp reads it
+      const clean = dropHiddenLink(search);
+      if (clean !== search) window.history.replaceState(window.history.state, "", pathname + clean + hash);
+      const c = resolveCity(search, loadCity()) ?? "pick";
       if (c !== "pick") {
         setPageCity(c);
         warm(c);

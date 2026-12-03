@@ -3,7 +3,17 @@ import { afterEach, describe, it } from "node:test";
 
 import { tripAlertKey } from "../lib/client/alerts";
 import { getTrip, HttpError, isWarming, tripWarming } from "../lib/client/api";
-import { CITY, cityAt, cityOfId, cityToOffer, cityUrl, resolveCity, withCity } from "../lib/client/city";
+import {
+  CITY,
+  cityAt,
+  cityOfId,
+  cityToOffer,
+  cityUrl,
+  dropHiddenLink,
+  namesHiddenCity,
+  resolveCity,
+  withCity,
+} from "../lib/client/city";
 import { fleetMarkers, PILL_MIN_ZOOM } from "../lib/client/fleetMarkers";
 import { arrivedSecs, BRAND_GZM, BRAND_KB, BRAND_MZK, isMzk, operatorColor } from "../lib/client/format";
 import { loadDay } from "../lib/client/timetable";
@@ -96,8 +106,45 @@ describe("city resolution", () => {
     assert.equal(resolveCity("?exec=krakow%3A1_2", null), null);
     assert.equal(resolveCity("?trip=krakow%3Aabc", "ks"), null);
     assert.equal(resolveCity("?trip=krakow%3Aabc&map=50.06,19.94,13", null), null);
-    // a page city's id still wins over a hidden one's
-    assert.equal(resolveCity("?stop=warsaw%3Aabc&trip=gzm%3Ax", null), "gzm");
+    // a hidden city's id beats a page city's: the whole link is dropped
+    assert.equal(resolveCity("?stop=warsaw%3Aabc&trip=gzm%3Ax", null), null);
+    assert.equal(resolveCity("?city=gzm&trip=krakow%3Aabc", "rybnik"), "rybnik");
+  });
+
+  it("puts the hidden rule before the rail rule", () => {
+    // a ks: id beside a hidden city's id: the picker, not the rail rule's GZM
+    assert.equal(resolveCity("?trip=ks%3Ax&stop=krakow%3Ay", null), null);
+    assert.equal(resolveCity("?trip=ks%3Ax&stop=krakow%3Ay", "rybnik"), "rybnik");
+    // ?city=<hidden> beside a ks: id: the same
+    assert.equal(resolveCity("?city=krakow&stop=ks%3A1", null), null);
+    assert.equal(resolveCity("?city=krakow&stop=ks%3A1", "bb"), "bb");
+  });
+
+  it("tells a URL that names a hidden city, by ?city= or an id prefix", () => {
+    assert.equal(namesHiddenCity("?map=50.06140,19.93660,13&city=krakow"), true);
+    assert.equal(namesHiddenCity("?exec=krakow%3A1_25"), true);
+    assert.equal(namesHiddenCity("?trip=krakow%3Aabc&city=gzm"), true);
+    assert.equal(namesHiddenCity("?stop=warsaw%3Aabc"), true);
+    assert.equal(namesHiddenCity("?city=ks&map=50.25,19.02,13"), false);
+    assert.equal(namesHiddenCity("?trip=ks%3Aabc&stop=ks%3A1"), false);
+    assert.equal(namesHiddenCity("?city=rybnik&trip=rybnik%3Aabc"), false);
+    assert.equal(namesHiddenCity("?stop=1234&map=49.82,19.04,15"), false);
+    assert.equal(namesHiddenCity("?city=nowhere"), false);
+    assert.equal(namesHiddenCity(""), false);
+  });
+
+  it("drops a hidden city's link from the URL, so neither its map view nor its ids reach the map", () => {
+    assert.equal(dropHiddenLink("?map=50.06140,19.93660,13&city=krakow"), "");
+    assert.equal(dropHiddenLink("?exec=krakow%3A1_25&city=gzm"), "");
+    assert.equal(dropHiddenLink("?trip=krakow%3Aabc&utm_source=x"), "?utm_source=x");
+    assert.deepEqual(parseUrlState(dropHiddenLink("?map=50.06140,19.93660,13&city=krakow&lines=1")), EMPTY_URL_STATE);
+    // rail and page links stay as they are
+    assert.equal(dropHiddenLink("?city=ks&map=50.25,19.02,13"), "?city=ks&map=50.25,19.02,13");
+    assert.equal(dropHiddenLink("?trip=ks%3Aabc"), "?trip=ks%3Aabc");
+    assert.equal(dropHiddenLink("?map=50.1,18.54,13&city=rybnik"), "?map=50.1,18.54,13&city=rybnik");
+    assert.equal(dropHiddenLink("?stop=1234"), "?stop=1234");
+    assert.equal(resolveCity("?city=ks&map=50.25,19.02,13", null), "gzm");
+    assert.equal(resolveCity("?trip=ks%3Aabc", "bb"), "bb");
   });
 
   it("opens a rail network on the stored city, else GZM, and a stored rail network never beats a BB link", () => {
