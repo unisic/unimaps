@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { buildSearch, parseUrlState } from "../lib/client/urlState";
+import { buildSearch, historyStep, parseUrlState } from "../lib/client/urlState";
 
 describe("parseUrlState", () => {
   it("reads stop/exec/trip/map", () => {
@@ -49,5 +49,92 @@ describe("buildSearch", () => {
     assert.match(buildSearch({ stop: null, exec: "e", trip: "t", map: null }), /exec=e/);
     assert.doesNotMatch(buildSearch({ stop: null, exec: "e", trip: "t", map: null }), /trip=/);
     assert.equal(buildSearch({ stop: null, exec: null, trip: null, map: null }), "");
+  });
+});
+
+/** Runs MapApp's sync over a sequence of sheet depths, carrying the counters; returns each step's action. */
+function run(
+  steps: { depth: number; overlays?: number; fromPop?: boolean; landing?: boolean; searchChanged?: boolean }[],
+): { actions: string[]; pushed: number } {
+  let prevDepth = 0;
+  let prevOverlays = 0;
+  let pushed = 0;
+  let base = 0;
+  const actions: string[] = [];
+  for (const st of steps) {
+    const overlays = st.overlays ?? 0;
+    const r = historyStep({
+      prevDepth,
+      depth: st.depth,
+      pushed,
+      base,
+      overlays,
+      prevOverlays,
+      fromPop: st.fromPop ?? false,
+      landing: st.landing ?? false,
+      searchChanged: st.searchChanged ?? true,
+    });
+    actions.push(r.action === "back" ? `back${r.steps}` : r.action);
+    ({ pushed, base } = r);
+    prevDepth = st.depth;
+    prevOverlays = overlays;
+  }
+  return { actions, pushed };
+}
+
+describe("historyStep", () => {
+  it("stop (or journey), trip over it, close the trip, close the stop: one entry each, unwound one by one", () => {
+    assert.deepEqual(run([{ depth: 1 }, { depth: 2 }, { depth: 1 }, { depth: 0 }]), {
+      actions: ["push", "push", "back1", "back1"],
+      pushed: 0,
+    });
+  });
+
+  it("a trip opened from the map is one entry: closing it goes back once", () => {
+    assert.deepEqual(run([{ depth: 2 }, { depth: 0 }]), { actions: ["push", "back1"], pushed: 0 });
+  });
+
+  it("a trip replaced by a stop (or nearby, line, address) hands its entry over instead of going back", () => {
+    assert.deepEqual(run([{ depth: 2 }, { depth: 1 }]), { actions: ["push", "replace"], pushed: 1 });
+    assert.deepEqual(run([{ depth: 2 }, { depth: 1, overlays: 1 }]).actions, ["push", "replace"]);
+  });
+
+  it("a same-URL overlay pushes and unwinds", () => {
+    assert.deepEqual(run([{ depth: 1 }, { depth: 2, overlays: 1, searchChanged: false }, { depth: 1, searchChanged: false }]), {
+      actions: ["push", "push", "back1"],
+      pushed: 1,
+    });
+  });
+
+  it("landing on a deep link replaces the URL and pushes nothing, even when the search is not canonical", () => {
+    assert.deepEqual(run([{ depth: 1, landing: true }]), { actions: ["replace"], pushed: 0 });
+    assert.deepEqual(run([{ depth: 2, landing: true, searchChanged: false }]), { actions: ["none"], pushed: 0 });
+    // a landed trip replaced by a stop: the stop keeps the landing entry
+    assert.deepEqual(run([{ depth: 2, landing: true }, { depth: 1 }]), { actions: ["replace", "replace"], pushed: 0 });
+  });
+
+  it("a trip opened over a landed stop unwinds to it: the stop keeps the entry the page was entered with", () => {
+    assert.deepEqual(run([{ depth: 1, landing: true }, { depth: 2 }, { depth: 1 }]), {
+      actions: ["replace", "push", "back1"],
+      pushed: 0,
+    });
+  });
+
+  it("after the landed sheet closes, a trip replaced by a stop hands its entry over again", () => {
+    assert.deepEqual(run([{ depth: 1, landing: true }, { depth: 0 }, { depth: 2 }, { depth: 1 }]).actions, [
+      "replace",
+      "replace",
+      "push",
+      "replace",
+    ]);
+  });
+
+  it("a sheet opened before the deep link hydrated is a user open: it pushes", () => {
+    // MapApp skips the sync at depth 0 until hydration; the user's trip is the first step it sees
+    assert.deepEqual(run([{ depth: 2 }, { depth: 0 }]), { actions: ["push", "back1"], pushed: 0 });
+  });
+
+  it("popstate closes never push or go back", () => {
+    assert.deepEqual(run([{ depth: 1 }, { depth: 0, fromPop: true }]).actions, ["push", "replace"]);
   });
 });
