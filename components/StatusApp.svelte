@@ -10,20 +10,26 @@
   import {
     LEVEL_FILL,
     LEVEL_WORD,
-    addDays,
-    causeText,
+    affectedText,
+    bannerLive,
+    bannerOf,
+    bannerOk,
+    barDay,
+    causeLine,
+    cityLevel,
+    dayIncidentLines,
     daysFor,
     fmtDay,
     fmtDuration,
     fmtPct,
     fmtTime,
-    fmtWhen,
-    isDay,
+    incidentsOn,
     levelOf,
-    uptimeOf,
+    refreshDue,
     warsawDay,
+    windowPct,
   } from "@/lib/client/statusDays";
-  import type { CityStatus, Incident, Level, StatusBody } from "@/lib/shared/status";
+  import type { Incident, Level, StatusBody } from "@/lib/shared/status";
 
   // the server samples once a minute and answers an unchanged body with a 304 (its ETag)
   const REFRESH_MS = 60_000;
@@ -64,8 +70,7 @@
 
   onMount(() => {
     void load();
-    // half a period: a tab back from hiding catches up at once, and the next tick does not ask again right after
-    const due = () => !document.hidden && Date.now() - tried >= REFRESH_MS / 2;
+    const due = () => refreshDue(document.hidden, Date.now(), tried, REFRESH_MS);
     const timer = setInterval(() => {
       if (due()) void load();
     }, REFRESH_MS);
@@ -88,7 +93,7 @@
     ["d90", "90 dni"],
   ] as const;
 
-  const from = $derived(data && isDay(data.days_from) ? data.days_from : null);
+  const today = $derived(data ? warsawDay(data.checked_at) : "");
   const incidents = $derived(data?.incidents ?? []);
   // the aggregator reads as what it gives: a city's vehicle positions
   const sourceLabel = (name: string) => (name === "zbiorkom" ? "Pozycje pojazdów" : name);
@@ -101,52 +106,16 @@
   const where = (i: Incident) =>
     [cityNames.get(i.city) ?? i.city, sourceNames.get(i.source)].filter(Boolean).join(", ");
 
-  /** The uptime of the window the strip shows: the server's for 30 and 90 days; it has no 60-day window, so that one
-   *  is summed from the bars shown, by the same rule. */
-  function shownPct(c: CityStatus): number | null {
-    if (n === 30) return c.uptime?.d30 ?? null;
-    if (n === 90) return c.uptime?.d90 ?? null;
-    return uptimeOf((c.days ?? []).slice(-n));
-  }
-
-  /** a day bar's incidents: those of the region (or the one source) that were open at some time that Warsaw day */
+  /** a day bar's incidents: the region's (each after its source), or the one source's */
   function dayIncidents(day: string, city: string, source?: string): string[] {
-    if (!data) return [];
-    const at = data.checked_at;
-    const hit = incidents.filter(
-      (i) =>
-        i.city === city &&
-        (source == null || i.source === source) &&
-        warsawDay(i.start) <= day &&
-        day <= warsawDay(i.end ?? at),
+    const hit = incidentsOn(incidents, day, data?.checked_at ?? 0).filter(
+      (i) => i.city === city && (source == null || i.source === source),
     );
-    const lines = hit.slice(0, 3).map((i) => {
-      const why = causeText(i.cause);
-      return source == null ? `${sourceNames.get(i.source) ?? "Źródło"}: ${why}` : why[0].toUpperCase() + why.slice(1);
-    });
-    if (hit.length > 3) lines.push(`i jeszcze ${hit.length - 3}`);
-    return lines;
+    return dayIncidentLines(hit, source == null ? (i) => sourceNames.get(i.source) ?? "Źródło" : undefined);
   }
 
-  const bad = (c: CityStatus) => ["down", "degraded"].includes(levelOf(c.level));
-  /** the regions with trouble, outages first */
-  const affected = $derived(
-    ["down", "degraded"].flatMap((l) => data?.cities.filter((c) => levelOf(c.level) === l) ?? []),
-  );
-  const worst = $derived.by((): Level => {
-    const levels = data?.cities.map((c) => levelOf(c.level)) ?? [];
-    if (affected.length) return levelOf(affected[0].level);
-    return levels.length && levels.every((l) => l === "nodata") ? "nodata" : "up";
-  });
-
-  function affectedText(c: CityStatus, at: number): string {
-    // the aggregator stays unnamed: a city's main source reads as the city's own data
-    const names = c.sources.filter((s) => levelOf(s.level) === "down" && s.name !== "zbiorkom").map((s) => s.name);
-    const inc = c.incident;
-    const lasted = inc && (incidents.find((i) => i.id === inc.id)?.down_sec ?? at - inc.since);
-    const since = inc ? ` od ${fmtWhen(inc.since, at)}, ${fmtDuration(lasted || 0)}` : "";
-    return `${c.name}${names.length ? ` (${names.join(", ")})` : ""}${since}`;
-  }
+  const banner = $derived(bannerOf(data?.cities ?? []));
+  const live = $derived(bannerLive(data?.cities ?? []));
 </script>
 
 <svelte:window bind:innerWidth={viewport} />
@@ -183,22 +152,20 @@
       {@const at = data.checked_at}
       <div class="mt-6">
         <div class="flex items-start gap-2.5">
-          <span class="mt-[7px] size-2.5 shrink-0 rounded-full {LEVEL_FILL[worst]}" aria-hidden="true"></span>
-          <div class="min-w-0 text-[14.5px] leading-6" role="status" aria-live="polite">
-            {#each affected as c (c.city)}
+          <span class="mt-[7px] size-2.5 shrink-0 rounded-full {LEVEL_FILL[banner.level]}" aria-hidden="true"></span>
+          <!-- the visible lines carry a duration that grows every minute; the live text below only the state -->
+          <div class="min-w-0 text-[14.5px] leading-6">
+            {#each banner.affected as c (c.city)}
               <p class="[overflow-wrap:anywhere]">
-                <span class="font-medium text-danger">{LEVEL_WORD[levelOf(c.level)]}:</span>
+                <span class="font-medium text-danger">{LEVEL_WORD[cityLevel(c)]}:</span>
                 {affectedText(c, at)}
               </p>
             {:else}
-              {#if worst === "nodata"}
-                <p class="font-medium text-text-mute">Brak danych o stanie źródeł</p>
-              {:else}
-                <p class="font-medium text-good">
-                  {data.cities.some((c) => levelOf(c.level) === "nodata") ? "Brak awarii" : "Wszystkie źródła działają"}
-                </p>
-              {/if}
+              <p class="font-medium {banner.level === 'nodata' ? 'text-text-mute' : 'text-good'}">
+                {bannerOk(data.cities)}
+              </p>
             {/each}
+            <p class="sr-only" aria-live="polite">{live}</p>
           </div>
         </div>
         <p class="mt-1 pl-5 text-[13px] leading-5 tabular-nums text-text-mute">
@@ -210,7 +177,7 @@
 
       <ul class="mt-6 divide-y divide-hairline border-y border-hairline">
         {#each data.cities as c (c.city)}
-          {@const level = levelOf(c.level)}
+          {@const level = cityLevel(c)}
           {@const open = !!expanded[c.city]}
           <li class="py-4">
             <div class="flex items-start justify-between gap-3">
@@ -219,26 +186,26 @@
                   href={c.city === "bb" ? "/" : `/?city=${c.city}`}
                   class="text-[15px] font-medium leading-6 [overflow-wrap:anywhere] hover:underline">{c.name}</a
                 >
-                <p class="text-[13px] leading-5 {bad(c) ? 'text-danger' : 'text-text-mute'}">
+                <p class="text-[13px] leading-5 {level === 'down' || level === 'degraded' ? 'text-danger' : 'text-text-mute'}">
                   {LEVEL_WORD[level].toLowerCase()}
                 </p>
               </div>
               <p class="shrink-0 text-[13px] leading-6 tabular-nums text-text-mute">
-                {n} dni: <span class="font-medium text-text">{fmtPct(shownPct(c))}</span>
+                {n} dni: <span class="font-medium text-text">{fmtPct(windowPct(c, n))}</span>
               </p>
             </div>
-            {#if from && c.days?.length}
+            {#if c.days?.length}
               <div class="mt-3">
                 <UptimeStrip
                   days={c.days}
                   {n}
-                  {from}
+                  {today}
                   label="{c.name}, ostatnie {n} dni"
                   extra={(day) => dayIncidents(day, c.city)}
                 />
               </div>
               <div class="mt-1 flex justify-between text-[12px] leading-4.5 text-text-faint" aria-hidden="true">
-                <span>{fmtDay(addDays(from, c.days.length - Math.min(n, c.days.length)))}</span>
+                <span>{fmtDay(barDay(today, Math.min(n, c.days.length), 0))}</span>
                 <span>dziś</span>
               </div>
             {/if}
@@ -275,20 +242,20 @@
                         <div class="min-w-0">
                           <p class="text-[14px] font-medium leading-5 [overflow-wrap:anywhere]">{sourceLabel(s.name)}</p>
                           <p class="text-[13px] leading-5 {sl === 'down' ? 'text-danger' : 'text-text-mute'}">
-                            {sl === "down" ? causeText(s.cause) : LEVEL_WORD[sl].toLowerCase()}
+                            {sl === "down" ? causeLine(s.cause, s.blame, c.city) : LEVEL_WORD[sl].toLowerCase()}
                           </p>
                         </div>
                         <p class="shrink-0 text-[13px] leading-5 tabular-nums text-text-mute">
-                          30 dni: <span class="text-text">{fmtPct(s.uptime?.d30)}</span>
+                          {n} dni: <span class="text-text">{fmtPct(windowPct(s, n))}</span>
                         </p>
                       </div>
-                      {#if from && s.days?.length}
+                      {#if s.days?.length}
                         <div class="mt-2">
                           <UptimeStrip
                             thin
                             days={s.days}
                             {n}
-                            {from}
+                            {today}
                             label="{c.name}, {sourceLabel(s.name)}, ostatnie {n} dni"
                             extra={(day) => dayIncidents(day, c.city, s.id)}
                           />
