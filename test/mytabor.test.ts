@@ -7,31 +7,30 @@ import { checkList, checkRoutes, lineOrganisers, mytaborIndex, mytaborJson, type
 
 const items = checkList(JSON.parse(fs.readFileSync("test/fixtures/mytabor-vehicleslist.json", "utf8")));
 
-test("mytabor: KMR is the default agency, MZK and BKM are JASTRZEBIE owned by MZK and BKM, GZM's ZTM is dropped", () => {
+test("mytabor: KMR is default, MZK is JASTRZEBIE, BKM is ZORY, GZM's ZTM is dropped", () => {
   assert.deepEqual(mytaborIndex(items), {
     "rybnik:10": { model: "Solaris Urbino 12 hybrid", year: 2023, ac: true, carrier: "Komunikacja Miejska Rybnik", org: "default" },
     "rybnik:11": { model: "Solaris Urbino 12 hybrid", ac: true, org: "default" },
     "rybnik:12": { model: "Solaris Urbino 12 hybrid", year: 2023, ac: true, carrier: "Komunikacja Miejska Rybnik", org: "default" },
-    "rybnik:JASTRZEBIE_1": { model: "Solaris Urbino 12 electric", year: 2026, ac: true, carrier: "Kłosok Żory", org: "BKM" },
-    // BKM 10 never shadows KMR 10
-    "rybnik:JASTRZEBIE_10": { model: "Solaris Urbino 12 electric", year: 2026, ac: true, carrier: "Kłosok Żory", org: "BKM" },
     "rybnik:JASTRZEBIE_103": { model: "Solaris Urbino 12 electric", year: 2026, ac: true, carrier: "MKA Jastrzębie-Zdrój", org: "JASTRZEBIE" },
     "rybnik:JASTRZEBIE_2159": { model: "SOR NB12", year: 2016, ac: true, carrier: "Kłosok Żory", org: "JASTRZEBIE" },
+    "rybnik:ZORY_1": { model: "Solaris Urbino 12 electric", year: 2026, ac: true, carrier: "Kłosok Żory", org: "ZORY" },
+    // BKM 10 never shadows KMR 10
+    "rybnik:ZORY_10": { model: "Solaris Urbino 12 electric", year: 2026, ac: true, carrier: "Kłosok Żory", org: "ZORY" },
   });
 });
 
-test("mytabor: an MZK number wins over the same BKM number in either order", () => {
+test("mytabor: MZK and BKM vehicles with the same fleet number stay separate under JASTRZEBIE and ZORY", () => {
   const mzk = { fleetNumber: "7", feedId: "MZK", operator: "A", productionYear: 2020, model: "X", airConditioning: true };
   const bkm = { ...mzk, feedId: "BKM", operator: "B" };
-  assert.equal(mytaborIndex([bkm, mzk])["rybnik:JASTRZEBIE_7"].carrier, "A");
-  assert.equal(mytaborIndex([mzk, bkm])["rybnik:JASTRZEBIE_7"].carrier, "A");
+  const idx = mytaborIndex([bkm, mzk]);
+  assert.equal(idx["rybnik:JASTRZEBIE_7"].carrier, "A");
+  assert.equal(idx["rybnik:ZORY_7"].carrier, "B");
 });
 
-test("mytabor: an MZK number with no data still keeps BKM's data off it", () => {
-  const mzk = { fleetNumber: "7", feedId: "MZK", operator: null, productionYear: null, model: null, airConditioning: true };
-  const bkm = { ...mzk, feedId: "BKM", operator: "B", model: "X" };
-  assert.deepEqual(mytaborIndex([bkm, mzk]), {});
-  assert.deepEqual(mytaborIndex([mzk, bkm]), {});
+test("mytabor: a vehicle with neither model, year nor carrier is left out", () => {
+  const empty = { fleetNumber: "7", feedId: "MZK", operator: null, productionYear: null, model: null, airConditioning: true };
+  assert.deepEqual(mytaborIndex([empty]), {});
 });
 
 test("mytabor: a null number or feed is skipped, an inherited property is no feed", () => {
@@ -45,6 +44,7 @@ test("mytabor: the file is sorted, one vehicle per line, and parses back", () =>
   assert.equal(body, mytaborJson(mytaborIndex([...items].reverse())));
   assert.match(body, /^"rybnik:10":\{"ac":true,"carrier":"Komunikacja Miejska Rybnik","model":"Solaris Urbino 12 hybrid","org":"default","year":2023\},$/m);
   assert.equal(JSON.parse(body).vehicles["rybnik:JASTRZEBIE_103"].year, 2026);
+  assert.equal(JSON.parse(body).vehicles["rybnik:ZORY_1"].org, "ZORY");
 });
 
 test("mytabor: an answer of another shape fails", () => {
@@ -67,7 +67,7 @@ const routes: MytaborRoute[] = [
 ];
 
 test("mytabor: a line's organiser is scoped to its agency's feeds, the gmina's own feed deciding J-1", () => {
-  const want = { "rybnik:JASTRZEBIE:01": "BKM", "rybnik:JASTRZEBIE:J-1": "SWIERKLANY", "rybnik:JASTRZEBIE:L-1": "PAWLOWICE" };
+  const want = { "rybnik:JASTRZEBIE:J-1": "SWIERKLANY", "rybnik:JASTRZEBIE:L-1": "PAWLOWICE" };
   assert.deepEqual(lineOrganisers(routes), want);
   assert.deepEqual(Object.keys(lineOrganisers([...routes].reverse())), Object.keys(want));
   assert.deepEqual(lineOrganisers([...routes].reverse()), want);

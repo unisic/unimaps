@@ -284,7 +284,7 @@
     "agencies": {
       "default": { "name": "KM Rybnik", "color": "#205fa6", "logo": "/km-rybnik-logo.svg", "feed": true },
       "JASTRZEBIE": { "name": "MZK Jastrzębie-Zdrój", "color": "#108745", "logo": "/mzk-jastrzebie-logo.svg", "feed": true },
-      "BKM": { "name": "BKM Żory", "color": "#d7261f", "logo": "/bkm-zory-logo.svg" },
+      "ZORY": { "name": "BKM Żory", "color": "#d7261f", "logo": "/bkm-zory-logo.svg", "feed": true },
       "PAWLOWICE": { "name": "Komunikacja gminna Pawłowice", "color": "#007db5", "logo": "/pawlowice-logo.svg" },
       "SWIERKLANY": { "name": "Komunikacja gminna Świerklany", "color": "#7c7a0a", "logo": "/swierklany-logo.svg" }
     },
