@@ -323,6 +323,7 @@
   const lifeAc = new AbortController();
   onDestroy(() => {
     lifeAc.abort();
+    cancelAnimationFrame(thumbRaf);
     for (const ac of dayAborts.values()) ac.abort();
     dayAborts.clear();
     dayLoads.clear();
