@@ -32,7 +32,8 @@
   }
 </script>
 
-<!-- the thumb slides to the checked segment (StopView's tab thumb); segments are flex-1, so one segment = the thumb's width -->
+<!-- the thumb slides to the checked segment (StopView's tab thumb); segments are flex-1, so one segment = the thumb's width;
+     a segment's ::after fills the track's 4 px padding above and below: a 40 px hit area -->
 <div class="relative flex rounded-full bg-tint/5 p-1" role="radiogroup" aria-label={label}>
   {#if at >= 0}
     <span
@@ -53,9 +54,9 @@
       title={o.title}
       onclick={() => onChange(o.id)}
       onkeydown={(e) => onKeyDown(e, idx)}
-      class="tap relative inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-1.5 text-[12.5px] font-medium {on
-        ? 'text-text'
-        : 'text-text-mute hover:text-text'}"
+      class="tap relative inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-1.5 text-[12.5px] after:absolute after:inset-x-0 after:-inset-y-1 {on
+        ? 'font-semibold text-text'
+        : 'font-medium text-text-mute hover:text-text'}"
     >
       {@render lead?.(o.id)}
       <span class="truncate">{o.label}</span>

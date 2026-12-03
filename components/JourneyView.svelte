@@ -1,9 +1,9 @@
 <script module lang="ts">
+  import { CHIP_OFF, CHIP_ON } from "@/components/ui";
   import type { ConnectionLeg } from "@/lib/client/types";
 
-  const TAB = "tap inline-flex h-9 shrink-0 items-center gap-2 rounded-full text-[13px] font-medium";
-  const tabTone = (on: boolean) =>
-    on ? "bg-primary-dim text-primary" : "bg-tint/6 text-text-mute hover:bg-tint/10 hover:text-text";
+  const TAB = "tap inline-flex h-10 shrink-0 items-center gap-2 rounded-full text-[13px] font-medium";
+  const tabTone = (on: boolean) => (on ? CHIP_ON : CHIP_OFF);
 
   /** a timeline row; the columns (time, rail, text) line up with TripView's */
   const ROW = "flex w-full items-stretch gap-3 rounded-xl text-left transition-colors enabled:hover:bg-tint/5 enabled:active:bg-tint/8";
@@ -172,8 +172,11 @@
   /* the bus on the leg's trip, else the one still finishing the brigade's previous trip */
   const buses = $derived(legs.map((l, i) => ridden[i] ?? (served.has(i) ? null : legBus(l, itinerary.date, vix))));
   const clock = useNow();
+  /* the other legs' text all in the faint token, which holds 4.5:1 where opacity did not; line colours stay */
   const dimmed = (...legIdx: number[]) =>
-    selectedLegIdx !== null && !legIdx.includes(selectedLegIdx) ? "opacity-50" : "";
+    selectedLegIdx !== null && !legIdx.includes(selectedLegIdx)
+      ? "[--color-text:var(--color-text-faint)] [--color-text-mute:var(--color-text-faint)]"
+      : "";
 
 </script>
 
@@ -271,6 +274,7 @@
           now={clock.current}
           live={itinerary.date === todayISO()}
           dayLabel={itinerary.dayLabel}
+          strip={legs.length <= 1}
         />
       </div>
 
@@ -313,7 +317,7 @@
         {@const stops = leg.stops ?? []}
         {@const mids = stops.slice(1, -1)}
         {@const open = !!expandedLegs[lIdx]}
-        {@const fade = `transition-opacity duration-200 ${dimmed(lIdx)}`}
+        {@const fade = dimmed(lIdx)}
         {@const walk = leg.walkMins ?? 0}
         {@const prev = legs[lIdx - 1]}
         {@const gap = prev ? Math.max(1, Math.round((leg.departureSecs - prev.arrivalSecs) / 60)) : 0}
@@ -329,7 +333,7 @@
               <Icon icon={walk ? PersonSimpleWalkIcon : ArrowsLeftRightIcon} />
             </span>
           {/snippet}
-          <li class="transition-opacity duration-200 {dimmed(lIdx - 1, lIdx)}">
+          <li class={dimmed(lIdx - 1, lIdx)}>
             <div class="flex items-stretch gap-3">
               <span class="w-12 shrink-0"></span>
               {@render rail(join, join, undefined, bubble)}
