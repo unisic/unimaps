@@ -12,8 +12,6 @@
     onToggleStops: () => void;
     baseLayer: BaseLayerId;
     onBaseLayer: (id: BaseLayerId) => void;
-    /** opens the "Inne miasto" sheet (every city but BB and GZM) */
-    onOpenCity: () => void;
     // Search props
     stops: Stop[];
     /** the rail overlay's stations and trains, searched after the page's own */
@@ -56,13 +54,12 @@
     type IconDef,
   } from "@/components/icon-paths";
   import CityCard from "@/components/city/CityCard.svelte";
-  import OthersCard from "@/components/city/OthersCard.svelte";
   import TopBarSearch from "@/components/TopBarSearch.svelte";
   import { BASE_LAYERS } from "@/components/topbar";
   import Segmented from "@/components/ui/Segmented.svelte";
   import SwitchRow from "@/components/ui/SwitchRow.svelte";
   import { announcer, setAnnouncer } from "@/lib/client/announcer";
-  import { CITY, getPageCity, switchCity, withCity } from "@/lib/client/city";
+  import { CITY, getPageCity, PAGE_CITIES, switchCity, withCity } from "@/lib/client/city";
   import { isFleetCity } from "@/lib/client/fleet";
   import { IOS_INSTALL_HINT, install, promptInstall } from "@/lib/client/install";
   import { setSmoothMotion, smoothMotion } from "@/lib/client/smoothMotion";
@@ -75,7 +72,6 @@
     onToggleStops,
     baseLayer,
     onBaseLayer,
-    onOpenCity,
     stops,
     railStops,
     railVehicles,
@@ -117,34 +113,38 @@
 
   let menu = $state(false);
   let cityPick = $state(false);
-  const openCity = () => {
-    menu = false;
-    onOpenCity();
-  };
   const closeMenuOnDropdown = (isOpen: boolean) => {
     if (isOpen) menu = false;
   };
   let root = $state<HTMLDivElement>();
+  let menuBtn = $state<HTMLButtonElement>();
+  let menuEl = $state<HTMLDivElement>();
   const city = getPageCity();
   const bb = city === "bb";
 
-  /* close the menu on outside tap or Escape */
+  /* close the menu on outside tap or Escape; focus inside it goes back to the button instead of <body> */
   $effect(() => {
     if (!menu) return;
-    const onDown = (e: PointerEvent) => {
-      if (root && !root.contains(e.target as Node)) menu = false;
+    const close = () => {
+      const refocus = menuEl?.contains(document.activeElement);
+      menu = false;
+      if (refocus) menuBtn?.focus();
     };
+    const onDown = (e: PointerEvent) => {
+      if (root && !root.contains(e.target as Node)) close();
+    };
+    // capture phase: BottomSheet's window listener, registered first, would close the sheet under the menu too
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        menu = false;
-      }
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      close();
     };
     document.addEventListener("pointerdown", onDown);
-    window.addEventListener("keydown", onKey);
+    window.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("pointerdown", onDown);
-      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keydown", onKey, true);
     };
   });
 </script>
@@ -231,6 +231,7 @@
 
     <!-- Map settings button -->
     <button
+      bind:this={menuBtn}
       type="button"
       aria-label="Ustawienia mapy"
       aria-expanded={menu}
@@ -252,6 +253,7 @@
   {#if menu}
     <!-- 5rem = the bar above (top offset + height + gap) and safe-area margin below -->
     <div
+      bind:this={menuEl}
       class="surface kb-scroll mt-2 max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-5.5rem)] origin-top-right overflow-y-auto rounded-[20px] p-2 text-[13.5px] animate-drop"
     >
       <!-- the page's city; the others unfold under it: a city is switched once, the settings below are the menu -->
@@ -265,9 +267,9 @@
         </CityCard>
         {#if cityPick}
           <div class="flex flex-col gap-1 animate-fade">
-            {#if !bb}<CityCard id="bb" onClick={() => switchCity("bb")} />{/if}
-            {#if city !== "gzm"}<CityCard id="gzm" onClick={() => switchCity("gzm")} />{/if}
-            <OthersCard onClick={openCity} />
+            {#each PAGE_CITIES.filter((c) => c !== city) as c (c)}
+              <CityCard id={c} onClick={() => switchCity(c)} />
+            {/each}
           </div>
         {/if}
       </div>
