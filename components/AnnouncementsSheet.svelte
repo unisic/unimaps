@@ -32,6 +32,7 @@
   /* the trip's feed failed with nothing loaded before: retry, never "no disruptions" */
   const status = $derived(ann.status === "ready" && ann.failed.includes(network) ? "error" : ann.status);
   let push = $state(newsPushOn(city));
+  let pushBusy = $state(false);
   let pushHint = $state<string | null>(null);
 
   onMount(() => {
@@ -39,17 +40,30 @@
   });
 
   async function togglePush(): Promise<void> {
-    const on = !push;
+    if (pushBusy) return;
+    pushBusy = true;
+    const prev = push;
+    const on = !prev;
     push = on;
     pushHint = null;
-    if (on && typeof Notification !== "undefined" && Notification.permission === "default") await Notification.requestPermission();
-    const ok = await setNewsPush(city, on);
-    if (on && !ok) {
-      push = false;
-      pushHint =
-        typeof Notification !== "undefined" && Notification.permission === "denied"
-          ? "Powiadomienia są zablokowane w ustawieniach przeglądarki."
-          : "Powiadomienia push nie działają w tej przeglądarce (na iPhonie dodaj aplikację do ekranu początkowego).";
+    try {
+      if (on && typeof Notification !== "undefined" && Notification.permission === "default") {
+        await Notification.requestPermission();
+      }
+      const ok = await setNewsPush(city, on);
+      if (!ok) {
+        push = prev;
+        if (on) {
+          pushHint =
+            typeof Notification !== "undefined" && Notification.permission === "denied"
+              ? "Powiadomienia są zablokowane w ustawieniach przeglądarki."
+              : "Powiadomienia push nie działają w tej przeglądarce (na iPhonie dodaj aplikację do ekranu początkowego).";
+        } else {
+          pushHint = "Nie udało się wyłączyć powiadomień. Spróbuj ponownie.";
+        }
+      }
+    } finally {
+      pushBusy = false;
     }
   }
 </script>
@@ -90,7 +104,7 @@
     {#if alerts.length}
       <h3 class="mb-2 text-[12px] font-medium text-text-faint">{rail ? "Ten pociąg" : "Ten kurs"}</h3>
       <ul class="mb-4 space-y-2">
-        {#each alerts as text (text)}
+        {#each alerts as text, i (i)}
           <li class="flex items-start gap-2 rounded-xl bg-late/10 px-3 py-2 text-[13px] text-late">
             <Icon icon={WarningCircleIcon} class="mt-0.5 shrink-0 text-[14px]" />
             {text}
@@ -99,7 +113,7 @@
       </ul>
     {/if}
     {#if status === "error"}
-      {#if !alerts.length}<ErrorState onRetry={ann.refresh} />{/if}
+      <ErrorState message="Nie udało się pobrać komunikatów przewoźnika." onRetry={ann.refresh} />
     {:else if status === "ready" && items.length === 0}
       {#if !alerts.length}<EmptyState text="Brak komunikatów o utrudnieniach." />{/if}
     {:else if status === "ready"}

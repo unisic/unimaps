@@ -52,6 +52,7 @@
   import { legCity, legMode } from "@/lib/client/journey";
   import { RAIL_NET } from "@/lib/client/railOverlay";
   import { notify } from "@/lib/client/alerts";
+  import { holdWakeLock } from "@/lib/client/wakeLock";
   import { useNow } from "@/components/hooks.svelte";
   import { addMinutesToHHMM, delayClass, displayStopName, MODE_LABEL, przystanekPlural, todayISO } from "@/lib/client/format";
   import { agencyStyle } from "@/lib/shared/cities";
@@ -96,6 +97,9 @@
   const fired = new Set<number>();
   const vix = $derived(indexVehicles(vehicles));
   $effect(() => {
+    if (alarm) return holdWakeLock();
+  });
+  $effect(() => {
     const ix = alarm ? vix : null;
     if (!ix) return;
     const { legs, date } = journey.itinerary;
@@ -112,7 +116,7 @@
         const body = next
           ? `Przesiadka na linię ${next.line} o ${next.departureTime}${risk ? ". Opóźnienie: możesz nie zdążyć" : ""}`
           : `Linia ${legs[i].line}, koniec podróży`;
-        void notify(title, body, `alight:${gen}:${i}`, "/");
+        void notify(title, body, `alight:${gen}:${i}`, `${location.pathname}${location.search}`);
         navigator.vibrate?.([300, 150, 300]);
         onShowToast(title);
       });
@@ -124,10 +128,18 @@
   async function toggleAlarm() {
     if (alarm) {
       alarm = false;
+      fired.clear();
       return;
     }
     // asked from the tap: browsers drop a permission prompt without a user gesture
-    if (typeof Notification !== "undefined" && Notification.permission === "default") await Notification.requestPermission();
+    if (typeof Notification !== "undefined" && Notification.permission === "default") {
+      try {
+        await Notification.requestPermission();
+      } catch {
+        /* ignore permission errors */
+      }
+    }
+    fired.clear();
     alarm = true;
     onShowToast(
       foreignLegs
@@ -206,8 +218,8 @@
 )}
   <button
     type="button"
-    disabled={!st?.lat || !st.lon}
-    onclick={() => st?.lat && st.lon && onFocusStop(st.lat, st.lon)}
+    disabled={st?.lat == null || st.lon == null}
+    onclick={() => st?.lat != null && st.lon != null && onFocusStop(st.lat, st.lon)}
     class={ROW}
   >
     <!-- the plan struck through above the live time when the bus runs off it, as in TripView -->
@@ -263,7 +275,10 @@
       </div>
 
       {#if legs.length > 1}
-        <div class="-mx-4 mt-3 flex items-center gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]">
+        <div
+          class="-mx-4 mt-3 flex items-center gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]"
+          style:touch-action="pan-x"
+        >
           <button
             type="button"
             onclick={() => onSelectLeg(null)}
@@ -347,7 +362,7 @@
                 <LineBadge line={leg.line} operator={leg.operator} city={legCity(leg)} agency={leg.agency} />
                 <span class="truncate text-[13px] font-medium text-text">{displayStopName(leg.headsign)}</span>
               </span>
-              <span class="mt-1 flex items-center gap-1 text-[12px] text-text-mute">
+              <span class="mt-1 flex min-w-0 items-center gap-1 text-[12px] text-text-mute">
                 {#if region}
                   {@const mode = legMode(leg)}
                   <span class="shrink-0 text-[13px]" aria-hidden="true"><ModeIcon {mode} /></span>
@@ -357,14 +372,14 @@
                   {/if}
                 {/if}
                 {#if legAgency(leg)}<span class="truncate">{legAgency(leg)} ·</span>{/if}
-                <span class="tabular-nums">{leg.durationMins} min</span>
+                <span class="shrink-0 tabular-nums">{leg.durationMins} min</span>
                 {#if mids.length > 0}
-                  <span>
+                  <span class="shrink-0">
                     · {mids.length} {przystanekPlural(mids.length)} po drodze
                   </span>
                   <Icon
                     icon={CaretDownIcon}
-                    class={`text-[12px] text-text-faint transition-transform duration-200 ${open ? "rotate-180" : ""}`}
+                    class={`shrink-0 text-[12px] text-text-faint transition-transform duration-200 ${open ? "rotate-180" : ""}`}
                   />
                 {/if}
               </span>

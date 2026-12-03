@@ -128,14 +128,24 @@
   const city = getPageCity();
   const bb = city === "bb";
 
-  /* close the menu on outside tap */
+  /* close the menu on outside tap or Escape */
   $effect(() => {
     if (!menu) return;
     const onDown = (e: PointerEvent) => {
       if (root && !root.contains(e.target as Node)) menu = false;
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        menu = false;
+      }
+    };
     document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
   });
 </script>
 
@@ -212,8 +222,11 @@
       class="flex shrink-0 items-center gap-1.5 px-2 text-[12.5px] font-semibold tabular-nums text-text-mute"
       title={offline ? "Brak połączenia" : "Pojazdy online"}
     >
+      <span class="sr-only">
+        {offline ? "Brak połączenia z serwerem" : count != null ? `Pojazdy online: ${count}` : "Ładowanie liczby pojazdów"}
+      </span>
       <span class="h-1.5 w-1.5 rounded-full {offline ? 'bg-danger' : 'animate-pulse-dot bg-good'}" aria-hidden="true"
-      ></span>{count ?? "…"}
+      ></span><span aria-hidden="true">{count ?? "…"}</span>
     </span>
 
     <!-- Map settings button -->
@@ -237,9 +250,9 @@
 
   <!-- Settings dropdown menu -->
   {#if menu}
-    <!-- 5rem = the bar above (top offset + height + gap) and a margin below: the menu outgrows a short phone -->
+    <!-- 5rem = the bar above (top offset + height + gap) and safe-area margin below -->
     <div
-      class="surface kb-scroll mt-2 max-h-[calc(100dvh-env(safe-area-inset-top,0px)-5rem)] overflow-y-auto rounded-[20px] p-2 text-[13.5px] animate-drop"
+      class="surface kb-scroll mt-2 max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-5.5rem)] origin-top-right overflow-y-auto rounded-[20px] p-2 text-[13.5px] animate-drop"
     >
       <!-- the page's city; the others unfold under it: a city is switched once, the settings below are the menu -->
       <div class="flex flex-col gap-1 px-1">
@@ -309,7 +322,7 @@
       {#if isFleetCity(city)}
         <a
           href="/brygady{withCity('', city)}"
-          class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
+          class="tap group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
         >
           <Icon icon={CardsIcon} class="text-[17px] text-text-mute" />
           <span class="flex-1">Karty brygad i tabor na żywo</span>
@@ -320,7 +333,7 @@
         <button
           type="button"
           onclick={() => void promptInstall()}
-          class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text transition-colors hover:bg-tint/5"
+          class="tap group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text transition-colors hover:bg-tint/5"
         >
           <Icon icon={DownloadSimpleIcon} class="text-[17px] text-text-mute" />
           <span class="flex-1">Zainstaluj aplikację</span>
@@ -342,7 +355,7 @@
         href="https://ko-fi.com/unisic"
         target="_blank"
         rel="noopener noreferrer"
-        class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
+        class="tap group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
       >
         <Icon icon={HeartIcon} weight="fill" class="text-[17px] text-primary" />
         <span class="flex-1">Wesprzyj nas</span>
@@ -352,7 +365,7 @@
         href="https://github.com/unisic/unimaps/issues/new"
         target="_blank"
         rel="noopener"
-        class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
+        class="tap group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
       >
         <Icon icon={BugIcon} class="text-[17px] text-text-mute" />
         <span class="flex-1">Zgłoś błąd lub pomysł</span>

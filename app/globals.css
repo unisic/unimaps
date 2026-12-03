@@ -32,8 +32,8 @@
   /* ---- text ---- */
   --color-text: var(--tone-dark-text);
   --color-text-mute: var(--tone-dark-mute);
-  /* WCAG AA on bg/surface/surface-2 (5.53 / 5.17 / 4.69:1) */
-  --color-text-faint: #8c879b;
+  /* WCAG AA on bg/surface/surface-2/surface-3 (>= 4.5:1) */
+  --color-text-faint: #9691a6;
 
   /* ---- brand: violet from the Unisic logo (#433D8B), never red (red stays the KB operator's data colour) ----
      brand / brand-hi carry white text: 5.74 / 7.56:1; brand on surface 3.12:1 */
@@ -59,6 +59,12 @@
   /* errors and interrupted courses: amber, not red (10.17:1 on surface-2) */
   --color-danger: #f5cc5c;
 
+  /* ---- punctuality chart fills (dark default; light overrides below) ---- */
+  --chart-early: #29acc9;
+  --chart-ontime: #626973;
+  --chart-late: #c97224;
+  --chart-verylate: #f0603c;
+
   /* soft neutral elevation — no colored glow */
   --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 28px -6px rgba(0, 0, 0, 0.55);
   --shadow-sheet: 0 -4px 32px rgba(0, 0, 0, 0.45);
@@ -68,10 +74,10 @@
 
   --animate-pulse-dot: pulse-dot 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   --animate-shimmer: shimmer 1.4s linear infinite;
-  --animate-rise: rise 0.32s var(--ease-spring);
-  --animate-drop: drop 0.2s var(--ease-spring);
-  --animate-fade: fade 0.2s ease-out;
-  --animate-pop: pop 0.3s var(--ease-spring);
+  --animate-rise: rise 0.24s var(--ease-spring);
+  --animate-drop: drop 0.18s var(--ease-spring);
+  --animate-fade: fade 0.18s ease-out;
+  --animate-pop: pop 0.22s var(--ease-spring);
   /* search results: a constantly-used surface gets near-zero motion:
      quick ease-out fade-in, no movement, no exit animation */
   --animate-palette: fade 0.12s ease-out;
@@ -82,8 +88,8 @@
     50% { opacity: 0.35; }
   }
   @keyframes shimmer {
-    0% { background-position: -200% 0; }
-    100% { background-position: 200% 0; }
+    0% { transform: translateX(-100%); }
+    100% { transform: translateX(100%); }
   }
   @keyframes rise {
     from { opacity: 0; transform: translateY(14px); }
@@ -105,7 +111,7 @@
 
 /* ---------- light theme ----------
    data-theme is set before first paint by the inline script in app/head.ts (kb:theme, else the
-   system setting); without it the app stays dark. Same AA guarantee for text on bg/surface/surface-2. */
+   system setting); without it the app stays dark. Same AA guarantee for text on bg/surface/surface-2/surface-3. */
 :root[data-theme="light"] {
   color-scheme: light;
   --color-bg: var(--tone-light-bg);
@@ -116,13 +122,17 @@
   --color-tint: #000000;
   --color-text: var(--tone-light-text);
   --color-text-mute: var(--tone-light-mute);
-  --color-text-faint: #686377;
+  --color-text-faint: #5e596d;
   --color-primary: #5143b8;
   --color-primary-dim: rgba(81, 67, 184, 0.1);
-  --color-good: #16794a;
-  --color-late: #9c5200;
+  --color-good: #126b40;
+  --color-late: #8d4800;
   --color-early: #0b6b85;
   --color-danger: #7f5d00;
+  --chart-early: #0e7e99;
+  --chart-ontime: #7c8491;
+  --chart-late: #c46812;
+  --chart-verylate: #d13d22;
   --shadow-float: 0 1px 2px rgba(0, 0, 0, 0.1), 0 8px 28px -6px rgba(0, 0, 0, 0.18);
   --shadow-sheet: 0 -4px 32px rgba(0, 0, 0, 0.14);
 }
@@ -152,8 +162,12 @@ body {
   &:active { scale: 0.96; }
 }
 
-/* Prevent unwanted iOS callout menus on long press, preserving form inputs */
-*:not(input):not(textarea) {
+/* Prevent unwanted iOS callout menus on map gestures and interactive controls without blocking long-press copy on text/links */
+.leaflet-container,
+.leaflet-container *,
+button,
+[role="button"],
+[role="slider"] {
   -webkit-touch-callout: none;
 }
 
@@ -164,17 +178,25 @@ body {
   box-shadow: var(--shadow-float);
 }
 
-/* skeleton shimmer */
+/* GPU-composited skeleton shimmer (transform-only pseudo-element, zero background-position repaints) */
 .skeleton {
+  position: relative;
+  overflow: hidden;
   border-radius: 8px;
+  background: color-mix(in srgb, var(--color-text-mute) 11%, transparent);
+}
+.skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
   background: linear-gradient(
     100deg,
-    color-mix(in srgb, var(--color-text-mute) 10%, transparent) 40%,
-    color-mix(in srgb, var(--color-text-mute) 20%, transparent) 50%,
-    color-mix(in srgb, var(--color-text-mute) 10%, transparent) 60%
+    transparent 30%,
+    color-mix(in srgb, var(--color-text-mute) 14%, transparent) 50%,
+    transparent 70%
   );
-  background-size: 200% 100%;
   animation: var(--animate-shimmer);
+  pointer-events: none;
 }
 
 /* slim dark scrollbars inside panels */
@@ -189,17 +211,16 @@ body {
 .kb-scroll::-webkit-scrollbar-track { background: transparent; }
 
 /* staggered list entrance (first rows only, subtle) */
-.stagger > * { animation: rise 0.3s var(--ease-spring) backwards; }
+.stagger > * { animation: rise 0.24s var(--ease-spring) backwards; }
 .stagger > *:nth-child(1) { animation-delay: 0.02s; }
-.stagger > *:nth-child(2) { animation-delay: 0.05s; }
-.stagger > *:nth-child(3) { animation-delay: 0.08s; }
-.stagger > *:nth-child(4) { animation-delay: 0.11s; }
-.stagger > *:nth-child(5) { animation-delay: 0.14s; }
-.stagger > *:nth-child(6) { animation-delay: 0.17s; }
+.stagger > *:nth-child(2) { animation-delay: 0.04s; }
+.stagger > *:nth-child(3) { animation-delay: 0.06s; }
+.stagger > *:nth-child(4) { animation-delay: 0.08s; }
+.stagger > *:nth-child(5) { animation-delay: 0.1s; }
+.stagger > *:nth-child(6) { animation-delay: 0.12s; }
 
-/* a journey's strip (JourneySummary) draws in left to right, the way the journey goes, in step with the route
-   drawing in on the map (JourneyLayer, 450 ms); the delay lets a staggered card start to rise first */
-.journey-strip { animation: strip-in 0.45s var(--ease-out-soft) 0.08s backwards; }
+/* a journey's strip (JourneySummary) draws in left to right, the way the journey goes */
+.journey-strip { animation: strip-in 0.34s var(--ease-out-soft) 0.05s backwards; }
 @keyframes strip-in {
   from { clip-path: inset(0 100% 0 0); }
   to { clip-path: inset(0 0 0 0); }
@@ -231,8 +252,12 @@ body {
   cursor: pointer;
 }
 .veh-pill.no-heading { padding-left: 7px; }
-/* a metro train placed by the timetable: a dashed ring instead of the solid one, no GPS behind it */
-.veh-sched .veh-pill { box-shadow: 0 2px 6px -1px rgba(0, 0, 0, 0.45); outline: 1.5px dashed #fff; }
+/* a metro train placed by the timetable: a dashed ring instead of the solid one, backed by a subtle halo for light basemaps */
+.veh-sched .veh-pill {
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.28), 0 2px 6px -1px rgba(0, 0, 0, 0.45);
+  outline: 1.5px dashed #fff;
+  outline-offset: 0.5px;
+}
 
 /* heading arrow: ONLY this element rotates (angle set inline by the animator);
    the glyph's own 45deg base turn lives inside the SVG, never in this transform */
@@ -243,13 +268,19 @@ body {
 }
 .veh-arrow svg { display: block; width: 100%; height: 100%; fill: currentColor; }
 
-/* operator logo (KB brand.svg / MZK mzk-logo.svg / GZM gzm-logo.svg / a merged city's `agencies` logo), rendered
+/* operator logo (KB brand.svg / MZK mzk-logo.svg / a merged city's `agencies` logo), rendered
    pure white on the pill colour: brightness(0) blackens it keeping alpha, invert(1) flips to white. max-width: Leaflet lifts
    preflight's img max-width: 100% only inside its own panes; in TripLayer's tripVehicle pane it made the logo's
    min-content 0, the pill sized without it and the line number spilled out */
 .veh-bus {
   display: block; height: 13px; width: auto; max-width: none; flex: none;
   filter: brightness(0) invert(1);
+  pointer-events: none;
+}
+/* inline vector silhouettes (GZM / KŚ): zero per-marker filter pass, pure currentColor white */
+.veh-bus-svg {
+  display: block; height: 13px; width: auto; flex: none;
+  fill: currentColor;
   pointer-events: none;
 }
 
@@ -266,6 +297,11 @@ body {
   filter: brightness(0) invert(1);
   pointer-events: none;
 }
+.veh-rail-svg {
+  display: block; height: 8px; width: auto; flex: none;
+  fill: currentColor;
+  pointer-events: none;
+}
 
 .veh-line { display: block; }
 /* hover growth only under a real mouse: on touch a tap leaves :hover stuck,
@@ -275,6 +311,7 @@ body {
 }
 @media (hover: hover) and (pointer: fine) {
   .leaflet-marker-icon.veh-marker:hover .veh-pill { transform: translate(-50%, -50%) scale(1.08); }
+  .leaflet-marker-icon.veh-marker:hover { z-index: 10000 !important; }
 }
 
 /* user GPS location marker: blue dot, one soft expanding halo */
@@ -322,9 +359,9 @@ body {
 }
 @media (hover: hover) and (pointer: fine) {
   .leaflet-marker-icon.stop-mk-icon:hover .stop-mk { transform: scale(1.15); }
+  /* leaflet.css sets marker z-index inline per marker (~200-800 by latitude); lift hovered stop above neighbours */
+  .leaflet-marker-icon.stop-mk-icon:hover { z-index: 9000 !important; }
 }
-/* leaflet.css sets marker z-index inline per marker; only !important lifts a hovered one */
-.leaflet-marker-icon.stop-mk-icon:hover { z-index: 100 !important; }
 
 .stop-mk-sign {
   position: absolute; top: 50%; left: 50%;
@@ -425,7 +462,6 @@ body {
 .map-moving .leaflet-marker-icon {
   transition: none !important;
 }
-.leaflet-marker-icon.veh-marker:hover { z-index: 10000 !important; }
 /* smooth-motion mode ("Płynny ruch pojazdów"): the rAF animator owns marker
    positions and arrow angles frame by frame — a CSS glide would only lag it */
 .veh-motion .leaflet-marker-icon.veh-marker { transition: none; }
@@ -445,6 +481,7 @@ body {
 .leaflet-overlay-pane .route-casing { stroke: var(--map-bg); }
 .leaflet-overlay-pane .route-walk { stroke: var(--map-text); }
 .leaflet-overlay-pane .route-stop { fill: var(--map-bg); }
+.leaflet-overlay-pane .route-stop.route-stop-selected { fill: #facc15; }
 /* a rail route, the railway map symbol: the line colour broken by dashes of the casing colour along its centre; its
    stations the symbol's ground-filled ring in the map's text colour */
 .leaflet-overlay-pane .route-rail-ties { stroke: var(--map-bg); }
@@ -521,8 +558,10 @@ body {
   color: var(--color-text);
   transition: background-color 0.15s ease-out;
 }
-.kb-popup .point-menu button:hover,
 .kb-popup .point-menu button:focus-visible { background: color-mix(in srgb, var(--color-tint) 8%, transparent); }
+@media (hover: hover) and (pointer: fine) {
+  .kb-popup .point-menu button:hover { background: color-mix(in srgb, var(--color-tint) 8%, transparent); }
+}
 
 .leaflet-tooltip-top.kb-tooltip::before { border-top-color: var(--color-surface); }
 .leaflet-tooltip-bottom.kb-tooltip::before { border-bottom-color: var(--color-surface); }
@@ -550,7 +589,10 @@ body {
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 .leaflet-bar a:last-child { border-bottom: none !important; }
-.leaflet-bar a:hover, .leaflet-bar a:focus { background: var(--color-surface-3) !important; color: var(--color-text) !important; }
+.leaflet-bar a:focus-visible { background: var(--color-surface-3) !important; color: var(--color-text) !important; }
+@media (hover: hover) and (pointer: fine) {
+  .leaflet-bar a:hover { background: var(--color-surface-3) !important; color: var(--color-text) !important; }
+}
 .leaflet-bar a.leaflet-disabled { background: var(--color-surface) !important; color: var(--color-text-faint) !important; }
 /* align the zoom column with the LocateButton (right-3 = 12px) */
 .leaflet-bottom.leaflet-right .leaflet-control-zoom { margin: 0 12px 12px 0; }
@@ -563,9 +605,9 @@ body {
   .veh-pill { height: 25px; font-size: 13px; padding: 0 9px 0 6px; }
   .veh-pill.no-heading { padding-left: 8px; }
   .veh-arrow { width: 12px; height: 12px; }
-  .veh-bus { height: 14px; }
+  .veh-bus, .veh-bus-svg { height: 14px; }
   .veh-mode { width: 14px; height: 14px; }
-  .veh-rail { height: 9px; }
+  .veh-rail, .veh-rail-svg { height: 9px; }
 }
 
 .leaflet-control-attribution {
@@ -789,17 +831,16 @@ body {
 @layer base {
   :focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
 }
-/* inputs inside styled containers should not have inner browser/focus-visible outlines */
-input:focus, input:focus-visible,
-textarea:focus, textarea:focus-visible,
-select:focus, select:focus-visible,
+/* inputs inside custom pill wrappers opt out via .no-focus-ring; standalone inputs keep :focus-visible */
+.no-focus-ring:focus,
 .no-focus-ring:focus-visible { outline: none; }
 
 @media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
   .leaflet-marker-icon.veh-marker { transition: none; }
   .veh-wrap, .stop-ping .ring, .user-loc-pulse { animation: none; }
   .veh-arrow, .veh-pill { transition: none; }
-  .skeleton { animation: none; }
+  .skeleton::after { animation: none; display: none; }
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
 

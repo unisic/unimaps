@@ -76,11 +76,15 @@ self.addEventListener("notificationclick", (event) => {
   if (url.origin !== self.location.origin) return;
   event.waitUntil(
     (async () => {
-      const tabs = await self.clients.matchAll({ type: "window" });
+      const tabs = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       const tab = tabs.find((c) => new URL(c.url).pathname === url.pathname);
       if (!tab) return self.clients.openWindow(url.href);
       await tab.focus();
-      return tab.navigate(url.href);
+      try {
+        return await tab.navigate(url.href);
+      } catch {
+        return self.clients.openWindow(url.href);
+      }
     })(),
   );
 });
@@ -111,7 +115,7 @@ self.addEventListener("fetch", (event) => {
         const hit = await cache.match(req);
         if (hit) return hit;
         const resp = await fetch(req);
-        if (resp.ok) cache.put(req, resp.clone());
+        if (resp.ok) event.waitUntil(cache.put(req, resp.clone()).catch(() => {}));
         return resp;
       })(),
     );
@@ -124,7 +128,7 @@ self.addEventListener("fetch", (event) => {
       (async () => {
         const cache = await caches.open(CACHE);
         const hit = await cache.match(req);
-        const fresh = fetch(req).then((resp) => {
+        const fresh = fetch(req, { cache: "no-cache" }).then((resp) => {
           if (resp.ok) return cache.put(req, resp.clone()).then(() => resp);
           return resp;
         });
@@ -143,7 +147,7 @@ self.addEventListener("fetch", (event) => {
         const cache = await caches.open(CACHE);
         try {
           const resp = await fetch(req);
-          if (resp.ok) cache.put(url.pathname, resp.clone());
+          if (resp.ok) event.waitUntil(cache.put(url.pathname, resp.clone()).catch(() => {}));
           return resp;
         } catch {
           const hit = (await cache.match(url.pathname)) ?? (await cache.match(SHELL));

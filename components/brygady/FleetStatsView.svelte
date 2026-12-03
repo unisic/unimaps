@@ -44,6 +44,7 @@
   /* rows shown before "Pokaż wszystkie": the old lists scrolled inside their card instead */
   const LINES_HEAD = 8;
   const MODELS_HEAD = 12;
+  const CANCELLED_HEAD = 10;
 
   const SECTION = "flex flex-col gap-3";
   const PANEL = "rounded-2xl border border-hairline bg-surface p-3.5";
@@ -51,15 +52,13 @@
   const ROW =
     "flex min-h-14 w-full items-center gap-2.5 border-b border-hairline px-3 py-1.5 text-left transition-colors last:border-b-0 hover:bg-surface-2 focus-visible:-outline-offset-2";
   const SIDE = "min-w-[52px] shrink-0 text-[15px] font-semibold tabular-nums text-text";
-
-  function vehicleWord(n: number): string {
-    return pluralPl(n, "pojazd", "pojazdy", "pojazdów");
-  }
 </script>
 
 <script lang="ts">
   import type { Snippet } from "svelte";
 
+  import Icon from "@/components/Icon.svelte";
+  import { CaretRightIcon } from "@/components/icon-paths";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import Segmented from "@/components/ui/Segmented.svelte";
   import type { FleetApiResponse, FleetCity } from "@/lib/client/fleet";
@@ -87,10 +86,8 @@
     TRACK_FILL,
   } from "./common";
   import DelayLegend from "./DelayLegend.svelte";
-  import { labelOf } from "./gallery";
-  import { CHEVRON_RIGHT } from "./icons";
+  import { knownModels, labelOf } from "./gallery";
   import PunctualityTimeline from "./PunctualityTimeline.svelte";
-  import Svg from "./Svg.svelte";
   import TwoPartLegend from "./TwoPartLegend.svelte";
 
   let {
@@ -105,14 +102,16 @@
     city?: FleetCity;
   } = $props();
 
-  // svelte-ignore state_referenced_locally
-  const timeline = useFleetTimeline(() => true, city);
+  const timeline = useFleetTimeline(() => true, () => city);
   const brand = $derived(FLEET_CITY[city]);
   const rail = $derived(isRailFleet(city));
+  const vehicleWord = (n: number): string =>
+    rail ? pluralPl(n, "pociąg", "pociągi", "pociągów") : pluralPl(n, "pojazd", "pojazdy", "pojazdów");
   let lineSort = $state<LineSort>("line");
   let allLines = $state(false);
   let allModels = $state(false);
-  const vehicles = $derived(data.vehicles);
+  let allCancelled = $state(false);
+  const vehicles = $derived(knownModels(data.vehicles));
   /* a merged city's line belongs to one organiser (rybnik: line names never repeat across its two feeds) */
   const lineOrg = $derived(new Map(vehicles.map((v) => [v.lineName, lineAgency(city, sideAgency(city, v.sideNumber), v.lineName)])));
   const quiet = $derived(vehicles.length > 0 && !vehicles.some((v) => v.status === "active"));
@@ -162,7 +161,7 @@
     const fuel = new Map<FleetFuelType, { total: number; active: number }>();
     const length = new Map<FleetLengthCategory, { total: number; active: number }>();
     const companies = new Map<string, { total: number; active: number }>();
-    const models = new Map<string, { total: number; active: number; years: Set<string> }>();
+    const models = new Map<string, { total: number; active: number; loYear: number; hiYear: number }>();
     for (const v of vehicles) {
       const on = v.status === "active" ? 1 : 0;
       // GZM publishes no propulsion or length: null counts in neither chart
@@ -186,12 +185,21 @@
       }
       // OnTime's model name usually starts with the producer already ("Solaris Urbino 12 IV")
       const name =
-        (v.producer && !foldText(v.model).startsWith(foldText(v.producer)) ? `${v.producer} ${v.model}` : v.model).trim() ||
+        (v.producer && v.model && !foldText(v.model).startsWith(foldText(v.producer)) ? `${v.producer} ${v.model}` : v.model).trim() ||
         "Nieznany model";
-      const m = models.get(name) ?? { total: 0, active: 0, years: new Set<string>() };
+      const m = models.get(name) ?? { total: 0, active: 0, loYear: Infinity, hiYear: -Infinity };
       m.total++;
       m.active += on;
-      if (v.year) m.years.add(v.year);
+      if (v.built) {
+        if (v.built < m.loYear) m.loYear = v.built;
+        if (v.built > m.hiYear) m.hiYear = v.built;
+      } else if (v.year) {
+        for (const match of v.year.match(/\d{4}/g) ?? []) {
+          const y = Number(match);
+          if (y < m.loYear) m.loYear = y;
+          if (y > m.hiYear) m.hiYear = y;
+        }
+      }
       models.set(name, m);
     }
     const twoPart = (label: string, key: string, x: { total: number; active: number }): BarRow => ({
@@ -213,8 +221,7 @@
       models: [...models.entries()]
         .sort((a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0], "pl"))
         .map(([name, m]): BarRow => {
-          const years = [...m.years].sort();
-          const yearText = years.length === 0 ? "" : years.length === 1 ? years[0] : `${years[0]}–${years[years.length - 1]}`;
+          const yearText = m.loYear > m.hiYear ? "" : m.loYear === m.hiYear ? String(m.loYear) : `${m.loYear}–${m.hiYear}`;
           return {
             key: name,
             label: { text: name, class: "text-text", sub: yearText || undefined },
@@ -292,7 +299,7 @@
   {#if rows.length > 0}
     <div class="flex flex-col gap-2 {PANEL}">
       <h3 class="text-[13px] font-semibold text-text">{title}</h3>
-      <BarList {rows} labelClassName="w-36 sm:w-40" />
+      <BarList {rows} labelClassName="w-28 sm:w-40" />
     </div>
   {/if}
 {/snippet}
@@ -343,7 +350,7 @@
             valueText: histogram.counts[i],
             ariaLabel: `${b.label}: ${histogram.counts[i]}`,
           }))}
-          labelClassName="w-36 sm:w-44"
+          labelClassName="w-32 sm:w-44"
         />
       </div>
     {:else}
@@ -354,7 +361,9 @@
   <section aria-labelledby="sec-lines" class={SECTION}>
     {@render heading("sec-lines", "Linie w ruchu", lines.length, lines.length > 1 ? lineSortControl : "")}
     {#if sortedLines.length > 0}
-      <p class={NOTE}>Pasek to udział punktualnych pojazdów, obok mediana opóźnienia. Wybierz linię, aby zobaczyć jej pojazdy.</p>
+      <p class={NOTE}>
+        Pasek to udział punktualnych {rail ? "pociągów" : "pojazdów"}, obok mediana opóźnienia. Wybierz linię, aby zobaczyć jej {rail ? "pociągi" : "pojazdy"}.
+      </p>
       <div class={LIST}>
         {#each allLines ? sortedLines : sortedLines.slice(0, LINES_HEAD) as r (r.line)}
           <button
@@ -362,7 +371,7 @@
             onclick={() => onPickLine(r.line)}
             aria-label="Linia {r.line}: {r.vehicles} {vehicleWord(r.vehicles)} w trasie{r.medianSec !== null
               ? `, mediana opóźnienia ${fmtDelayMin(r.medianSec)}`
-              : ''}{r.onTimePct !== null ? `, punktualnie ${r.onTimePct}%` : ''}. Pokaż pojazdy."
+              : ''}{r.onTimePct !== null ? `, punktualnie ${r.onTimePct}%` : ''}. Pokaż {rail ? 'pociągi' : 'pojazdy'}."
             class={ROW}
           >
             <span class="flex w-12 shrink-0"><LineBadge line={r.line} operator={brand.operator} {city} agency={lineOrg.get(r.line)} /></span>
@@ -382,7 +391,7 @@
                 <span class="text-[12px] text-text-faint">–</span>
               {/if}
             </span>
-            <Svg icon={CHEVRON_RIGHT} size={18} class="shrink-0 text-text-faint" />
+            <Icon icon={CaretRightIcon} size={18} class="shrink-0 text-text-faint" />
           </button>
         {/each}
       </div>
@@ -402,7 +411,7 @@
       {@render facet("Długość", composition.length)}
       {@render facet("Przewoźnik", composition.companies)}
     {:else}
-      {@render empty("Brak pojazdów na liście.")}
+      {@render empty(`Brak ${brand.vehsGen} na liście.`)}
     {/if}
   </section>
 
@@ -411,13 +420,13 @@
     {#if composition.models.length > 0}
       <TwoPartLegend partLabel="W trasie" restLabel="Nie kursuje teraz" />
       <div class={PANEL}>
-        <BarList rows={allModels ? composition.models : composition.models.slice(0, MODELS_HEAD)} labelClassName="w-40 sm:w-52" />
+        <BarList rows={allModels ? composition.models : composition.models.slice(0, MODELS_HEAD)} labelClassName="w-32 sm:w-52" />
       </div>
       {#if composition.models.length > MODELS_HEAD}
         {@render fold(allModels, composition.models.length, () => (allModels = !allModels))}
       {/if}
     {:else}
-      {@render empty("Brak pojazdów na liście.")}
+      {@render empty(`Brak ${brand.vehsGen} na liście.`)}
     {/if}
   </section>
 
@@ -430,7 +439,7 @@
           <button
             type="button"
             onclick={() => onOpenVehicle(v.sideNumber)}
-            aria-label="Pojazd {labelOf(v)}, {v.company ?? v.model}: {fmtKm(v.kmToday)}. Otwórz kartę pojazdu."
+            aria-label="{rail ? 'Pociąg' : 'Pojazd'} {labelOf(v)}, {v.company ?? v.model}: {fmtKm(v.kmToday)}. Otwórz kartę."
             class={ROW}
           >
             <span class={SIDE}>{rail ? "" : "#"}{labelOf(v)}</span>
@@ -439,7 +448,7 @@
               {@render track((v.kmToday / day.topKm[0].kmToday) * 100, "mt-1")}
             </span>
             <span class="w-16 shrink-0 text-right text-[13px] font-semibold tabular-nums text-text">{fmtKm(v.kmToday)}</span>
-            <Svg icon={CHEVRON_RIGHT} size={18} class="shrink-0 text-text-faint" />
+            <Icon icon={CaretRightIcon} size={18} class="shrink-0 text-text-faint" />
           </button>
         {/each}
       </div>
@@ -453,7 +462,7 @@
     <p class={NOTE}>{rail ? "Pociąg zniknął przed stacją końcową" : "Pojazd zniknął przed przystankiem końcowym"} przy opóźnieniu ponad 10 min (awaria, utrata GPS albo zjazd).</p>
     {#if day.cancelled.length > 0}
       <div class={LIST}>
-        {#each day.cancelled as v (v.sideNumber)}
+        {#each allCancelled ? day.cancelled : day.cancelled.slice(0, CANCELLED_HEAD) as v (v.sideNumber)}
           <button type="button" onclick={() => onOpenVehicle(v.sideNumber)} class={ROW}>
             <span class={SIDE}>{rail ? "" : "#"}{labelOf(v)}</span>
             <span class="min-w-0 flex-1 truncate text-[13px] text-text-mute">{v.company ?? v.model}</span>
@@ -461,10 +470,13 @@
               {v.cancelledCoursesToday}
               {pluralPl(v.cancelledCoursesToday, "kurs", "kursy", "kursów")}
             </span>
-            <Svg icon={CHEVRON_RIGHT} size={18} class="shrink-0 text-text-faint" />
+            <Icon icon={CaretRightIcon} size={18} class="shrink-0 text-text-faint" />
           </button>
         {/each}
       </div>
+      {#if day.cancelled.length > CANCELLED_HEAD}
+        {@render fold(allCancelled, day.cancelled.length, () => (allCancelled = !allCancelled))}
+      {/if}
     {:else}
       {@render empty("Dziś nie odnotowano przerwanego kursu.")}
     {/if}

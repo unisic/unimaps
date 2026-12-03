@@ -51,10 +51,14 @@ export interface FleetApiResponse {
   receivedAt?: number;
 }
 
+/** client-only receive time (epoch s) keyed by FleetApiResponse so unchanged 304 payloads dedupe in SWR */
+const fleetReceivedAt = new WeakMap<FleetApiResponse, number>();
+
 /** `stats.updatedAt` on this device's clock, so a skewed device clock cannot fake a stale feed. */
 export function localUpdatedAt(d: FleetApiResponse): number {
   const { updatedAt } = d.stats;
-  return updatedAt > 0 && d.serverNow && d.receivedAt ? updatedAt + (d.receivedAt - d.serverNow) : updatedAt;
+  const recv = d.receivedAt ?? fleetReceivedAt.get(d);
+  return updatedAt > 0 && d.serverNow && recv ? updatedAt + (recv - d.serverNow) : updatedAt;
 }
 
 export interface VehicleDetailApiResponse {
@@ -91,11 +95,10 @@ export const fleetFetcher = async (url: string): Promise<FleetApiResponse> => {
   if (!r.ok) throw new HttpError(r.status, url);
   const d = (await r.json()) as FleetApiResponse;
   const serverMs = Number(r.headers.get("x-server-time"));
-  return {
-    ...d,
-    ...(d.serverNow === undefined && serverMs > 0 ? { serverNow: serverMs / 1000 } : {}),
-    receivedAt: Date.now() / 1000,
-  };
+  const body: FleetApiResponse =
+    d.serverNow === undefined && serverMs > 0 ? { ...d, serverNow: serverMs / 1000 } : d;
+  fleetReceivedAt.set(body, Date.now() / 1000);
+  return body;
 };
 
 /** The server does not know this side number (a mistyped or outdated link). */

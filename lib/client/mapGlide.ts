@@ -59,9 +59,20 @@ export function installSmoothZoom(map: L.Map): void {
   if (installed.has(map)) return;
   installed.add(map);
   const m = map as FrameMap;
-  // before Leaflet's own _onZoom or after it: with the renderer's zoom now current, its CSS scale is 1
+  // Redraw every vector renderer (SVG routes + Canvas vehicle dots) on smooth zoom frames so Leaflet's
+  // CSS scale stays 1 instead of stretching 5 px Canvas dots into giant blurry blobs mid-zoom.
+  // Cache renderers via layeradd/layerremove instead of scanning every marker on the map at 60-120 Hz.
+  const activeRenderers = new Set<PathRenderer>();
+  const trackRenderer = (l: L.Layer) => {
+    if (l instanceof L.Renderer) activeRenderers.add(l as PathRenderer);
+  };
+  m.eachLayer(trackRenderer);
+  m.on("layeradd", (e: L.LayerEvent) => trackRenderer(e.layer));
+  m.on("layerremove", (e: L.LayerEvent) => {
+    if (e.layer instanceof L.Renderer) activeRenderers.delete(e.layer as PathRenderer);
+  });
   m.on("zoom", () => {
-    for (const l of renderers(m)) {
+    for (const l of activeRenderers) {
       l._onZoomEnd();
       l._update();
     }
@@ -70,8 +81,10 @@ export function installSmoothZoom(map: L.Map): void {
   m._stop = function () {
     const cur = running.get(m);
     running.delete(m);
+    // stop Leaflet's frame first so any event emitted by cut() sees a settled map state
+    const res = stop.call(m);
     cur?.cut();
-    return stop.call(m);
+    return res;
   };
   // called after _moveStart (by _tryAnimatedZoom, or the pinch that began the zoom)
   m._animateZoom = (center, zoom) => {
@@ -90,23 +103,24 @@ export function installSmoothZoom(map: L.Map): void {
   };
 }
 
-function renderers(m: L.Map): PathRenderer[] {
+function svgRenderersOf(m: L.Map): PathRenderer[] {
   const out: PathRenderer[] = [];
   m.eachLayer((l) => {
-    if (l instanceof L.Renderer) out.push(l as PathRenderer);
+    // NEVER grow L.Canvas padding to MAX_PAD (3): a 7x7 canvas exceeds iOS Safari's 16.7 MP limit and OOMs Retina GPUs
+    if (l instanceof L.SVG) out.push(l as PathRenderer);
   });
   return out;
 }
 
 /**
- * Have every vector renderer (routes, stop dots) draw `pad` screens around the view: Leaflet draws
+ * Have SVG route renderers draw `pad` screens around the view: Leaflet draws
  * only the view + 10% and redraws on moveend, so a route sliding into view would show up only
  * after the move. Returns the undo; `redraw` re-fits the renderers to the current view (a
  * cut move, no moveend coming to do it).
  */
 function growPaths(m: L.Map, pad: number): (redraw: boolean) => void {
   const grown: [PathRenderer, number | undefined][] = [];
-  for (const l of renderers(m)) {
+  for (const l of svgRenderersOf(m)) {
     if (pad <= (l.options.padding ?? 0.1)) continue;
     grown.push([l, l.options.padding]);
     l.options.padding = pad;
@@ -123,6 +137,7 @@ function growPaths(m: L.Map, pad: number): (redraw: boolean) => void {
 /** Screens around today's view that the view at `center`/`zoom` reaches: what to pre-draw. */
 function padFor(m: L.Map, center: L.LatLng, zoom: number): number {
   const size = m.getSize();
+  if (size.x <= 0 || size.y <= 0) return 0.1;
   const c = m.latLngToContainerPoint(center);
   // half the end view, in today's pixels
   const r = size.divideBy(2 * m.getZoomScale(zoom));
@@ -143,9 +158,10 @@ function zoomFrames(m: FrameMap, ll: L.LatLng, p0: L.Point, at: L.Point, zoom: n
   const centerFor = (p: L.Point, z: number) => m.unproject(m.project(ll, z).subtract(p).add(half), z);
   // the GL basemap waits for zoomend to follow pans again
   running.set(m, { cut: () => m.fire("zoomend") });
-  const t0 = performance.now();
+  let t0: number | null = null;
   const frame = (now: number) => {
-    const t = Math.min(1, (now - t0) / ms);
+    if (t0 === null) t0 = now;
+    const t = ms <= 0 ? 1 : Math.min(1, Math.max(0, (now - t0) / ms));
     if (t < 1) {
       const e = easeSpring(t);
       const z = z0 + dz * e;
@@ -167,12 +183,14 @@ function flyFrames(m: FrameMap, end: L.LatLng, zoom: number) {
   const from = m.project(m.getCenter(), z0);
   const to = m.project(end, z0);
   const size = m.getSize();
-  const dip = Math.max(m.getMinZoom(), flyDip(z0, zoom, from.distanceTo(to), Math.min(size.x, size.y)));
+  const minSide = Math.max(1, Math.min(size.x, size.y));
+  const dip = Math.max(m.getMinZoom(), flyDip(z0, zoom, from.distanceTo(to), minSide));
   const ms = Math.min(1.8, 0.9 + 0.2 * (Math.max(z0, zoom) - dip)) * 1000;
   running.set(m, { cut: () => m.fire("zoomend") });
-  const t0 = performance.now();
+  let t0: number | null = null;
   const frame = (now: number) => {
-    const t = Math.min(1, (now - t0) / ms);
+    if (t0 === null) t0 = now;
+    const t = ms <= 0 ? 1 : Math.min(1, Math.max(0, (now - t0) / ms));
     if (t < 1) {
       const [p, z] = flyAt(easeFly(t), z0, zoom, dip);
       m._flyToFrame = requestAnimationFrame(frame);
@@ -198,6 +216,10 @@ export function glideTo(map: L.Map, target: L.LatLngExpression, zoom: number, at
   m._stop();
   const ll = L.latLng(target);
   const size = m.getSize();
+  if (size.x <= 0 || size.y <= 0) {
+    m.setView(ll, zoom, { animate: false });
+    return;
+  }
   const half = size.divideBy(2);
   const p0 = m.latLngToContainerPoint(ll);
   const end = m.unproject(m.project(ll, zoom).subtract(at).add(half), zoom);
@@ -235,20 +257,30 @@ export function glideTo(map: L.Map, target: L.LatLngExpression, zoom: number, at
   const from = L.DomUtil.getPosition(pane);
   const shift = at.subtract(p0);
   const restore = growPaths(m, padFor(m, end, zoom));
-  running.set(m, { cut: () => restore(true) });
+  running.set(m, {
+    cut: () => {
+      // snap pane to integer pixels and close the movestart pair cleanly
+      L.DomUtil.setPosition(pane, L.DomUtil.getPosition(pane).round());
+      restore(true);
+      m.fire("moveend");
+    },
+  });
   m.fire("movestart");
-  const t0 = performance.now();
+  let t0: number | null = null;
   const pan = (now: number) => {
-    const t = Math.min(1, (now - t0) / ms);
+    if (t0 === null) t0 = now;
+    const t = ms <= 0 ? 1 : Math.min(1, Math.max(0, (now - t0) / ms));
     const pos = from.add(shift.multiplyBy(easeSpring(t)));
     L.DomUtil.setPosition(pane, t < 1 ? pos : pos.round());
-    m.fire("move");
     if (t < 1) {
+      // schedule BEFORE firing `move`: if any `move` listener calls `_stop()`, the scheduled frame is cancelled
       m._flyToFrame = requestAnimationFrame(pan);
+      m.fire("move");
       return;
     }
     running.delete(m);
     restore(false);
+    m.fire("move");
     m.fire("moveend");
   };
   m._flyToFrame = requestAnimationFrame(pan);
@@ -277,16 +309,22 @@ export function isLockMove(map: L.Map): boolean {
  */
 export function lockOn(map: L.Map, target: () => L.LatLng | null, at: () => L.Point): () => void {
   const pane = map.getPanes().mapPane;
-  let zooming = false;
   let dirty = false;
   let lastEnd = 0;
-  const zoomStart = () => (zooming = true);
-  const zoomEnd = () => (zooming = false);
+  let lastNow = 0;
+  let raf = 0;
+  let stopped = false;
   // the target's rounded layer point last frame: its own motion is followed at once, the rest
   // (a new focus point, what a glide left over) closes over a few frames
   let prev: L.Point | null = null;
   const frame = (now: number) => {
+    raf = 0;
+    if (stopped || (typeof document !== "undefined" && document.hidden)) return;
     raf = requestAnimationFrame(frame);
+    const dt = lastNow > 0 ? Math.min(100, Math.max(4, now - lastNow)) : 16.67;
+    lastNow = now;
+    const rawMap = map as unknown as { _animatingZoom?: boolean; touchZoom?: { _zooming?: boolean } };
+    const zooming = rawMap._animatingZoom === true || rawMap.touchZoom?._zooming === true;
     if (zooming || running.has(map)) {
       prev = null;
       return;
@@ -308,7 +346,9 @@ export function lockOn(map: L.Map, target: () => L.LatLng | null, at: () => L.Po
     const moved = prev && chebyshev(prev.subtract(lp)) <= LOCK_JUMP ? prev.subtract(lp) : L.point(0, 0);
     prev = lp;
     const rest = want.subtract(pos).subtract(moved);
-    const step = moved.add(chebyshev(rest) <= LOCK_EXACT ? rest : rest.multiplyBy(0.25).round());
+    // dt-normalized exponential damping: identical convergence speed on 30, 60 and 120 Hz screens
+    const alpha = 1 - Math.pow(0.75, dt / 16.67);
+    const step = moved.add(chebyshev(rest) <= LOCK_EXACT ? rest : rest.multiplyBy(alpha).round());
     if (step.x || step.y) {
       L.DomUtil.setPosition(pane, pos.add(step));
       locking.add(map);
@@ -325,11 +365,22 @@ export function lockOn(map: L.Map, target: () => L.LatLng | null, at: () => L.Po
       map.fire("moveend");
     }
   };
-  let raf = requestAnimationFrame(frame);
-  map.on("zoomstart", zoomStart).on("zoomend", zoomEnd);
+  const onVis = () => {
+    if (stopped) return;
+    if (document.hidden) {
+      if (raf) cancelAnimationFrame(raf);
+      raf = 0;
+      lastNow = 0;
+    } else if (!raf) {
+      raf = requestAnimationFrame(frame);
+    }
+  };
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
+  if (typeof document === "undefined" || !document.hidden) raf = requestAnimationFrame(frame);
   return () => {
-    cancelAnimationFrame(raf);
-    map.off("zoomstart", zoomStart).off("zoomend", zoomEnd);
+    stopped = true;
+    if (raf) cancelAnimationFrame(raf);
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis);
     if (dirty) map.fire("moveend");
   };
 }

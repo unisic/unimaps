@@ -81,10 +81,10 @@ export function accentOf(city: FleetCity, company?: string | null, side?: string
  * chroma/contrast, so every chart that uses it also labels it (legend + values/table).
  */
 export const DELAY_FILL: Record<DelayClass, string> = {
-  early: "#1f9bb8",
-  onTime: "#545b64",
-  late: "#a65c1c",
-  veryLate: "#f0703c",
+  early: "var(--chart-early)",
+  onTime: "var(--chart-ontime)",
+  late: "var(--chart-late)",
+  veryLate: "var(--chart-verylate)",
 };
 
 export const DELAY_ORDER: readonly DelayClass[] = ["early", "onTime", "late", "veryLate"];
@@ -263,5 +263,6 @@ const dayFmt = new Intl.DateTimeFormat("pl-PL", { timeZone: "UTC", weekday: "sho
 
 /** "pon., 03.11" for a Warsaw date "2026-11-03". */
 export function fmtDay(date: string): string {
-  return dayFmt.format(new Date(`${date}T12:00:00Z`));
+  const d = new Date(`${date}T12:00:00Z`);
+  return Number.isNaN(d.getTime()) ? date : dayFmt.format(d);
 }

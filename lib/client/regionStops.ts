@@ -52,7 +52,7 @@ export function suggestStops(
   isFav: (s: Stop) => boolean,
   dist: (s: Stop) => number | null,
 ): StopSuggestion[] {
-  const hits: { h: StopSuggestion; rank: number }[] = [];
+  const hits: { h: StopSuggestion; k: string; rank: number }[] = [];
   for (const { s, city, label, n, k } of entries) {
     let rank = -1;
     if (n === q || k === q) rank = 0;
@@ -60,17 +60,17 @@ export function suggestStops(
     else if (n.includes(q)) rank = 3;
     if (rank < 0) continue;
     const fav = isFav(s);
-    hits.push({ h: { s, city, label, fav, dist: dist(s) }, rank: fav ? rank - 0.5 : rank });
+    hits.push({ h: { s, city, label, fav, dist: dist(s) }, k, rank: fav ? rank - 0.5 : rank });
   }
   hits.sort((a, b) => a.rank - b.rank || (a.h.dist ?? Infinity) - (b.h.dist ?? Infinity));
 
   const own: StopSuggestion[] = [];
   const other: StopSuggestion[] = [];
   const seen = new Set<string>();
-  for (const { h } of hits) {
+  for (const { h, k } of hits) {
     const list = h.city === page ? own : other;
     if (list.length >= MAX_SUGGESTIONS) continue;
-    const key = `${h.city}|${normalizeText(h.label)}`;
+    const key = `${h.city}|${k}`;
     if (seen.has(key)) continue;
     seen.add(key);
     list.push(h);
@@ -85,7 +85,10 @@ let loading: Promise<StopEntry[]> | null = null;
 /** A network's complete list the page loaded anyway (the rail overlay's stations): the search reuses its Stop
  *  objects instead of fetching a copy. */
 export function provideRegionStops(c: City, stops: readonly Stop[]): void {
-  if (REGION.includes(c) && lists.get(c)?.[0]?.s !== stops[0]) lists.set(c, stopEntries(stops, c));
+  if (!stops.length) return;
+  if (REGION.includes(c) && (lists.get(c)?.length !== stops.length || lists.get(c)?.[0]?.s !== stops[0])) {
+    lists.set(c, stopEntries(stops, c));
+  }
 }
 
 /** The other networks' stops loaded so far, in REGION order. */

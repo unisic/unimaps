@@ -30,6 +30,8 @@
       <img
         src={c.logo}
         alt=""
+        loading="lazy"
+        decoding="async"
         class="{big ? 'h-12 w-12' : 'h-9 w-9'} shrink-0 object-contain {c.logo.startsWith('/logos/')
           ? 'rounded-xl bg-white p-1 ring-1 ring-hairline'
           : ''}"

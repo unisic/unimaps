@@ -39,7 +39,7 @@ export interface CityConfig {
   news?: string;
 }
 
-/* operator marks in public/logos (sources and licences: public/logos/SOURCES.md); the rest get a monogram */
+/* operator marks in public/logos (sources and licences: docs/LOGO_SOURCES.md); the rest get a monogram */
 const LOGO_SVG = new Set(["elk", "krasnik", "opole", "poznan", "przemysl", "rybnik", "szczecin", "warsaw", "zielonaGora"]);
 const LOGO_PNG = new Set([
   "bialystok", "boleslawiec", "chelm", "cieszyn", "czestochowa", "elblag", "gorzow", "kalisz", "kielce",

@@ -28,6 +28,7 @@ export interface Swr<T> {
 }
 
 const RETRY_MS = 5000;
+const MAX_RETRY_MS = 60_000;
 const MAX_ENTRIES = 64;
 
 class Entry<T> {
@@ -90,11 +91,13 @@ function revalidate<T>(e: Entry<T>, dedupeMs: number): Promise<void> {
   const p: Promise<void> = e.fetcher(e.key)
     .then(
       (body) => {
+        if (e.inflight !== p) return;
         e.retries = 0;
         if (e.error !== undefined) e.error = undefined;
         if (!same(e.data, body)) e.data = body;
       },
       (err: unknown) => {
+        if (e.inflight !== p) return;
         e.error = err;
       },
     )
@@ -116,21 +119,26 @@ function next<T>(e: Entry<T>): void {
   if (e.timer) clearTimeout(e.timer);
   e.timer = null;
   if (e.users === 0) return;
+  // do not spin timers while hidden or offline: visibilitychange / online will resume the chain
+  if ((typeof document !== "undefined" && document.hidden) || (typeof navigator !== "undefined" && !navigator.onLine)) {
+    return;
+  }
   const r = e.opts.refreshInterval;
   const every = typeof r === "function" ? r(e.data) : (r ?? 0);
   let ms = every;
   if (e.error !== undefined && (e.opts.shouldRetryOnError?.(e.error) ?? true)) {
-    // SWR's backoff: 5 s x 2^n (n capped at 8), jittered x0.5-1.5
-    const retry = Math.floor((Math.random() + 0.5) * (1 << Math.min(e.retries++, 8))) * RETRY_MS;
-    ms = every > 0 ? Math.min(every, retry) : retry;
+    // Exponential backoff capped at MAX_RETRY_MS: backs off fast polls without delaying long intervals (e.g. 15 min stops)
+    const rawRetry = Math.floor((Math.random() + 0.5) * (1 << Math.min(e.retries++, 6))) * RETRY_MS;
+    ms = Math.min(MAX_RETRY_MS, rawRetry);
   }
   if (ms > 0) e.timer = setTimeout(() => tick(e), ms);
 }
 
 function tick<T>(e: Entry<T>): void {
   e.timer = null;
-  // a hidden or offline tab skips the poll; focus / reconnect catch up
-  if (document.hidden || !navigator.onLine) return next(e);
+  if ((typeof document !== "undefined" && document.hidden) || (typeof navigator !== "undefined" && !navigator.onLine)) {
+    return;
+  }
   void run(e);
 }
 
@@ -158,16 +166,34 @@ export function swr<T>(key: () => string | null, fetcher: (url: string) => Promi
       const onFocus = () => {
         if (document.hidden) return;
         const now = performance.now();
-        if (now - e.focusAt < (opts.focusThrottleInterval ?? 5000)) return;
+        if (now - e.focusAt < (opts.focusThrottleInterval ?? 5000)) {
+          // timer was paused while hidden: re-arm without forcing a focus fetch inside throttle window
+          if (!e.timer && !e.inflight) next(e);
+          return;
+        }
         e.focusAt = now;
         void run(e);
       };
-      const onOnline = () => void run(e);
+      const onVisibilityResume = () => {
+        if (document.hidden) {
+          if (e.timer) {
+            clearTimeout(e.timer);
+            e.timer = null;
+          }
+          return;
+        }
+        if (opts.revalidateOnFocus ?? true) onFocus();
+        else if (!e.timer && !e.inflight) next(e);
+      };
+      const onOnline = () => {
+        if (opts.revalidateOnReconnect ?? true) void run(e);
+        else if (!e.timer && !e.inflight) next(e);
+      };
       if (opts.revalidateOnFocus ?? true) {
         window.addEventListener("focus", onFocus);
-        document.addEventListener("visibilitychange", onFocus);
       }
-      if (opts.revalidateOnReconnect ?? true) window.addEventListener("online", onOnline);
+      document.addEventListener("visibilitychange", onVisibilityResume);
+      window.addEventListener("online", onOnline);
       // SWR ignores focus right after mount: the mount fetch covers it
       e.focusAt = performance.now();
       // a preload that already answered within the dedupe window is the mount fetch
@@ -180,7 +206,7 @@ export function swr<T>(key: () => string | null, fetcher: (url: string) => Promi
           e.timer = null;
         }
         window.removeEventListener("focus", onFocus);
-        document.removeEventListener("visibilitychange", onFocus);
+        document.removeEventListener("visibilitychange", onVisibilityResume);
         window.removeEventListener("online", onOnline);
       };
     });

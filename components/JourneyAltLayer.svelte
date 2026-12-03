@@ -40,12 +40,16 @@
   let fitted: ConnectionItinerary | null = null;
   $effect(() => {
     const first = routes[0]?.it ?? null;
-    if (!fit || !first || first === fitted) return;
+    if (!first) {
+      fitted = null;
+      return;
+    }
+    if (!fit || first === fitted) return;
     const pts = routes.flatMap((r) => r.legs.flatMap(legPoints));
     if (pts.length < 2) return;
     fitted = first;
     const reduce = prefersReducedMotion();
-    map.getContainer().classList.add("map-moving");
+    if (!reduce) map.getContainer().classList.add("map-moving");
     map.fitBounds(L.latLngBounds(pts), {
       paddingTopLeft: [440, 60],
       paddingBottomRight: [60, 40],
@@ -76,7 +80,7 @@
     const m = L.marker(at, { icon: makeJourneyCalloutIcon(mins(it)), zIndexOffset: 400 });
     return m
       .on("click", () => choose(key))
-      .on("keypress", ({ originalEvent: e }) => {
+      .on("keydown", ({ originalEvent: e }) => {
         // Leaflet makes the icon a focusable button but fires no click from the keyboard
         if (e.key !== "Enter" && e.key !== " ") return;
         e.preventDefault();

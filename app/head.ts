@@ -86,16 +86,20 @@ function share(page: Page, url: string): string[] {
 }
 
 export function head(page: Page): string {
+  const isMap = page.path === "/";
+  // Only the map page locks pinch-zoom (Leaflet owns touch zoom); text and table pages stay zoomable for accessibility.
+  // not black-translucent: iOS 26 standalone then sizes the web view one status bar short and leaves a
+  // dead strip at the bottom (WebKit bug 301108); viewport-fit=cover: safe-area insets per component
+  const viewport = isMap
+    ? "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"
+    : "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content";
   return [
     `<meta charset="utf-8">`,
-    // not black-translucent: iOS 26 standalone then sizes the web view one status bar short and leaves a
-    // dead strip at the bottom (WebKit bug 301108); viewport-fit=cover: safe-area insets per component
-    `<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">`,
+    `<meta name="viewport" content="${viewport}">`,
     `<script>${THEME_SCRIPT}</script>`,
     // a <link>, not a JS import: the dev server would inject the styles only after the whole module graph ran
+    `<link rel="preload" href="./fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin>`,
     `<link rel="stylesheet" href="/globals.css">`,
-    `<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f0e15">`,
-    `<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f3f2f7">`,
     `<title>${esc(page.title)}</title>`,
     `<meta name="description" content="${esc(page.description)}">`,
     `<meta name="application-name" content="Unimaps">`,
@@ -109,10 +113,14 @@ export function head(page: Page): string {
     `<link rel="icon" href="/favicon.svg" type="image/svg+xml">`,
     `<link rel="icon" href="/icon-192.png" type="image/png" sizes="192x192">`,
     `<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180" type="image/png">`,
-    `<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin="">`,
-    `<link rel="dns-prefetch" href="https://tiles.openfreemap.org">`,
-    `<link rel="preconnect" href="https://tile.openstreetmap.org" crossorigin="">`,
-    `<link rel="dns-prefetch" href="https://tile.openstreetmap.org">`,
+    ...(isMap
+      ? [
+          `<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin="">`,
+          `<link rel="dns-prefetch" href="https://tiles.openfreemap.org">`,
+          `<link rel="preconnect" href="https://tile.openstreetmap.org" crossorigin="">`,
+          `<link rel="dns-prefetch" href="https://tile.openstreetmap.org">`,
+        ]
+      : []),
     ...(page.path === undefined ? [] : share(page, SITE_URL + page.path)),
   ].join("\n    ");
 }

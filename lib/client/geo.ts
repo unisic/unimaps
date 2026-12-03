@@ -6,15 +6,17 @@ export function haversineMeters(aLat: number, aLon: number, bLat: number, bLon: 
   const rad = Math.PI / 180;
   const dLat = (bLat - aLat) * rad;
   const dLon = (bLon - aLon) * rad;
-  const s =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(aLat * rad) * Math.cos(bLat * rad) * Math.sin(dLon / 2) ** 2;
+  const s = Math.min(
+    1,
+    Math.sin(dLat / 2) ** 2 + Math.cos(aLat * rad) * Math.cos(bLat * rad) * Math.sin(dLon / 2) ** 2,
+  );
   return 6371000 * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
 }
 
 /** "230 m" below 1 km, then "1,4 km" (Polish decimal comma). */
 export function formatDistance(m: number): string {
-  if (m < 1000) return `${Math.round(m / 10) * 10} m`;
+  const rounded = Math.round(m / 10) * 10;
+  if (rounded < 1000) return `${rounded} m`;
   return `${(m / 1000).toFixed(1).replace(".", ",")} km`;
 }
 
@@ -26,16 +28,30 @@ export function formatWalk(m: number): string {
   return `~${Math.max(1, Math.ceil(m / WALK_MPS / 60))} min pieszo`;
 }
 
-/** The `limit` stops closest to `pos`, nearest first. O(n) over ~956 stops. */
+/** The `limit` stops closest to `pos`, nearest first. Uses an O(n * limit) insertion buffer (no 7k-element sort). */
 export function nearestStops(
   stops: Stop[],
   pos: { lat: number; lon: number },
   limit: number,
+  maxDistM = Infinity,
 ): Array<{ s: Stop; dist: number }> {
-  return stops
-    .map((s) => ({ s, dist: haversineMeters(pos.lat, pos.lon, s.lat, s.lon) }))
-    .sort((a, b) => a.dist - b.dist)
-    .slice(0, limit);
+  if (limit <= 0 || stops.length === 0) return [];
+  const best: Array<{ s: Stop; dist: number }> = [];
+  for (let i = 0; i < stops.length; i++) {
+    const s = stops[i];
+    const dist = haversineMeters(pos.lat, pos.lon, s.lat, s.lon);
+    if (dist > maxDistM) continue;
+    if (best.length === limit && dist >= best[limit - 1].dist) continue;
+    let j = best.length;
+    if (j < limit) best.push({ s, dist });
+    else j = limit - 1;
+    while (j > 0 && best[j - 1].dist > dist) {
+      best[j] = best[j - 1];
+      j--;
+    }
+    best[j] = { s, dist };
+  }
+  return best;
 }
 
 export interface ActiveStopResult {
@@ -127,10 +143,11 @@ export function findActiveStop(
   for (let i = 0; i < n - 1; i++) {
     const A = stops[i];
     const B = stops[i + 1];
-    if (!A || !B || !Number.isFinite(A.lat) || !Number.isFinite(B.lat)) continue;
+    if (!A || !B || !Number.isFinite(A.lat) || !Number.isFinite(A.lon) || !Number.isFinite(B.lat) || !Number.isFinite(B.lon))
+      continue;
 
     const midLat = ((A.lat + B.lat) / 2) * rad;
-    const cosLat = Math.cos(midLat);
+    const cosLat = Math.max(1e-6, Math.cos(midLat));
     const dx = (B.lon - A.lon) * cosLat;
     const dy = B.lat - A.lat;
     const L2 = dx * dx + dy * dy;

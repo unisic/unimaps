@@ -83,24 +83,43 @@ export function tripWarming(tripId: string | number): boolean {
   return warmingTrips.has(String(tripId));
 }
 
+/** Race a shared promise against a caller's own AbortSignal (resolves null if the caller aborts). */
+function withCallerSignal<T>(p: Promise<T>, signal?: AbortSignal): Promise<T | null> {
+  if (!signal) return p;
+  if (signal.aborted) return Promise.resolve(null);
+  return new Promise<T | null>((resolve) => {
+    const onAbort = () => resolve(null);
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(null);
+      },
+    );
+  });
+}
+
 export function getTrip(tripId: string | number, signal?: AbortSignal): Promise<Trip | null> {
+  if (signal?.aborted) return Promise.resolve(null);
   const key = String(tripId);
   const hit = tripCache.get(key);
-  if (hit) return hit;
-  // This promise is SHARED by every concurrent caller. Never let it reject: a
-  // rethrown AbortError from the first caller's signal would poison the promise
-  // for everyone else awaiting it (e.g. leaving MapApp's trip stuck loading).
-  // Retry transient 429 (rate-limited) bursts with backoff, resolve null on
-  // final failure and drop the key so a later caller retries.
+  if (hit) return withCallerSignal(hit, signal);
+  // This promise is SHARED by every concurrent caller: never bind the underlying fetch to
+  // Caller 1's AbortSignal (aborting Caller 1 would poison Caller 2 with null). Use a
+  // per-request timeout instead, and race each caller's signal locally via withCallerSignal.
   const fetchWithRetry = async (retries = 2, delayMs = 150): Promise<Trip | null> => {
     try {
-      const tr = await fetchJSON<Trip>(`/api/trip/${encodeURIComponent(key)}`, { signal });
+      const tr = await fetchJSON<Trip>(`/api/trip/${encodeURIComponent(key)}`);
       warmingTrips.delete(key);
       // a still-routing road shape will be ready soon — don't pin "pending" for the session
       if (!tr?.times?.length || tr.shape_status === "pending") tripCache.delete(key);
       return tr;
     } catch (err: unknown) {
-      if (retries > 0 && err instanceof HttpError && err.status === 429 && !signal?.aborted) {
+      if (retries > 0 && err instanceof HttpError && err.status === 429) {
         await new Promise((resolve) => setTimeout(resolve, delayMs));
         return fetchWithRetry(retries - 1, delayMs * 2);
       }
@@ -113,7 +132,7 @@ export function getTrip(tripId: string | number, signal?: AbortSignal): Promise<
   const p = fetchWithRetry();
   tripCache.set(key, p);
   capMap(tripCache, TRIP_CACHE_MAX);
-  return p;
+  return withCallerSignal(p, signal);
 }
 
 interface TripsBatchResponse {
@@ -131,45 +150,60 @@ export async function getTripsBatch(
   signal?: AbortSignal,
 ): Promise<Map<string, Trip | null>> {
   const result = new Map<string, Trip | null>();
-  const missing: string[] = [];
+  const pendingHits: Array<[string, Promise<Trip | null>]> = [];
+  const missingSet = new Set<string>();
 
   for (const tid of tripIds) {
     const key = String(tid);
     const hit = tripCache.get(key);
     if (hit) {
-      result.set(key, await hit);
+      if (!result.has(key)) pendingHits.push([key, hit]);
     } else {
-      missing.push(key);
+      missingSet.add(key);
     }
   }
+  const missing = [...missingSet];
 
-  if (!missing.length) return result;
-
-  const BATCH_SIZE = 100;
-  for (let i = 0; i < missing.length; i += BATCH_SIZE) {
-    if (signal?.aborted) break;
-    const chunk = missing.slice(i, i + BATCH_SIZE);
-    try {
-      const res = await fetchJSON<TripsBatchResponse>(
-        `/api/trips?ids=${chunk.map(encodeURIComponent).join(",")}`,
-        { signal },
-      );
-      for (const id of chunk) {
-        const tr = res.trips?.[id] ?? null;
-        if (tr && tr.shape_status !== "pending") tripCache.set(id, Promise.resolve(tr));
-        result.set(id, tr);
-      }
-    } catch (err) {
-      // abort: the caller is gone; 429: one getTrip per id would multiply the throttled requests
-      if (signal?.aborted || (err instanceof HttpError && err.status === 429)) break;
-      await Promise.all(
-        chunk.map(async (id) => {
-          const tr = await getTrip(id, signal);
+  const batchPromise = (async () => {
+    if (!missing.length) return;
+    const BATCH_SIZE = 100;
+    for (let i = 0; i < missing.length; i += BATCH_SIZE) {
+      if (signal?.aborted) break;
+      const chunk = missing.slice(i, i + BATCH_SIZE);
+      try {
+        const res = await fetchJSON<TripsBatchResponse>(
+          `/api/trips?ids=${chunk.map(encodeURIComponent).join(",")}`,
+          { signal },
+        );
+        for (const id of chunk) {
+          const tr = res.trips?.[id] ?? null;
+          if (tr && tr.shape_status !== "pending") tripCache.set(id, Promise.resolve(tr));
           result.set(id, tr);
-        }),
-      );
+        }
+      } catch (err) {
+        // abort: the caller is gone; 429: one getTrip per id would multiply the throttled requests
+        if (signal?.aborted || (err instanceof HttpError && err.status === 429)) break;
+        // bounded concurrency (max 6) so a 5xx batch fallback does not open 100 sockets at once
+        const CONCURRENCY = 6;
+        let idx = 0;
+        const worker = async () => {
+          while (idx < chunk.length && !signal?.aborted) {
+            const id = chunk[idx++];
+            const tr = await getTrip(id, signal);
+            result.set(id, tr);
+          }
+        };
+        await Promise.all(Array.from({ length: Math.min(CONCURRENCY, chunk.length) }, worker));
+      }
     }
-  }
+  })();
+
+  await Promise.all([
+    batchPromise,
+    ...pendingHits.map(async ([key, hit]) => {
+      result.set(key, await withCallerSignal(hit, signal));
+    }),
+  ]);
 
   capMap(tripCache, TRIP_CACHE_MAX);
   return result;
@@ -192,8 +226,9 @@ async function fetchChunkRoute(points: LatLng[]): Promise<LatLng[]> {
   const key = points.map((p) => `${p[0].toFixed(5)},${p[1].toFixed(5)}`).join(";");
   const hit = routeCache.get(key);
   if (hit) {
+    // Wait for the in-flight request; if it fails, return straight fallback instead of spawning duplicate OSRM calls
     const res = await hit;
-    if (res && res.length >= 2) return res;
+    return res && res.length >= 2 ? res : points;
   }
   const p = (async (): Promise<LatLng[] | null> => {
     const coords = points.map((pt) => `${pt[1]},${pt[0]}`).join(";");
@@ -341,6 +376,11 @@ export interface GetConnectionsOptions {
 }
 
 let trafficOff = false;
+
+/** True once the server answered 404 (traffic endpoint not configured). */
+export function isTrafficOff(): boolean {
+  return trafficOff;
+}
 
 /** Live road speed (m/s) at a point from /api/traffic; null when unknown, failed or aborted. A 404 (no TomTom key
  *  on the server) turns it off for the page's life. */

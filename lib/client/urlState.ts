@@ -37,9 +37,9 @@ export function parseUrlState(search: string): UrlState {
   let map: UrlState["map"] = null;
   const m = p.get("map");
   if (m) {
-    const parts = m.split(",").map(Number);
-    if (parts.length === 3) {
-      const [lat, lon, zoom] = parts;
+    const rawParts = m.split(",");
+    if (rawParts.length === 3 && rawParts.every((x) => x.trim().length > 0)) {
+      const [lat, lon, zoom] = rawParts.map(Number);
       if (
         Number.isFinite(lat) &&
         Number.isFinite(lon) &&

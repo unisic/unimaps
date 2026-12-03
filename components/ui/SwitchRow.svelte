@@ -26,7 +26,7 @@
   <span
     class="relative inline-flex h-[22px] w-[38px] shrink-0 items-center rounded-full px-[3px] transition-colors duration-200 {checked
       ? 'bg-primary'
-      : 'bg-tint/12'}"
+      : 'bg-tint/20 ring-1 ring-inset ring-tint/15'}"
     aria-hidden="true"
   >
     <span

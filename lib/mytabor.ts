@@ -41,21 +41,20 @@ export interface MytaborRoute {
 
 /**
  * mytabor feed -> the zbiorkom side tail of the rybnik city (`<route type>_` dropped) and the
- * organiser owning the vehicles: KM Rybnik is the default agency, MZK Jastrzębie-Zdrój's agency
- * `JASTRZEBIE` runs both the MZK and the Żory BKM vehicles (their numbers do not collide; KMR's and
- * BKM's do, so BKM never maps to the default).
+ * organiser owning the vehicles: KM Rybnik is the default agency, MZK Jastrzębie-Zdrój is
+ * `JASTRZEBIE`, and BKM Żory has its own `ZORY` agency in zbiorkom.
  */
 const FEEDS = new Map<string, { prefix: string; rank: number; org: string }>([
   ["KMR", { prefix: "rybnik:", rank: 0, org: "default" }],
   ["MZK", { prefix: "rybnik:JASTRZEBIE_", rank: 0, org: "JASTRZEBIE" }],
-  ["BKM", { prefix: "rybnik:JASTRZEBIE_", rank: 1, org: "BKM" }],
+  ["BKM", { prefix: "rybnik:ZORY_", rank: 0, org: "ZORY" }],
 ]);
 
 /** mytabor's `routeCompany` -> the rybnik organiser (cities.json `rybnik.agencies` key) */
 const ORGANISERS: Record<string, string> = {
   "Komunikacja Miejska Rybnik": "default",
   "MZK Jastrzębie-Zdrój": "JASTRZEBIE",
-  "BKM Żory": "BKM",
+  "BKM Żory": "ZORY",
   "Komunikacja gminna - Pawłowice": "PAWLOWICE",
   "Komunikacja gminna - Świerklany": "SWIERKLANY",
 };
@@ -67,7 +66,8 @@ const ORGANISERS: Record<string, string> = {
  */
 const LINE_FEEDS: Record<string, string[]> = {
   default: ["KMR"],
-  JASTRZEBIE: ["SWIERKLANY", "BKM", "MZK"],
+  JASTRZEBIE: ["SWIERKLANY", "MZK"],
+  ZORY: ["BKM"],
 };
 
 const text = (s: unknown): string | undefined => (typeof s === "string" && s.trim() ? s.trim() : undefined);

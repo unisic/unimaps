@@ -49,6 +49,8 @@
 <script lang="ts">
   import { untrack } from "svelte";
 
+  import { isSoftwareWebGL } from "@/lib/client/deviceProfile";
+
   /**
    * Renders an OpenFreeMap vector style (MapLibre GL) as the Leaflet base layer:
    * the same free, keyless, crisp basemap zbiorkom.live uses, tuned for low-end
@@ -120,8 +122,42 @@
           pruneDetailLayers: perf.pruneDetailLayers,
         }) as unknown as StyleSpecification,
     };
-    const layer = L.maplibreGL(opts);
-    layer.addTo(map);
+
+    let layer: ReturnType<typeof L.maplibreGL> | undefined;
+    try {
+      layer = L.maplibreGL(opts);
+      layer.addTo(map);
+    } catch {
+      // WebGL disabled or context creation failed: roll back partial Leaflet registration before falling back to raster
+      if (layer) {
+        const raw = layer as unknown as {
+          _glMap?: { remove(): void } | null;
+          _container?: HTMLElement | null;
+          _map?: L.Map | null;
+          _leaflet_id?: number;
+          getEvents?: () => Record<string, L.LeafletEventHandlerFn>;
+        };
+        try {
+          if (raw._glMap) {
+            map.removeLayer(layer);
+          } else {
+            const evs = raw.getEvents?.();
+            if (evs) {
+              for (const [ev, fn] of Object.entries(evs)) map.off(ev, fn, layer);
+            }
+            raw._container?.remove();
+            const mapLayers = (map as unknown as { _layers?: Record<number, L.Layer> })._layers;
+            if (mapLayers && raw._leaflet_id != null) delete mapLayers[raw._leaflet_id];
+            raw._map = null;
+          }
+        } catch {
+          /* best-effort rollback */
+        }
+      }
+      untrack(() => report?.("failed"));
+      return;
+    }
+
     // filter the GL container, not the markers/routes in the other panes
     const container = layer.getContainer();
     container.style.filter = filter ?? "";
@@ -132,7 +168,21 @@
     // the caller's handler reads its own state: tracked here, it would re-create the layer
     untrack(() => report?.("loading"));
     const gl = layer.getMaplibreMap(); // _glMap exists synchronously after addTo
+    const canvas = gl.getCanvas();
+    // If running on a software WebGL rasterizer (SwiftShader/llvmpipe), cap pixelRatio to 1 to avoid stutter
+    try {
+      const ctx = (canvas.getContext("webgl2") ?? canvas.getContext("webgl")) as
+        | WebGLRenderingContext
+        | WebGL2RenderingContext
+        | null;
+      if (isSoftwareWebGL(ctx) && gl.getPixelRatio() > 1) gl.setPixelRatio(1);
+    } catch {
+      // ignore context inspection failures
+    }
+
     let settled = false;
+    let disposed = false;
+    let styleRaf = 0;
     let contextLostTimer = 0;
 
     const onRender = () => {
@@ -163,7 +213,7 @@
     let styleArrived = false;
     const onStyleData = () => {
       styleArrived = true;
-      requestAnimationFrame(checkReady);
+      styleRaf = requestAnimationFrame(checkReady);
     };
     gl.once("styledata", onStyleData);
     gl.once("load", checkReady);
@@ -194,12 +244,15 @@
       e.originalEvent?.preventDefault();
       window.clearTimeout(contextLostTimer);
       contextLostTimer = window.setTimeout(() => {
-        report?.("failed");
+        if (!disposed) report?.("failed");
       }, CONTEXT_RESTORE_MS);
     };
     const onContextRestored = () => {
       window.clearTimeout(contextLostTimer);
-      gl.triggerRepaint();
+      if (!disposed) {
+        gl.resize();
+        gl.triggerRepaint();
+      }
     };
     gl.on("webglcontextlost", onContextLost);
     gl.on("webglcontextrestored", onContextRestored);
@@ -207,12 +260,15 @@
     /* re-measure once layout settles (dvh on mobile): a canvas created from a
        stale container size renders a mis-sized patch until something resizes */
     const raf = requestAnimationFrame(() => {
-      if (!settled) gl.resize();
+      if (!disposed) gl.resize();
     });
 
     return () => {
       // unhook GL listeners before removeLayer: onRemove nulls the GL map
+      disposed = true;
+      settled = true;
       cancelAnimationFrame(raf);
+      if (styleRaf) cancelAnimationFrame(styleRaf);
       window.clearTimeout(timer);
       window.clearTimeout(contextLostTimer);
       gl.off("webglcontextlost", onContextLost);

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { onDestroy, untrack } from "svelte";
 
   import BottomSheet from "@/components/BottomSheet.svelte";
   import { useNow } from "@/components/hooks.svelte";
@@ -138,36 +138,62 @@
     "ticketMachine",
   ] as const satisfies readonly (keyof VehicleFeatures)[];
 
-  /** % of a half-row rail the vehicle has covered; `x` = stop units travelled into that half */
-  const railFill = (x: number) => Math.max(0, Math.min(100, x * 200));
+  /** Fraction [0..1] of a half-row rail the vehicle has covered; `x` = stop units travelled into that half */
+  const railScale = (x: number) => Math.max(0, Math.min(1, x * 2));
   /** the travelled rail: opaque (it covers the line-coloured rail underneath) */
   const RAIL_DONE = "color-mix(in srgb, var(--color-tint) 16%, var(--color-surface))";
   const SAFE_PAD = "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)";
+  const alertsPlural = (n: number) => (n === 1 ? "powiadomienie" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "powiadomienia" : "powiadomień");
+
+  let alive = true;
+  onDestroy(() => {
+    alive = false;
+  });
 
   const clock = useNow();
   const now = $derived(clock.current);
   const alertByKey = $derived(new Map(alerts.current.map((a) => [a.key, a])));
   /** alert key of the stop row whose 3/5/10 min picker is open */
   let alertMenu = $state<string | null>(null);
-  /* the ⋮ menu's anchor (viewport px) while it is open */
-  let menuAt = $state.raw<{ top: number; right: number } | null>(null);
+  let alertTriggerEl: HTMLButtonElement | null = null;
+  /* the ⋮ menu's anchor (viewport px) while it is open, flipped upward if near the bottom */
+  let menuAt = $state.raw<{ top?: number; bottom?: number; right: number; maxH: number } | null>(null);
   let menuBtn: HTMLButtonElement | undefined = $state();
   let menuEl: HTMLDivElement | undefined = $state();
   let scrollEl: HTMLDivElement | undefined = $state();
+
+  /** Mounts the fixed details menu on document.body so BottomSheet's translate3d does not trap its containing block. */
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      },
+    };
+  }
 
   /* last-known live fix: when the vehicle drops off the 5 s feed mid-view
      (finished/stale/pruned) keep the freshest progress instead of regressing
      to the opening snapshot; reset whenever a different trip is shown */
   type Held = { gen: number; veh: Vehicle | null; vti: number | null };
-  let held: Held | null = null;
-  const lastLive = $derived.by((): Held => {
-    let l: Held = held && held.gen === trip.gen ? held : { gen: trip.gen, veh: null, vti: null };
-    if (liveVeh && l.veh !== liveVeh) {
-      l = { gen: trip.gen, veh: liveVeh, vti: liveVeh.geo_seq ?? liveVeh.current_stop_sequence ?? l.vti };
-    }
-    held = l;
-    return l;
+  let held = $state.raw<Held | null>(null);
+  $effect(() => {
+    const lv = liveVeh;
+    const g = trip.gen;
+    if (!lv) return;
+    untrack(() => {
+      const prev = held && held.gen === g ? held : null;
+      if (prev?.veh === lv) return;
+      held = { gen: g, veh: lv, vti: lv.geo_seq ?? lv.current_stop_sequence ?? prev?.vti ?? null };
+    });
   });
+  const lastLive = $derived<Held>(
+    liveVeh
+      ? { gen: trip.gen, veh: liveVeh, vti: liveVeh.geo_seq ?? liveVeh.current_stop_sequence ?? (held?.gen === trip.gen ? held.vti : null) }
+      : held && held.gen === trip.gen
+        ? held
+        : { gen: trip.gen, veh: null, vti: null },
+  );
 
   const currentVeh = $derived(liveVeh ?? lastLive.veh ?? vehMeta);
   /* the zbiorkom city of the trip (its ids carry the slug); "bb" for KB/MZK */
@@ -338,6 +364,7 @@
      Page-only (needs the poll), so the screen stays on while armed; the sheet is keyed by trip.gen, a new
      trip starts clean. The effect below fires it once per arm */
   let alight = $state.raw<{ idx: number; name: string; fired: boolean } | null>(null);
+  let alightSeq = 0;
   const armed = $derived(alight != null && !alight.fired);
   $effect(() => {
     const a = alight;
@@ -354,13 +381,21 @@
   });
   /* runs from a tap, so the permission prompt is allowed; without permission the toast and vibration still fire */
   async function pickAlight(idx: number) {
+    const seq = ++alightSeq;
     if (armed && alight?.idx === idx) {
       alight = null;
       return onShowToast("Alarm wysiadania wyłączony.");
     }
     const name = displayStopName(rawTimes[idx].stop_name);
     alight = { idx, name, fired: false };
-    if (typeof Notification !== "undefined" && Notification.permission === "default") await Notification.requestPermission();
+    if (typeof Notification !== "undefined" && Notification.permission === "default") {
+      try {
+        await Notification.requestPermission();
+      } catch {
+        /* ignore permission errors */
+      }
+    }
+    if (!alive || seq !== alightSeq || !armed || alight?.idx !== idx) return;
     onShowToast(`Powiadomię przed ${rail ? "stacją" : "przystankiem"} ${name}. Zostaw aplikację otwartą.`);
   }
 
@@ -386,20 +421,33 @@
     return vti;
   });
 
-  /* centre the row inside the list only: scrollIntoView also scrolls every ancestor, including the
-     overflow-hidden app root while the sheet is still sliding in */
+  /* centre the active row on open and while the user hasn't manually scrolled away */
+  let userScrolled = false;
+  $effect(() => {
+    const box = scrollEl;
+    if (!box) return;
+    const mark = () => {
+      userScrolled = true;
+    };
+    box.addEventListener("wheel", mark, { passive: true });
+    box.addEventListener("touchstart", mark, { passive: true });
+    return () => {
+      box.removeEventListener("wheel", mark);
+      box.removeEventListener("touchstart", mark);
+    };
+  });
   $effect(() => {
     // read before the ?. chain: a short-circuit while the list is still loading would drop the dependency
     const idx = scrollTargetIdx;
     const box = scrollEl;
     const row = box?.querySelector("ol")?.children[idx];
-    if (!box || !row) return;
+    if (!box || !row || userScrolled) return;
     const b = box.getBoundingClientRect();
     const r = row.getBoundingClientRect();
     box.scrollTo({ top: box.scrollTop + r.top - b.top - (box.clientHeight - r.height) / 2, behavior: "smooth" });
   });
 
-  /* close the menu on a tap outside it, on resize, and on Escape before the sheet's own Escape closes the trip */
+  /* close the ⋮ menu on a tap outside (including sheet drags), scroll, resize, or Escape */
   $effect(() => {
     if (!menuAt) return;
     const onDown = (e: PointerEvent) => {
@@ -412,40 +460,58 @@
       menuAt = null;
       menuBtn?.focus();
     };
-    const onResize = () => (menuAt = null);
+    const onDismiss = () => (menuAt = null);
     document.addEventListener("pointerdown", onDown);
     window.addEventListener("keydown", onKey, true);
-    window.addEventListener("resize", onResize);
+    window.addEventListener("resize", onDismiss);
     return () => {
       document.removeEventListener("pointerdown", onDown);
       window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("resize", onResize);
+      window.removeEventListener("resize", onDismiss);
     };
   });
 
-  function menuPos(): { top: number; right: number } | null {
+  /* close the inline alert lead-time picker on Escape or outside click */
+  $effect(() => {
+    if (!alertMenu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      const trigger = alertTriggerEl;
+      alertMenu = null;
+      alertTriggerEl = null;
+      if (trigger?.isConnected) trigger.focus();
+    };
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Element | null;
+      if (!target?.closest?.("[data-alert-picker]")) {
+        alertMenu = null;
+        alertTriggerEl = null;
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    document.addEventListener("pointerdown", onDown);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("pointerdown", onDown);
+    };
+  });
+
+  function menuPos(): { top?: number; bottom?: number; right: number; maxH: number } | null {
     const r = menuBtn?.getBoundingClientRect();
-    return r ? { top: r.bottom + 6, right: Math.max(12, window.innerWidth - r.right) } : null;
+    if (!r) return null;
+    const right = Math.max(12, window.innerWidth - r.right);
+    const spaceBelow = window.innerHeight - r.bottom - 18;
+    const spaceAbove = r.top - 18;
+    // Flip upward when near the bottom (e.g. mobile peek snap) so the menu never clips off-screen
+    if (spaceBelow < 220 && spaceAbove > spaceBelow) {
+      return { bottom: window.innerHeight - r.top + 6, right, maxH: Math.max(160, spaceAbove) };
+    }
+    return { top: r.bottom + 6, right, maxH: Math.max(160, spaceBelow) };
   }
   function toggleMenu() {
     menuAt = menuAt ? null : menuPos();
   }
-  /* the menu is position: fixed, placed once from the button's rect: when the sheet settles to another
-     snap, its height transition ends or the viewport shifts (iOS), the button moves and the menu stayed
-     behind, hanging over the stop list. Follow the button every frame while it is open (one rect read). */
-  const menuOpen = $derived(menuAt != null);
-  $effect(() => {
-    if (!menuOpen) return;
-    let raf = 0;
-    const follow = () => {
-      const p = menuPos();
-      const cur = untrack(() => menuAt);
-      if (p && cur && (Math.abs(p.top - cur.top) > 0.5 || Math.abs(p.right - cur.right) > 0.5)) menuAt = p;
-      raf = requestAnimationFrame(follow);
-    };
-    raf = requestAnimationFrame(follow);
-    return () => cancelAnimationFrame(raf);
-  });
 
   const feats = $derived(currentVeh?.features);
   const locateFix = $derived(
@@ -463,6 +529,7 @@
           : "Ta przeglądarka nie obsługuje powiadomień.",
       );
     const perm = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
+    if (!alive) return;
     if (perm !== "granted") return onShowToast("Powiadomienia są zablokowane. Włącz je w ustawieniach przeglądarki.");
     const ok = addAlert({
       key,
@@ -476,7 +543,7 @@
     onShowToast(
       ok
         ? `Powiadomię ${leadMin} min przed odjazdem linii ${trip.line}.`
-        : `Najwyżej ${MAX_ALERTS} powiadomienia naraz. Wyłącz któreś dzwonkiem.`,
+        : `Najwyżej ${MAX_ALERTS} ${alertsPlural(MAX_ALERTS)} naraz. Wyłącz któreś dzwonkiem.`,
     );
   }
 
@@ -635,16 +702,19 @@
         </IconButton>
       </div>
       {#if hasDetails && menuAt}
-        <!-- fixed: the sheet's overflow-hidden would clip it at the peek height. Its pointerdown must not reach
-             the header's drag zone -->
+        <!-- portaled to body: BottomSheet's translate3d would otherwise become the fixed containing block and shift it off-screen -->
         <div
+          use:portal
           bind:this={menuEl}
           role="presentation"
           onpointerdown={(e) => e.stopPropagation()}
-          class="surface fixed z-20 w-[min(300px,calc(100vw-24px))] overflow-y-auto rounded-[20px] p-2 text-[13.5px] animate-drop"
-          style:top="{menuAt.top}px"
+          class="surface kb-scroll fixed z-[1050] w-[min(300px,calc(100vw-24px))] overflow-y-auto rounded-[20px] p-2 text-[13.5px] animate-drop {menuAt.bottom != null
+            ? 'origin-bottom-right'
+            : 'origin-top-right'}"
+          style:top={menuAt.top != null ? `${menuAt.top}px` : undefined}
+          style:bottom={menuAt.bottom != null ? `${menuAt.bottom}px` : undefined}
           style:right="{menuAt.right}px"
-          style:max-height="calc(100dvh - {menuAt.top + 12}px)"
+          style:max-height="calc({menuAt.maxH}px - env(safe-area-inset-bottom, 0px))"
         >
           <div class="flex items-center gap-2 pl-3">
             <span
@@ -668,7 +738,7 @@
                 menuAt = null;
                 onOpenVehicleCard(side);
               }}
-              class="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
+              class="tap group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
             >
               <Icon icon={CardsIcon} class="text-[17px] text-text-mute" />
               <span class="min-w-0 flex-1">
@@ -690,7 +760,7 @@
                 menuAt = null;
                 onOpenAlerts(alertsCtx);
               }}
-              class="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text transition-colors hover:bg-tint/5"
+              class="tap flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text transition-colors hover:bg-tint/5"
             >
               <Icon icon={WarningCircleIcon} class="text-[17px] {ownAlerts.length ? 'text-late' : 'text-text-mute'}" />
               <span class="min-w-0 flex-1">Utrudnienia</span>
@@ -811,8 +881,8 @@
                   {#if !r.first}
                     <span class="absolute -top-0.5 left-1/2 h-[calc(50%+2px)] w-1.5 -translate-x-1/2" style:background={lineColor}>
                       <span
-                        class="absolute inset-x-0 top-0 transition-[height] duration-700 ease-out-soft"
-                        style:height="{railFill(railPos - idx + 0.5)}%"
+                        class="absolute inset-0 origin-top transition-transform duration-200 ease-out-soft"
+                        style:transform="scaleY({railScale(railPos - idx + 0.5)})"
                         style:background={RAIL_DONE}
                       ></span>
                     </span>
@@ -820,8 +890,8 @@
                   {#if !r.last}
                     <span class="absolute -bottom-0.5 left-1/2 h-[calc(50%+2px)] w-1.5 -translate-x-1/2" style:background={lineColor}>
                       <span
-                        class="absolute inset-x-0 top-0 transition-[height] duration-700 ease-out-soft"
-                        style:height="{railFill(railPos - idx)}%"
+                        class="absolute inset-0 origin-top transition-transform duration-200 ease-out-soft"
+                        style:transform="scaleY({railScale(railPos - idx)})"
                         style:background={RAIL_DONE}
                       ></span>
                     </span>
@@ -835,7 +905,7 @@
                   ></span>
                   {#if isLiveWithLoc && Math.round(railPos) === idx}
                     <span
-                      class="absolute left-1/2 z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-[14px] text-white transition-[top] duration-700 ease-out-soft"
+                      class="absolute left-1/2 z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-[14px] text-white transition-[top] duration-300 ease-out-soft"
                       style:top="{50 + (railPos - idx) * 100}%"
                       style:background={lineColor}
                       style:box-shadow="0 0 0 3px var(--color-surface)"
@@ -883,9 +953,20 @@
                 {@const al = r.al}
                 <button
                   type="button"
+                  data-alert-picker
                   aria-label={al ? `Wyłącz powiadomienie ${al.leadMin} min przed` : "Powiadom przed odjazdem"}
                   aria-expanded={al ? undefined : alertMenu === ak}
-                  onclick={() => (al ? removeAlert(ak) : (alertMenu = alertMenu === ak ? null : ak))}
+                  onclick={(e) => {
+                    if (al) {
+                      removeAlert(ak);
+                    } else if (alertMenu === ak) {
+                      alertMenu = null;
+                      alertTriggerEl = null;
+                    } else {
+                      alertTriggerEl = e.currentTarget;
+                      alertMenu = ak;
+                    }
+                  }}
                   class="tap grid h-11 w-10 shrink-0 place-items-center rounded-xl text-[17px] hover:bg-tint/5 {al
                     ? 'text-primary'
                     : 'text-text-mute hover:text-text'}"
@@ -914,7 +995,7 @@
               {@const stop = trip.stop}
               {@const planned = r.planned}
               <!-- aligned with the stop names, the rail runs on beside it -->
-              <div class="flex items-stretch gap-3">
+              <div data-alert-picker class="flex items-stretch gap-3">
                 <span class="w-12 shrink-0" aria-hidden="true"></span>
                 <span class="relative w-6 shrink-0" aria-hidden="true">
                   {#if !r.last}

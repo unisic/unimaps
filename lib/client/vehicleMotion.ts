@@ -442,17 +442,29 @@ export function createMotionStore(cfgIn: Partial<MotionConfig> = {}): MotionStor
   /** Target displayed along-distance (route) at local time t. */
   function targetS(tr: Track, t: number): number {
     const fixS = tr.fixS ?? 0;
-    if (tr.hold || tr.vPred <= 0 || isGhost(tr, t)) return fixS;
+    if (tr.hold || tr.vPred <= 0) return fixS;
+    if (isGhost(tr, t)) {
+      // hold at the furthest extrapolated position (or current display) rather than collapsing back to fixS
+      const dMax = travel(tr.vPred, tr.horizonMs / 1000, tr.horizonMs / 1000, cfg.rampFrac);
+      return Math.max(tr.sampled ? tr.dispS : fixS, fixS + softCap(dMax, tr.capS - fixS, brakeM(tr)));
+    }
     const d = travel(tr.vPred, (t - tr.fixT) / 1000, tr.horizonMs / 1000, cfg.rampFrac);
     return fixS + softCap(d, tr.capS - fixS, brakeM(tr));
   }
 
-  /** Target displayed position (2D modes) at local time t. */
-  function target2d(tr: Track, t: number): [number, number] {
-    if (tr.mode !== "straight" || tr.hold || tr.vPred <= 0 || isGhost(tr, t)) return [tr.fixLat, tr.fixLon];
+  /** Target displayed position (2D modes) at local time t (written into reusable scratch buffer). */
+  const t2d = { lat: 0, lon: 0 };
+  function target2d(tr: Track, t: number): { lat: number; lon: number } {
+    if (tr.mode !== "straight" || tr.hold || tr.vPred <= 0 || isGhost(tr, t)) {
+      t2d.lat = tr.fixLat;
+      t2d.lon = tr.fixLon;
+      return t2d;
+    }
     const d = softCap(travel(tr.vPred, (t - tr.fixT) / 1000, tr.horizonMs / 1000, cfg.rampFrac), tr.capDist, brakeM(tr));
     const kx = M_PER_DEG * Math.cos(tr.fixLat * RAD);
-    return [tr.fixLat + (tr.dirN * d) / M_PER_DEG, tr.fixLon + (tr.dirE * d) / kx];
+    t2d.lat = tr.fixLat + (tr.dirN * d) / M_PER_DEG;
+    t2d.lon = tr.fixLon + (tr.dirE * d) / kx;
+    return t2d;
   }
 
   function ingestOne(v: MotionInput, recvMs: number): void {
@@ -570,14 +582,14 @@ export function createMotionStore(cfgIn: Partial<MotionConfig> = {}): MotionStor
     plan(tr);
     if (tr.mode !== prevMode || shapeChanged) reanchor(tr);
 
-    // big disagreement with what's on screen → snap rather than race/rewind
-    if (tr.sampled && !tr.snapNext) {
+    // big disagreement with what's on screen → snap rather than race/rewind (only on fresh fixes, never a ghost hold)
+    if (distinct && tr.sampled && !tr.snapNext) {
       if (tr.mode === "route") {
         const e = targetS(tr, recvMs) - tr.dispS;
         if (e > cfg.snapBehindM || -e > cfg.snapAheadM) tr.snapNext = true;
       } else {
-        const [la, lo] = target2d(tr, recvMs);
-        if (segMeters(la, lo, tr.dispLat, tr.dispLon) > cfg.snap2dM) tr.snapNext = true;
+        const tp = target2d(tr, recvMs);
+        if (segMeters(tp.lat, tp.lon, tr.dispLat, tr.dispLon) > cfg.snap2dM) tr.snapNext = true;
       }
     }
   }
@@ -635,7 +647,14 @@ export function createMotionStore(cfgIn: Partial<MotionConfig> = {}): MotionStor
         offset = offset === null || Math.abs(sample - offset) > 1000 ? sample : offset + 0.3 * (sample - offset);
       }
       for (const v of vehicles) {
-        if (!v || typeof v.id !== "string" || !Number.isFinite(v.lat) || !Number.isFinite(v.lon)) continue;
+        if (
+          !v ||
+          typeof v.id !== "string" ||
+          !Number.isFinite(v.lat) ||
+          !Number.isFinite(v.lon) ||
+          Math.abs(v.lat) >= 89.9
+        )
+          continue;
         ingestOne(v, recvMs);
       }
       for (const [id, tr] of tracks) {
@@ -684,6 +703,7 @@ export function createMotionStore(cfgIn: Partial<MotionConfig> = {}): MotionStor
             // truth to come by; a bus seen reversing is worse than one a few seconds early
             tr.dispS += vT * Math.min(1, Math.max(0, 1 + e / cfg.aheadFadeM)) * dtS;
           } else if (isGhost(tr, t)) {
+            // hold smoothly without snapping backwards
             tr.dispS += e * (1 - Math.exp(-dt / 2000));
           } else {
             // the braking term slows early enough to meet the target at its own pace instead of halting on contact
@@ -706,17 +726,19 @@ export function createMotionStore(cfgIn: Partial<MotionConfig> = {}): MotionStor
         const lon = pa.lon + tr.latE / kx;
         const step = segMeters(prevLat, prevLon, lat, lon);
         tr.moving = !snap && dt > 0 && (step / dt) * 1000 > 0.5;
-        if (tr.moving || tr.heading === null) steerHeading(tr, tangentBearing(sh.pl, tr.dispS), snap ? 1e9 : dt);
+        if (tr.moving || tr.heading === null) steerHeading(tr, tangentBearing(sh.pl, tr.dispS, tr.segHint), snap ? 1e9 : dt);
         writeOut(tr, lat, lon, out);
         return true;
       }
 
-      // 2D modes: chase the target point
-      const [tLat, tLon] = target2d(tr, t);
-      let lat = tLat;
-      let lon = tLon;
+      // 2D modes: chase the target point without per-tick array allocations
+      const tp = target2d(tr, t);
+      let lat = tp.lat;
+      let lon = tp.lon;
       if (!snap) {
-        const [e, n] = localMetres(tr.dispLat, tLat, tLon, tr.dispLat, tr.dispLon);
+        const kx = M_PER_DEG * Math.cos(tr.dispLat * RAD);
+        const e = (tp.lon - tr.dispLon) * kx;
+        const n = (tp.lat - tr.dispLat) * M_PER_DEG;
         // target behind the displayed point along the way it travels (the extrapolation, else the last
         // real move: a bus that stopped after an overshoot): follow only sideways, never drive back
         const ue = tr.vPred > 0 ? tr.dirE : tr.moveE;
@@ -724,7 +746,7 @@ export function createMotionStore(cfgIn: Partial<MotionConfig> = {}): MotionStor
         const back = tr.mode === "straight" ? Math.max(0, -(e * ue + n * un)) : 0;
         const k = 1 - Math.exp(-dt / cfg.followTauMs);
         lat = tr.dispLat + ((n + back * un) * k) / M_PER_DEG;
-        lon = tr.dispLon + ((e + back * ue) * k) / (M_PER_DEG * Math.cos(tr.dispLat * RAD));
+        lon = tr.dispLon + ((e + back * ue) * k) / kx;
       }
       const step = segMeters(prevLat, prevLon, lat, lon);
       tr.moving = !snap && dt > 0 && (step / dt) * 1000 > 0.5;

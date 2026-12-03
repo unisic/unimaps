@@ -45,10 +45,12 @@
     run: () => void;
   }
 
+  const PL_COLLATOR = new Intl.Collator("pl");
+
   type Item =
     | { kind: "line"; l: LineInfo; live: number; city: City }
     | { kind: "veh"; v: Vehicle }
-    | { kind: "fleet"; f: FleetVehicleSummary; liveVeh?: Vehicle }
+    | { kind: "fleet"; f: FleetVehicleSummary }
     | { kind: "stop"; s: Stop; fav: boolean; dist: number | null }
     | { kind: "addr"; g: GeoHit; dist: number | null }
     | { kind: "action"; a: ActionDef };
@@ -74,13 +76,16 @@
 
   const OPERATOR_LABEL = { KB: "KB", MZK: "MZK", GZM: "Metropolia GZM", BOTH: "KB i MZK" } as const;
 
-  function matchesFleetKeywords(
-    q: string,
-    f: { model: string; producer: string; fuelType: string; lengthCategory: string; features: VehicleFeatures },
-  ): boolean {
-    const nm = normalizeText(f.model);
-    const np = normalizeText(f.producer);
-    if (nm.includes(q) || np.includes(q)) return true;
+  interface IndexedFleet {
+    f: FleetVehicleSummary;
+    ns: string;
+    nm: string;
+    np: string;
+  }
+
+  function matchesFleetKeywords(q: string, idx: IndexedFleet): boolean {
+    if (idx.nm.includes(q) || idx.np.includes(q)) return true;
+    const { f } = idx;
 
     if (
       (q === "wodor" || q === "wodorowy" || q === "wodorowe" || q === "wodorowych" || q === "hydrogen" || q === "h2") &&
@@ -115,8 +120,8 @@
     return false;
   }
 
-  function matchesVehicleKeywords(q: string, v: Vehicle): boolean {
-    if (v.model && normalizeText(v.model).includes(q)) return true;
+  function matchesVehicleKeywords(q: string, v: Vehicle, nm: string): boolean {
+    if (nm && nm.includes(q)) return true;
     const feat = v.features;
     if (!feat) return false;
     if (
@@ -173,6 +178,7 @@
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import { geocode, HttpError } from "@/lib/client/api";
   import { CITY, cityOfId, getPageCity, withCity } from "@/lib/client/city";
+  import { isFleetCity } from "@/lib/client/fleet";
   import { ownFirst, RAIL_NET } from "@/lib/client/railOverlay";
   import { agencyStyle, isForeignAgency, lineAgency } from "@/lib/shared/cities";
   import { favorites } from "@/lib/client/favorites";
@@ -203,9 +209,9 @@
 
   const veh = useVehicles();
   const linesQ = useLines();
-  /* the rail overlay's lines: asked for on the first focus of the search, then kept (HTTP-cached an hour) */
-  let railLinesWanted = $state(false);
-  const railLinesQ = useLines(RAIL_NET, () => railLinesWanted);
+  /* the rail overlay's lines & normalized stop index: computed lazily on first search focus */
+  let searchPrimed = $state(false);
+  const railLinesQ = useLines(RAIL_NET, () => searchPrimed);
 
   const vehicles = $derived([...(veh.data?.vehicles ?? []), ...railVehicles]);
   const lines = $derived(linesQ.data?.lines ?? []);
@@ -215,8 +221,16 @@
   // a train), or a merged city's operator
   const opLabel = (op: keyof typeof OPERATOR_LABEL, agency?: string, net: City = city): string =>
     op === "GZM" ? (agencyStyle(net, agency)?.name ?? CITY[net].name) : OPERATOR_LABEL[op];
-  // the depot fleet list is MZK Bielsko-Biała's: nothing to search outside BB
-  const allFleet = city !== "bb" ? [] : getAllFleetVehicles();
+  // the depot fleet list is MZK Bielsko-Biała's: pre-normalized once
+  const allFleet: IndexedFleet[] =
+    city !== "bb"
+      ? []
+      : getAllFleetVehicles().map((f) => ({
+          f,
+          ns: normalizeText(f.sideNumber),
+          nm: normalizeText(f.model),
+          np: normalizeText(f.producer),
+        }));
 
   let query = $state("");
   let isFocused = $state(false);
@@ -250,6 +264,7 @@
   });
   const addrHits = $derived(addr && addr.q === addrQuery ? addr.hits : NO_ADDR);
 
+  let wrap = $state<HTMLDivElement>();
   let input = $state<HTMLInputElement>();
   let dropdown = $state<HTMLDivElement>();
   const listId = $props.id();
@@ -262,6 +277,7 @@
       focus: () => {
         input?.focus();
         isFocused = true;
+        searchPrimed = true;
       },
       blur: () => {
         input?.blur();
@@ -277,7 +293,7 @@
     };
   });
 
-  // Global Ctrl/Cmd + K shortcut
+  // Global Ctrl/Cmd + K and '/' shortcut (outside text inputs)
   onMount(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "k" || e.key === "K")) {
@@ -285,6 +301,17 @@
         input?.focus();
         input?.select();
         isFocused = true;
+        searchPrimed = true;
+        return;
+      }
+      if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const el = document.activeElement as HTMLElement | null;
+        if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+        e.preventDefault();
+        input?.focus();
+        input?.select();
+        isFocused = true;
+        searchPrimed = true;
       }
     };
     window.addEventListener("keydown", onKey, { capture: true });
@@ -300,26 +327,30 @@
     untrack(() => notify?.(open));
   });
 
-  // Close dropdown on click outside
+  // Close dropdown and dismiss virtual keyboard on tap outside
   $effect(() => {
     if (!showDropdown) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
-      if (input && !input.contains(target) && dropdown && !dropdown.contains(target)) {
+      if (wrap && !wrap.contains(target) && dropdown && !dropdown.contains(target)) {
         isFocused = false;
+        input?.blur();
       }
     };
     document.addEventListener("pointerdown", onPointerDown);
     return () => document.removeEventListener("pointerdown", onPointerDown);
   });
 
-  // Pre-normalized stop names for quick matching
-  const stopIndex = $derived(stops.map((s) => ({ s, n: normalizeText(s.name) })));
-  const railStopIndex = $derived(railStops.map((s) => ({ s, n: normalizeText(s.name) })));
+  // Pre-normalized stop and line indexes: lazy until search is first focused
+  const stopIndex = $derived(searchPrimed ? stops.map((s) => ({ s, n: normalizeText(s.name) })) : []);
+  const railStopIndex = $derived(searchPrimed ? railStops.map((s) => ({ s, n: normalizeText(s.name) })) : []);
+  const lineIndex = $derived(searchPrimed ? lines.map((l) => ({ l, nl: normalizeText(l.name), nt: normalizeText(l.terminus) })) : []);
+  const railLineIndex = $derived(searchPrimed ? railLines.map((l) => ({ l, nl: normalizeText(l.name), nt: normalizeText(l.terminus) })) : []);
 
-  // Live vehicles count per line
+  // Live vehicles count per line (only computed while dropdown is open)
   const liveByLine = $derived.by(() => {
     const m = new Map<string, number>();
+    if (!showDropdown) return m;
     for (const v of vehicles) {
       const net = cityOfId(v.id);
       if (v.line && !isForeignAgency(net, v.agency)) m.set(`${net}|${v.line}`, (m.get(`${net}|${v.line}`) ?? 0) + 1);
@@ -327,11 +358,12 @@
     return m;
   });
 
-  // Fast lookup of currently running vehicles by side number
+  // Fast lookup of currently running BB vehicles by side number
   const liveSideNumbers = $derived.by(() => {
     const s = new Set<string>();
+    if (!showDropdown || allFleet.length === 0) return s;
     for (const v of vehicles) {
-      if (v.side_number) s.add(normalizeText(v.side_number));
+      if (v.side_number && cityOfId(v.id) === "bb") s.add(normalizeText(v.side_number));
     }
     return s;
   });
@@ -383,15 +415,19 @@
         icon: XCircleIcon,
         run: onClearView,
       },
-      {
-        id: "brigades",
-        label: "Brygady i rozkłady taboru",
-        keywords: "brygady brygada tabor woz wozy flota pojazdy kursy gdzie pojedzie historia",
-        icon: BusIcon,
-        run: () => {
-          window.location.href = `/brygady${withCity("", city)}`;
-        },
-      },
+      ...(isFleetCity(city)
+        ? [
+            {
+              id: "brigades",
+              label: "Brygady i rozkłady taboru",
+              keywords: "brygady brygada tabor woz wozy flota pojazdy kursy gdzie pojedzie historia",
+              icon: BusIcon,
+              run: () => {
+                window.location.href = `/brygady${withCity("", city)}`;
+              },
+            },
+          ]
+        : []),
       {
         id: "report",
         label: "Zgłoś błąd lub pomysł",
@@ -414,8 +450,9 @@
     return list;
   });
 
-  // Compute matched sections
+  // Compute matched sections (skipped completely when dropdown is closed!)
   const sections = $derived.by<Section[]>(() => {
+    if (!showDropdown) return [];
     const q = normalizeText(query.trim());
     if (!q) return [];
     const cleanQ = q.replace(/^#/, "").replace(/^nr\s*/, "").replace(/^tabor\s*/, "").trim();
@@ -425,11 +462,9 @@
     type Scored = { item: Item; rank: number; label: string; dist: number };
 
     // 1. Lines: the page's, then the rail overlay's
-    const lineHitsOf = (list: readonly LineInfo[], net: City): Scored[] => {
+    const lineHitsOf = (list: readonly { l: LineInfo; nl: string; nt: string }[], net: City): Scored[] => {
       const hits: Scored[] = [];
-      for (const l of list) {
-        const nl = normalizeText(l.name);
-        const nt = normalizeText(l.terminus);
+      for (const { l, nl, nt } of list) {
         let rank = -1;
         if (nl === q) rank = 0;
         else if (nl.startsWith(q)) rank = 1;
@@ -445,8 +480,8 @@
       }
       return hits;
     };
-    const lineHits = lineHitsOf(lines, city);
-    const railLineHits = lineHitsOf(railLines, RAIL_NET);
+    const lineHits = lineHitsOf(lineIndex, city);
+    const railLineHits = lineHitsOf(railLineIndex, RAIL_NET);
 
     // 2. Vehicles
     const vehHits: Scored[] = [];
@@ -460,7 +495,7 @@
       const isExactSide = Boolean(ns && (ns === cleanQ || ns === q));
       const isSidePrefix = Boolean(ns && cleanQ.length >= 2 && ns.startsWith(cleanQ));
       const isModelMatch = Boolean(nm && (nm.includes(q) || (cleanQ.length >= 2 && nm.includes(cleanQ))));
-      const isFeatureMatch = matchesVehicleKeywords(cleanQ, v) || matchesVehicleKeywords(q, v);
+      const isFeatureMatch = matchesVehicleKeywords(cleanQ, v, nm) || matchesVehicleKeywords(q, v, nm);
 
       let rank = -1;
       if (isExactSide) rank = 0;
@@ -474,8 +509,9 @@
 
       if (rank < 0) continue;
 
-      /* one row per vehicle: every running course of a line can be picked, not one per direction */
-      const key = v.side_number ? `side-${v.side_number}` : `veh-${v.id}`;
+      /* one row per vehicle, namespaced by network so a bus and train with the same side number never collide */
+      const net = cityOfId(v.id);
+      const key = v.side_number ? `${net}|side-${v.side_number}` : `veh-${v.id}`;
       if (seenVehKeys.has(key)) continue;
       seenVehKeys.add(key);
 
@@ -489,14 +525,14 @@
 
     // 3. Fleet vehicles (depot / offline)
     const fleetHits: Scored[] = [];
-    for (const f of allFleet) {
-      const ns = normalizeText(f.sideNumber);
+    for (const idx of allFleet) {
+      const { f, ns } = idx;
       // Skip if currently live on road (it's already in vehHits)
       if (liveSideNumbers.has(ns)) continue;
 
       const isExactSide = ns === cleanQ || ns === q;
       const isSidePrefix = cleanQ.length >= 2 && ns.startsWith(cleanQ);
-      const isModelOrFeature = matchesFleetKeywords(cleanQ, f) || matchesFleetKeywords(q, f);
+      const isModelOrFeature = matchesFleetKeywords(cleanQ, idx) || matchesFleetKeywords(q, idx);
 
       let rank = -1;
       if (isExactSide) rank = 0.1;
@@ -556,7 +592,7 @@
     }));
 
     const finish = (hits: Scored[], cap: number, dedupeByName = false): { items: Item[]; best: number } => {
-      hits.sort((a, b) => a.rank - b.rank || a.dist - b.dist || a.label.localeCompare(b.label, "pl"));
+      hits.sort((a, b) => a.rank - b.rank || a.dist - b.dist || PL_COLLATOR.compare(a.label, b.label));
       if (!dedupeByName) {
         return { items: hits.slice(0, cap).map((h) => h.item), best: hits[0]?.rank ?? Infinity };
       }
@@ -636,6 +672,7 @@
       it.a.run();
       isFocused = false;
     }
+    input?.blur();
   }
 
   // Keyboard navigation on input
@@ -725,7 +762,14 @@
 {/snippet}
 
 <!-- Search Input inline in TopBar pill -->
-<div class="flex h-full min-w-0 flex-1 items-center gap-2">
+<div
+  bind:this={wrap}
+  onfocusout={(e) => {
+    const next = e.relatedTarget as Node | null;
+    if (!next || (!wrap?.contains(next) && !dropdown?.contains(next))) isFocused = false;
+  }}
+  class="flex h-full min-w-0 flex-1 items-center gap-2"
+>
   <Icon icon={MagnifyingGlassIcon} class="ml-0.5 shrink-0 text-[17px] text-text-faint" />
 
   <input
@@ -733,7 +777,7 @@
     type="text"
     role="combobox"
     aria-expanded={showDropdown}
-    aria-controls={showDropdown ? listId : undefined}
+    aria-controls={showDropdown && flatLen > 0 ? listId : undefined}
     aria-activedescendant={showDropdown && flatLen > 0 ? optionId(hiIdx) : undefined}
     aria-autocomplete="list"
     aria-label="Szukaj przystanku, linii lub taboru"
@@ -745,13 +789,14 @@
       query = e.currentTarget.value;
       hi = 0;
       isFocused = true;
+      searchPrimed = true;
     }}
     onfocus={() => {
       isFocused = true;
-      railLinesWanted = true;
+      searchPrimed = true;
     }}
     onkeydown={onKeyDown}
-    class="no-focus-ring h-full min-w-0 flex-1 bg-transparent text-base md:text-[13.5px] text-text placeholder:text-text-faint focus:outline-none"
+    class="no-focus-ring h-full min-w-0 flex-1 bg-transparent text-base text-text placeholder:text-text-faint focus:outline-none md:text-[13.5px]"
   />
 
   {#if query}
@@ -763,10 +808,18 @@
         input?.focus();
       }}
       aria-label="Wyczyść wyszukiwanie"
-      class="tap grid h-7 w-7 shrink-0 place-items-center rounded-full bg-tint/6 text-[13px] text-text-mute hover:bg-tint/10 hover:text-text"
+      class="tap -mr-1 grid h-10 w-10 shrink-0 place-items-center rounded-full text-[13px] text-text-mute hover:text-text"
     >
-      <Icon icon={XIcon} />
+      <span class="grid h-6 w-6 place-items-center rounded-full bg-tint/8 hover:bg-tint/12">
+        <Icon icon={XIcon} />
+      </span>
     </button>
+  {:else if !isFocused}
+    <kbd
+      aria-hidden="true"
+      class="hidden shrink-0 rounded-md border border-hairline bg-tint/4 px-1.5 py-0.5 font-sans text-[11px] font-medium text-text-faint md:inline-block"
+      >/</kbd
+    >
   {/if}
 </div>
 
@@ -774,24 +827,24 @@
 {#if showDropdown}
   <div
     bind:this={dropdown}
-    class="surface absolute left-0 top-full mt-2 flex max-h-[min(65vh,460px)] w-full flex-col overflow-y-auto overscroll-contain rounded-[20px] p-1.5 animate-palette z-[1003]"
+    class="surface kb-scroll absolute left-0 top-full z-[1003] mt-2 flex max-h-[min(65dvh,460px)] w-full flex-col overflow-y-auto overscroll-contain rounded-[20px] p-1.5 animate-palette"
   >
     {#if flatLen === 0}
       <div class="px-4 py-8 text-center text-[13px] text-text-faint">
         Brak wyników dla „<span class="font-medium text-text">{query}</span>”
       </div>
     {:else}
-      <ul id={listId} role="listbox" class="flex flex-col gap-0.5">
+      <div id={listId} role="listbox" class="flex flex-col gap-0.5">
         {#each sections as section, si (section.title)}
-          <li class="flex flex-col">
-            <div class="px-3 pb-1 pt-2.5 text-[12px] font-medium text-text-faint">
+          <div role="group" aria-labelledby="{listId}-sec-{si}" class="flex flex-col">
+            <div id="{listId}-sec-{si}" class="px-3 pb-1 pt-2.5 text-[12px] font-medium text-text-faint">
               {section.title}
             </div>
-            <ul class="flex flex-col gap-0.5">
+            <div class="flex flex-col gap-0.5">
               {#each section.items as it, j (itemKey(it))}
                 {@const itemIndex = offsets[si] + j}
                 {@const isSelected = itemIndex === hiIdx}
-                <li id={optionId(itemIndex)} role="option" aria-selected={isSelected}>
+                <div id={optionId(itemIndex)} role="option" aria-selected={isSelected}>
                   <button
                     type="button"
                     tabindex={-1}
@@ -902,12 +955,12 @@
                       <span class="min-w-0 flex-1 truncate font-medium text-text">{it.a.label}</span>
                     {/if}
                   </button>
-                </li>
+                </div>
               {/each}
-            </ul>
-          </li>
+            </div>
+          </div>
         {/each}
-      </ul>
+      </div>
     {/if}
   </div>
 {/if}

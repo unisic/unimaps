@@ -83,18 +83,20 @@ describe("zbiorkom city registry", () => {
   it("lineAgency / sideAgency: a live vehicle's line organiser in a merged city", () => {
     assert.equal(lineAgency("rybnik", "JASTRZEBIE", "L-1"), "PAWLOWICE");
     assert.equal(lineAgency("rybnik", "JASTRZEBIE", "J-1"), "SWIERKLANY");
-    assert.equal(lineAgency("rybnik", "JASTRZEBIE", "01"), "BKM");
+    assert.equal(lineAgency("rybnik", "ZORY", "01"), "ZORY");
     assert.equal(lineAgency("rybnik", "JASTRZEBIE", "300"), "JASTRZEBIE");
     // KM Rybnik's own 1 and the server's organiser tags stay as they are
     assert.equal(lineAgency("rybnik", undefined, "1"), undefined);
     assert.equal(lineAgency("rybnik", "PAWLOWICE", "L-1"), "PAWLOWICE");
     assert.equal(lineAgency("warsaw", "OTWOCK", "L-1"), "OTWOCK");
     assert.equal(agencyStyle("rybnik", lineAgency("rybnik", "JASTRZEBIE", "L-2"))?.logo, "/pawlowice-logo.svg");
+    assert.equal(agencyStyle("rybnik", lineAgency("rybnik", "ZORY", "01"))?.logo, "/bkm-zory-logo.svg");
     assert.equal(sideAgency("rybnik", "3_JASTRZEBIE_12"), "JASTRZEBIE");
+    assert.equal(sideAgency("rybnik", "3_ZORY_12"), "ZORY");
     assert.equal(sideAgency("rybnik", "3_12"), undefined);
-    assert.equal(sideAgency("rybnik", "3_BKM_12"), undefined);
+    assert.equal(sideAgency("rybnik", "3_PAWLOWICE_12"), undefined);
     assert.equal(sideAgency("gzm", "283_4285"), undefined);
-    assert.equal(agencyOfCompany("rybnik", "BKM Żory"), "BKM");
+    assert.equal(agencyOfCompany("rybnik", "BKM Żory"), "ZORY");
   });
 
   it("isZbSlug: own slugs only, never inherited properties", () => {
