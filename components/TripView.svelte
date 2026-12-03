@@ -668,7 +668,7 @@
               <span class="shrink-0 text-text-faint">Z rozkładu</span>
             {:else if liveMark === "live"}
               <span class="inline-flex shrink-0 items-center gap-1.5 font-medium text-good">
-                <span class="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-good" aria-hidden="true"></span>
+                <span class="h-1.5 w-1.5 rounded-full bg-good" aria-hidden="true"></span>
                 Na żywo
               </span>
             {:else if liveMark === "predicted"}
@@ -770,7 +770,7 @@
                 menuAt = null;
                 onOpenVehicleCard(side);
               }}
-              class="tap group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
+              class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5"
             >
               <Icon icon={CardsIcon} class="text-[17px] text-text-mute" />
               <span class="min-w-0 flex-1">
@@ -792,7 +792,7 @@
                 menuAt = null;
                 onOpenAlerts(alertsCtx);
               }}
-              class="tap flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text transition-colors hover:bg-tint/5"
+              class="tap-row flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text hover:bg-tint/5"
             >
               <Icon icon={WarningCircleIcon} class="text-[17px] {ownAlerts.length ? 'text-late' : 'text-text-mute'}" />
               <span class="min-w-0 flex-1">Utrudnienia</span>
