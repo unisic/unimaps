@@ -7,7 +7,7 @@
   import { CheckIcon, ShareNetworkIcon } from "@/components/icon-paths";
   import IconButton from "@/components/ui/IconButton.svelte";
 
-  let { title, path }: { title: string; path?: string } = $props();
+  let { title, path, grouped = false }: { title: string; path?: string; grouped?: boolean } = $props();
   let copied = $state(false);
   let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -39,7 +39,12 @@
   }
 </script>
 
-<IconButton label={copied ? "Skopiowano link" : "Udostępnij"} onClick={() => void onShare()} pressed={copied}>
+<IconButton
+  label={copied ? "Skopiowano link" : "Udostępnij"}
+  onClick={() => void onShare()}
+  pressed={copied}
+  {grouped}
+>
   {#if copied}
     <Icon icon={CheckIcon} class="animate-pop" />
   {:else}

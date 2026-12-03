@@ -172,8 +172,11 @@
   /* the bus on the leg's trip, else the one still finishing the brigade's previous trip */
   const buses = $derived(legs.map((l, i) => ridden[i] ?? (served.has(i) ? null : legBus(l, itinerary.date, vix))));
   const clock = useNow();
+  /* the other legs' text all in the faint token, which holds 4.5:1 where opacity did not; line colours stay */
   const dimmed = (...legIdx: number[]) =>
-    selectedLegIdx !== null && !legIdx.includes(selectedLegIdx) ? "opacity-50" : "";
+    selectedLegIdx !== null && !legIdx.includes(selectedLegIdx)
+      ? "[--color-text:var(--color-text-faint)] [--color-text-mute:var(--color-text-faint)]"
+      : "";
 
 </script>
 
@@ -314,7 +317,7 @@
         {@const stops = leg.stops ?? []}
         {@const mids = stops.slice(1, -1)}
         {@const open = !!expandedLegs[lIdx]}
-        {@const fade = `transition-opacity duration-200 ${dimmed(lIdx)}`}
+        {@const fade = dimmed(lIdx)}
         {@const walk = leg.walkMins ?? 0}
         {@const prev = legs[lIdx - 1]}
         {@const gap = prev ? Math.max(1, Math.round((leg.departureSecs - prev.arrivalSecs) / 60)) : 0}
@@ -330,7 +333,7 @@
               <Icon icon={walk ? PersonSimpleWalkIcon : ArrowsLeftRightIcon} />
             </span>
           {/snippet}
-          <li class="transition-opacity duration-200 {dimmed(lIdx - 1, lIdx)}">
+          <li class={dimmed(lIdx - 1, lIdx)}>
             <div class="flex items-stretch gap-3">
               <span class="w-12 shrink-0"></span>
               {@render rail(join, join, undefined, bubble)}

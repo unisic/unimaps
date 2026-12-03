@@ -647,7 +647,7 @@
           big
         />
         <div class="min-w-0 flex-1 pl-0.5">
-          <h2 class="line-clamp-2 text-[16px] font-semibold leading-tight tracking-tight text-balance text-text">
+          <h2 class="line-clamp-2 text-[16px] font-semibold leading-tight tracking-tight text-balance wrap-break-word text-text">
             {loading ? "Wczytywanie…" : direction ? displayStopName(direction) : `Linia ${trip.line}`}
           </h2>
           <div class="mt-1 flex items-center gap-x-2 text-[12px] text-text-mute">
@@ -692,6 +692,7 @@
                 ? `Przestań śledzić ${rail ? "pociąg" : "pojazd"}`
                 : `Śledź ${rail ? "pociąg" : "pojazd"} na mapie`}
               pressed={following}
+              grouped
               onClick={() => {
                 if (!following) onLocate({ id: currentVeh?.id ?? trip.execId, lat: fix.lat, lon: fix.lon });
                 onToggleFollow();
@@ -708,20 +709,20 @@
               aria-haspopup="true"
               aria-expanded={menuAt != null}
               onclick={toggleMenu}
-              class="tap relative grid h-11 w-10 shrink-0 place-items-center rounded-full text-[18px] pointer-fine:md:h-9 pointer-fine:md:w-9 {menuAt
+              class="tap relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-[18px] after:absolute after:inset-x-0 after:-inset-y-0.5 max-md:h-10 max-md:w-10 pointer-fine:md:h-9 pointer-fine:md:w-9 {menuAt
                 ? 'bg-tint/10 text-text'
                 : 'text-text-mute hover:bg-tint/8 hover:text-text'}"
             >
               <Icon icon={DotsThreeVerticalIcon} weight="bold" />
               {#if ownAlerts.length}
                 <span
-                  class="absolute right-2 top-2 h-2 w-2 rounded-full bg-late ring-2 ring-surface pointer-fine:md:right-1.5 pointer-fine:md:top-1.5"
+                  class="absolute right-2 top-2 h-2 w-2 rounded-full bg-late ring-2 ring-surface max-md:right-1.5 max-md:top-1.5 pointer-fine:md:right-1.5 pointer-fine:md:top-1.5"
                   aria-hidden="true"
                 ></span>
               {/if}
             </button>
           {/if}
-          <IconButton label="Zamknij trasę" onClick={onClose}>
+          <IconButton label="Zamknij trasę" onClick={onClose} grouped>
             <Icon icon={XIcon} />
           </IconButton>
         </div>

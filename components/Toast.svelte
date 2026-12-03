@@ -47,7 +47,7 @@
       syncPause();
     }
   }}
-  class="surface fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+0.75rem+60px)] z-[1100] flex w-max max-w-[min(400px,calc(100vw-24px))] -translate-x-1/2 items-center gap-2 rounded-[20px] py-1.5 pl-4 pr-1.5 text-[13px] text-text animate-drop max-md:left-3 max-md:max-w-[calc(100vw-80px)] max-md:translate-x-0"
+  class="surface fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+0.75rem+60px)] z-[1100] flex w-max max-w-[min(400px,calc(100vw-24px))] -translate-x-1/2 items-center gap-2 rounded-[20px] py-1.5 pl-4 pr-1.5 text-[13px] text-text animate-drop max-md:left-3 max-md:max-w-[min(400px,calc(100vw-80px))] max-md:translate-x-0"
 >
   <span class="min-w-0 flex-1 leading-snug">{text}</span>
   {#if actionLabel && onAction}

@@ -833,390 +833,389 @@
       </IconButton>
     </header>
 
-    <!-- Inputs & Controls panel; on a phone the whole sheet scrolls (the controls alone outgrow it) and this stays -->
-    <div class="space-y-3 border-b border-hairline bg-surface px-4 py-3 max-md:sticky max-md:top-0 max-md:z-10">
-      <!-- FROM / TO inputs -->
-      <div class="flex items-center gap-2">
-        <div class="min-w-0 flex-1 space-y-2">
-          <!-- FROM input -->
-          <div
-            class="relative flex h-11 items-center rounded-xl bg-tint/6 pl-3.5 pr-0.5 transition-colors focus-within:bg-tint/10 focus-within:ring-1 focus-within:ring-primary/50"
-          >
-            <span class="mr-3 h-2 w-2 shrink-0 rounded-full bg-good" aria-hidden="true"></span>
-            <input
-              bind:this={fromInput}
-              type="text"
-              placeholder="Skąd: przystanek lub adres…"
-              value={activeInput === "from"
-                ? fromQuery
-                : fromGeo
-                  ? (fromGeo !== "pending" && fromGeo.label) || "Moja lokalizacja"
-                  : fromStop
-                    ? displayStopName(stopLabel(fromStop))
-                    : fromQuery}
-              onfocus={() => {
+    <!-- FROM / TO inputs; on a phone the whole sheet scrolls (the controls alone outgrow it) and only this row stays -->
+    <div
+      class="flex items-center gap-2 bg-surface px-4 pt-3 max-md:sticky max-md:top-0 max-md:z-10 max-md:border-b max-md:border-hairline max-md:pb-3"
+    >
+      <div class="min-w-0 flex-1 space-y-2">
+        <!-- FROM input -->
+        <div
+          class="relative flex h-11 items-center rounded-xl bg-tint/6 pl-3.5 pr-0.5 transition-colors focus-within:bg-tint/10 focus-within:ring-1 focus-within:ring-primary/50"
+        >
+          <span class="mr-3 h-2 w-2 shrink-0 rounded-full bg-good" aria-hidden="true"></span>
+          <input
+            bind:this={fromInput}
+            type="text"
+            placeholder="Skąd: przystanek lub adres…"
+            value={activeInput === "from"
+              ? fromQuery
+              : fromGeo
+                ? (fromGeo !== "pending" && fromGeo.label) || "Moja lokalizacja"
+                : fromStop
+                  ? displayStopName(stopLabel(fromStop))
+                  : fromQuery}
+            onfocus={() => {
+              activeInput = "from";
+              if (fromStop) fromQuery = stopLabel(fromStop);
+            }}
+            onkeydown={(e) => {
+              if (e.key === "Enter" && suggestions.length > 0) {
+                e.preventDefault();
+                handlePickStop(suggestions[0].s, "from");
+              }
+            }}
+            oninput={(e) => {
+              fromQuery = e.currentTarget.value;
+              if (fromStop || fromGeo) {
+                fromStop = null;
+                fromGeo = null;
+                connections = null;
+              }
+            }}
+            class="no-focus-ring w-full min-w-0 bg-transparent text-base font-medium text-text outline-none ring-0 placeholder:font-normal placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:text-[14px]"
+          />
+          {#if fromStop || fromGeo || fromQuery}
+            <button
+              type="button"
+              aria-label="Wyczyść przystanek początkowy"
+              onclick={() => {
+                fromStop = null;
+                fromGeo = null;
+                fromQuery = "";
+                connections = null;
                 activeInput = "from";
-                if (fromStop) fromQuery = stopLabel(fromStop);
+                fromInput?.focus();
               }}
-              onkeydown={(e) => {
-                if (e.key === "Enter" && suggestions.length > 0) {
-                  e.preventDefault();
-                  handlePickStop(suggestions[0].s, "from");
-                }
-              }}
-              oninput={(e) => {
-                fromQuery = e.currentTarget.value;
-                if (fromStop || fromGeo) {
-                  fromStop = null;
-                  fromGeo = null;
-                  connections = null;
-                }
-              }}
-              class="no-focus-ring w-full min-w-0 bg-transparent text-base font-medium text-text outline-none ring-0 placeholder:font-normal placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:text-[14px]"
-            />
-            {#if fromStop || fromGeo || fromQuery}
-              <button
-                type="button"
-                aria-label="Wyczyść przystanek początkowy"
-                onclick={() => {
-                  fromStop = null;
-                  fromGeo = null;
-                  fromQuery = "";
-                  connections = null;
-                  activeInput = "from";
-                  fromInput?.focus();
-                }}
-                class="tap grid h-10 w-10 shrink-0 place-items-center rounded-full text-[14px] text-text-faint hover:bg-tint/8 hover:text-text"
-              >
-                <Icon icon={XIcon} />
-              </button>
-            {/if}
-          </div>
-
-          <!-- TO input -->
-          <div
-            class="relative flex h-11 items-center rounded-xl bg-tint/6 pl-3.5 pr-0.5 transition-colors focus-within:bg-tint/10 focus-within:ring-1 focus-within:ring-primary/50"
-          >
-            <span class="mr-3 h-2 w-2 shrink-0 rounded-full bg-primary" aria-hidden="true"></span>
-            <input
-              bind:this={toInput}
-              type="text"
-              placeholder="Dokąd: przystanek lub adres…"
-              value={activeInput === "to"
-                ? toQuery
-                : toGeo
-                  ? toGeo.label || "Moja lokalizacja"
-                  : toStop
-                    ? displayStopName(stopLabel(toStop))
-                    : toQuery}
-              onfocus={() => {
-                activeInput = "to";
-                if (toStop) toQuery = stopLabel(toStop);
-              }}
-              onkeydown={(e) => {
-                if (e.key === "Enter" && suggestions.length > 0) {
-                  e.preventDefault();
-                  handlePickStop(suggestions[0].s, "to");
-                }
-              }}
-              oninput={(e) => {
-                toQuery = e.currentTarget.value;
-                if (toStop || toGeo) {
-                  toStop = null;
-                  toGeo = null;
-                  connections = null;
-                }
-              }}
-              class="no-focus-ring w-full min-w-0 bg-transparent text-base font-medium text-text outline-none ring-0 placeholder:font-normal placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:text-[14px]"
-            />
-            {#if toStop || toGeo || toQuery}
-              <button
-                type="button"
-                aria-label="Wyczyść przystanek docelowy"
-                onclick={() => {
-                  toStop = null;
-                  toGeo = null;
-                  toQuery = "";
-                  connections = null;
-                  activeInput = "to";
-                  toInput?.focus();
-                }}
-                class="tap grid h-10 w-10 shrink-0 place-items-center rounded-full text-[14px] text-text-faint hover:bg-tint/8 hover:text-text"
-              >
-                <Icon icon={XIcon} />
-              </button>
-            {/if}
-          </div>
+              class="tap grid h-10 w-10 shrink-0 place-items-center rounded-full text-[14px] text-text-faint hover:bg-tint/8 hover:text-text"
+            >
+              <Icon icon={XIcon} />
+            </button>
+          {/if}
         </div>
 
-        <!-- Swap button; on a phone the close button over it: 44 + 8 + 44 = the two inputs and their gap -->
-        <div class="flex shrink-0 flex-col items-center gap-2">
-          <div class="md:hidden">
-            <IconButton label="Zamknij" onClick={onClose}>
+        <!-- TO input -->
+        <div
+          class="relative flex h-11 items-center rounded-xl bg-tint/6 pl-3.5 pr-0.5 transition-colors focus-within:bg-tint/10 focus-within:ring-1 focus-within:ring-primary/50"
+        >
+          <span class="mr-3 h-2 w-2 shrink-0 rounded-full bg-primary" aria-hidden="true"></span>
+          <input
+            bind:this={toInput}
+            type="text"
+            placeholder="Dokąd: przystanek lub adres…"
+            value={activeInput === "to"
+              ? toQuery
+              : toGeo
+                ? toGeo.label || "Moja lokalizacja"
+                : toStop
+                  ? displayStopName(stopLabel(toStop))
+                  : toQuery}
+            onfocus={() => {
+              activeInput = "to";
+              if (toStop) toQuery = stopLabel(toStop);
+            }}
+            onkeydown={(e) => {
+              if (e.key === "Enter" && suggestions.length > 0) {
+                e.preventDefault();
+                handlePickStop(suggestions[0].s, "to");
+              }
+            }}
+            oninput={(e) => {
+              toQuery = e.currentTarget.value;
+              if (toStop || toGeo) {
+                toStop = null;
+                toGeo = null;
+                connections = null;
+              }
+            }}
+            class="no-focus-ring w-full min-w-0 bg-transparent text-base font-medium text-text outline-none ring-0 placeholder:font-normal placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:text-[14px]"
+          />
+          {#if toStop || toGeo || toQuery}
+            <button
+              type="button"
+              aria-label="Wyczyść przystanek docelowy"
+              onclick={() => {
+                toStop = null;
+                toGeo = null;
+                toQuery = "";
+                connections = null;
+                activeInput = "to";
+                toInput?.focus();
+              }}
+              class="tap grid h-10 w-10 shrink-0 place-items-center rounded-full text-[14px] text-text-faint hover:bg-tint/8 hover:text-text"
+            >
               <Icon icon={XIcon} />
-            </IconButton>
-          </div>
-          <button
-            type="button"
-            aria-label="Zamień kierunki"
-            title="Zamień kierunki"
-            onclick={handleSwap}
-            disabled={fromGeo === "pending"}
-            class="tap grid h-11 w-11 shrink-0 place-items-center rounded-full bg-tint/6 text-[18px] text-text-mute hover:bg-tint/10 hover:text-text disabled:opacity-40"
-          >
-            <Icon icon={ArrowsDownUpIcon} />
-          </button>
+            </button>
+          {/if}
         </div>
       </div>
 
-      <!-- Time and options as two chips, each opening its panel, as jakdojade does. On a phone hidden while a
-           stop is being picked, so the suggestions sit under the inputs instead of under the keyboard -->
-      <div class="flex flex-col gap-3 {activeInput ? 'max-md:hidden' : ''}">
-        <div class="flex items-center gap-1.5">
-          <button
-            type="button"
-            onclick={() => togglePanel("time")}
-            aria-expanded={panel === "time"}
-            aria-controls="conn-time"
-            class={chip(panel === "time")}
-          >
-            <Icon icon={ClockIcon} class="text-[14px]" />
-            <span class="tabular-nums">{whenLabel}</span>
-            <Icon
-              icon={CaretDownIcon}
-              class="text-[13px] transition-transform duration-200 {panel === 'time' ? 'rotate-180' : ''}"
-            />
-          </button>
-          <button
-            type="button"
-            onclick={() => togglePanel("options")}
-            aria-expanded={panel === "options"}
-            aria-controls="conn-options"
-            class="{chip(panel === 'options' || activeFilters > 0)} ml-auto"
-          >
-            <span>Opcje{activeFilters ? ` (${activeFilters})` : ""}</span>
-            <Icon icon={SlidersHorizontalIcon} class="text-[14px]" />
-          </button>
+      <!-- Swap button; on a phone the close button over it: 44 + 8 + 44 = the two inputs and their gap -->
+      <div class="flex shrink-0 flex-col items-center gap-2">
+        <div class="md:hidden">
+          <IconButton label="Zamknij" onClick={onClose}>
+            <Icon icon={XIcon} />
+          </IconButton>
         </div>
+        <button
+          type="button"
+          aria-label="Zamień kierunki"
+          title="Zamień kierunki"
+          onclick={handleSwap}
+          disabled={fromGeo === "pending"}
+          class="tap grid h-11 w-11 shrink-0 place-items-center rounded-full bg-tint/6 text-[18px] text-text-mute hover:bg-tint/10 hover:text-text disabled:opacity-40"
+        >
+          <Icon icon={ArrowsDownUpIcon} />
+        </button>
+      </div>
+    </div>
 
-        {#if panel === "time"}
-          <div id="conn-time" class="animate-fade space-y-3 rounded-xl bg-tint/4 p-3">
-            <!-- Day selection row -->
-            <div class="flex items-start gap-1.5">
-              <span class="w-[66px] shrink-0 text-[12px] leading-8 text-text-faint">Dzień:</span>
-              <div class="flex min-w-0 flex-1 flex-wrap gap-1.5">
-                <button type="button" onclick={handlePickToday} class={chip(dateMode === "today")}>Dziś</button>
-                <button type="button" onclick={handlePickTomorrow} class={chip(dateMode === "tomorrow")}>Jutro</button>
+    <!-- Time and options as two chips, each opening its panel, as jakdojade does. On a phone hidden while a
+         stop is being picked, so the suggestions sit under the inputs instead of under the keyboard -->
+    <div class="flex flex-col gap-3 border-b border-hairline px-4 py-3 {activeInput ? 'max-md:hidden' : ''}">
+      <div class="flex items-center gap-1.5">
+        <button
+          type="button"
+          onclick={() => togglePanel("time")}
+          aria-expanded={panel === "time"}
+          aria-controls="conn-time"
+          class={chip(panel === "time")}
+        >
+          <Icon icon={ClockIcon} class="text-[14px]" />
+          <span class="tabular-nums">{whenLabel}</span>
+          <Icon
+            icon={CaretDownIcon}
+            class="text-[13px] transition-transform duration-200 {panel === 'time' ? 'rotate-180' : ''}"
+          />
+        </button>
+        <button
+          type="button"
+          onclick={() => togglePanel("options")}
+          aria-expanded={panel === "options"}
+          aria-controls="conn-options"
+          class="{chip(panel === 'options' || activeFilters > 0)} ml-auto"
+        >
+          <span>Opcje{activeFilters ? ` (${activeFilters})` : ""}</span>
+          <Icon icon={SlidersHorizontalIcon} class="text-[14px]" />
+        </button>
+      </div>
 
-                <!-- Custom date button & accessible native picker (works on iOS Safari and keyboard); the picker covers
-                     the chip's 40 px hit area and sits above its ::after, so a tap lands on the input itself -->
-                <label
-                  class="{chip(dateMode === 'custom')} cursor-pointer select-none overflow-x-clip focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
-                >
-                  <Icon icon={CalendarBlankIcon} class="text-[14px]" weight={dateMode === "custom" ? "fill" : "bold"} />
-                  <span>{dateMode === "custom" ? formatDayLabel(selectedDate, todayStr) : "Inna data"}</span>
-                  <input
-                    bind:this={dateInput}
-                    type="date"
-                    min={todayStr}
-                    value={selectedDate}
-                    onclick={(e) => {
-                      try {
-                        e.currentTarget.showPicker?.();
-                      } catch {
-                        /* native picker opens on tap */
-                      }
-                    }}
-                    onchange={onDateChange}
-                    class="absolute inset-x-0 -top-1 z-[1] h-[calc(100%+0.5rem)] w-full min-w-0 cursor-pointer opacity-0"
-                    aria-label="Wybierz inną datę połączenia"
-                  />
-                </label>
-              </div>
+      {#if panel === "time"}
+        <div id="conn-time" class="animate-fade space-y-3 rounded-xl bg-tint/4 p-3">
+          <!-- Day selection row -->
+          <div class="flex items-start gap-1.5">
+            <span class="w-[66px] shrink-0 text-[12px] leading-8 text-text-faint">Dzień:</span>
+            <div class="flex min-w-0 flex-1 flex-wrap gap-1.5">
+              <button type="button" onclick={handlePickToday} class={chip(dateMode === "today")}>Dziś</button>
+              <button type="button" onclick={handlePickTomorrow} class={chip(dateMode === "tomorrow")}>Jutro</button>
+
+              <!-- Custom date button & accessible native picker (works on iOS Safari and keyboard); the picker covers
+                   the chip's 40 px hit area and sits above its ::after, so a tap lands on the input itself -->
+              <label
+                class="{chip(dateMode === 'custom')} cursor-pointer select-none overflow-x-clip focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+              >
+                <Icon icon={CalendarBlankIcon} class="text-[14px]" weight={dateMode === "custom" ? "fill" : "bold"} />
+                <span>{dateMode === "custom" ? formatDayLabel(selectedDate, todayStr) : "Inna data"}</span>
+                <input
+                  bind:this={dateInput}
+                  type="date"
+                  min={todayStr}
+                  value={selectedDate}
+                  onclick={(e) => {
+                    try {
+                      e.currentTarget.showPicker?.();
+                    } catch {
+                      /* native picker opens on tap */
+                    }
+                  }}
+                  onchange={onDateChange}
+                  class="absolute inset-x-0 -top-1 z-[1] h-[calc(100%+0.5rem)] w-full min-w-0 cursor-pointer opacity-0"
+                  aria-label="Wybierz inną datę połączenia"
+                />
+              </label>
             </div>
-
-            <!-- When: now, leave at or arrive by; the time and its nudges only for a set time -->
-            <div class="space-y-2">
-              <div class="flex items-center gap-1.5">
-                <span class="w-[66px] shrink-0 text-[12px] text-text-faint">Czas:</span>
-                <div class="min-w-0 flex-1 md:max-w-sm">
-                  <Segmented
-                    label="Czas podróży"
-                    value={when}
-                    options={dateMode === "today" ? WHEN_TODAY : WHEN_LATER}
-                    onChange={pickWhen}
-                  />
-                </div>
-              </div>
-              {#if when !== "now"}
-                <div class="flex flex-wrap items-center gap-1.5 pl-[72px]">
-                  <TimeInput24H
-                    {hour}
-                    {minute}
-                    onChange={(h, m) => {
-                      hour = h;
-                      minute = m;
-                      timeMode = "custom";
-                      connections = null;
-                    }}
-                    onBlur={handleTimeBlur}
-                  />
-                  <button
-                    type="button"
-                    onclick={() => handleAddMinutes(-15)}
-                    class="{CHIP} {CHIP_OFF} px-2.5 tabular-nums"
-                    aria-label="15 minut wcześniej"
-                  >
-                    −15 min
-                  </button>
-                  <button
-                    type="button"
-                    onclick={() => handleAddMinutes(15)}
-                    class="{CHIP} {CHIP_OFF} px-2.5 tabular-nums"
-                    aria-label="15 minut później"
-                  >
-                    +15 min
-                  </button>
-                </div>
-              {/if}
-            </div>
-            {@render done()}
           </div>
-        {:else if panel === "options"}
-          <div id="conn-options" class="animate-fade space-y-3 rounded-xl bg-tint/4 p-3">
+
+          <!-- When: now, leave at or arrive by; the time and its nudges only for a set time -->
+          <div class="space-y-2">
             <div class="flex items-center gap-1.5">
-              <span class="w-[66px] shrink-0 text-[12px] text-text-faint">Przesiadki:</span>
+              <span class="w-[66px] shrink-0 text-[12px] text-text-faint">Czas:</span>
               <div class="min-w-0 flex-1 md:max-w-sm">
                 <Segmented
-                  label="Najwięcej przesiadek"
-                  value={maxTransfers == null ? "any" : String(maxTransfers)}
-                  options={TRANSFER_CAPS}
-                  onChange={(id) => {
-                    maxTransfers = id === "any" ? null : Number(id);
-                    connections = null;
-                  }}
+                  label="Czas podróży"
+                  value={when}
+                  options={dateMode === "today" ? WHEN_TODAY : WHEN_LATER}
+                  onChange={pickWhen}
                 />
               </div>
             </div>
+            {#if when !== "now"}
+              <div class="flex flex-wrap items-center gap-1.5 pl-[72px]">
+                <TimeInput24H
+                  {hour}
+                  {minute}
+                  onChange={(h, m) => {
+                    hour = h;
+                    minute = m;
+                    timeMode = "custom";
+                    connections = null;
+                  }}
+                  onBlur={handleTimeBlur}
+                />
+                <button
+                  type="button"
+                  onclick={() => handleAddMinutes(-15)}
+                  class="{CHIP} {CHIP_OFF} px-2.5 tabular-nums"
+                  aria-label="15 minut wcześniej"
+                >
+                  −15 min
+                </button>
+                <button
+                  type="button"
+                  onclick={() => handleAddMinutes(15)}
+                  class="{CHIP} {CHIP_OFF} px-2.5 tabular-nums"
+                  aria-label="15 minut później"
+                >
+                  +15 min
+                </button>
+              </div>
+            {/if}
+          </div>
+          {@render done()}
+        </div>
+      {:else if panel === "options"}
+        <div id="conn-options" class="animate-fade space-y-3 rounded-xl bg-tint/4 p-3">
+          <div class="flex items-center gap-1.5">
+            <span class="w-[66px] shrink-0 text-[12px] text-text-faint">Przesiadki:</span>
+            <div class="min-w-0 flex-1 md:max-w-sm">
+              <Segmented
+                label="Najwięcej przesiadek"
+                value={maxTransfers == null ? "any" : String(maxTransfers)}
+                options={TRANSFER_CAPS}
+                onChange={(id) => {
+                  maxTransfers = id === "any" ? null : Number(id);
+                  connections = null;
+                }}
+              />
+            </div>
+          </div>
 
-            <!-- Filter chips row -->
-            <div class="flex items-start gap-1.5">
-              <span class="w-[66px] shrink-0 text-[12px] leading-8 text-text-faint">Filtry:</span>
-              <div class="flex min-w-0 flex-1 flex-wrap gap-1.5">
-                <!-- Min 5 min transfer buffer (when transfers are allowed) -->
-                {#if !directOnly}
-                  <button
-                    type="button"
-                    onclick={() => {
-                      minTransfer5 = !minTransfer5;
-                      connections = null;
-                    }}
-                    class={chip(minTransfer5)}
-                    aria-pressed={minTransfer5}
-                    title="Filtruj połączenia z bezpiecznym czasem na przesiadkę (min. 5 minut)"
-                  >
-                    <Icon icon={ShieldCheckIcon} class="text-[14px]" weight={minTransfer5 ? "fill" : "bold"} />
-                    <span>Bezpieczna przesiadka (5 min)</span>
-                    {#if minTransfer5}<Icon icon={CheckIcon} class="animate-pop text-[13px]" />{/if}
-                  </button>
-                {/if}
-
-                <!-- Sort order chip: each tap steps to the next order -->
+          <!-- Filter chips row -->
+          <div class="flex items-start gap-1.5">
+            <span class="w-[66px] shrink-0 text-[12px] leading-8 text-text-faint">Filtry:</span>
+            <div class="flex min-w-0 flex-1 flex-wrap gap-1.5">
+              <!-- Min 5 min transfer buffer (when transfers are allowed) -->
+              {#if !directOnly}
                 <button
                   type="button"
                   onclick={() => {
-                    sortBy = nextSort.id;
+                    minTransfer5 = !minTransfer5;
                     connections = null;
                   }}
-                  class={chip(sortBy !== "departure")}
-                  title={`${sort.title}. Dotknij: ${nextSort.label.toLowerCase()}`}
+                  class={chip(minTransfer5)}
+                  aria-pressed={minTransfer5}
+                  title="Filtruj połączenia z bezpiecznym czasem na przesiadkę (min. 5 minut)"
                 >
-                  <Icon icon={sort.icon} class="text-[14px]" weight={sortBy !== "departure" ? "fill" : "bold"} />
-                  <span>{sort.label}</span>
+                  <Icon icon={ShieldCheckIcon} class="text-[14px]" weight={minTransfer5 ? "fill" : "bold"} />
+                  <span>Bezpieczna przesiadka (5 min)</span>
+                  {#if minTransfer5}<Icon icon={CheckIcon} class="animate-pop text-[13px]" />{/if}
                 </button>
+              {/if}
+
+              <!-- Sort order chip: each tap steps to the next order -->
+              <button
+                type="button"
+                onclick={() => {
+                  sortBy = nextSort.id;
+                  connections = null;
+                }}
+                class={chip(sortBy !== "departure")}
+                title={`${sort.title}. Dotknij: ${nextSort.label.toLowerCase()}`}
+              >
+                <Icon icon={sort.icon} class="text-[14px]" weight={sortBy !== "departure" ? "fill" : "bold"} />
+                <span>{sort.label}</span>
+              </button>
+            </div>
+          </div>
+
+          {#if modes.length > 1}
+            <div class="flex items-start gap-1.5" role="group" aria-label="Pomiń środki transportu">
+              <span class="w-[66px] shrink-0 text-[12px] leading-8 text-text-faint">Bez:</span>
+              <div class="flex min-w-0 flex-1 flex-wrap gap-1.5">
+                {#each modes as m (m.type)}
+                  {@const on = avoidTypes.includes(m.type)}
+                  <button
+                    type="button"
+                    onclick={() => {
+                      avoidTypes = toggled(avoidTypes, m.type);
+                      connections = null;
+                    }}
+                    class={chip(on)}
+                    aria-pressed={on}
+                    title={on ? `Uwzględnij: ${m.label}` : `Pomiń: ${m.label}`}
+                  >
+                    <span class="text-[14px]">
+                      <ModeIcon mode={m.mode} weight={on ? "fill" : "bold"} />
+                    </span>
+                    <span class={on ? "line-through" : undefined}>{m.label}</span>
+                  </button>
+                {/each}
               </div>
             </div>
+          {/if}
 
-            {#if modes.length > 1}
-              <div class="flex items-start gap-1.5" role="group" aria-label="Pomiń środki transportu">
-                <span class="w-[66px] shrink-0 text-[12px] leading-8 text-text-faint">Bez:</span>
-                <div class="flex min-w-0 flex-1 flex-wrap gap-1.5">
-                  {#each modes as m (m.type)}
-                    {@const on = avoidTypes.includes(m.type)}
-                    <button
-                      type="button"
-                      onclick={() => {
-                        avoidTypes = toggled(avoidTypes, m.type);
-                        connections = null;
-                      }}
-                      class={chip(on)}
-                      aria-pressed={on}
-                      title={on ? `Uwzględnij: ${m.label}` : `Pomiń: ${m.label}`}
-                    >
-                      <span class="text-[14px]">
-                        <ModeIcon mode={m.mode} weight={on ? "fill" : "bold"} />
-                      </span>
-                      <span class={on ? "line-through" : undefined}>{m.label}</span>
-                    </button>
-                  {/each}
-                </div>
+          {#if avoidLines.length > 0 || answerLines.length > 1}
+            <div class="flex items-start gap-1.5" role="group" aria-label="Pomiń linie">
+              <span class="w-[66px] shrink-0 text-[12px] leading-8 text-text-faint">Pomiń:</span>
+              <div class="flex min-w-0 flex-1 flex-wrap gap-1.5">
+                {#each [...avoidLines, ...answerLines.filter((l) => !avoidLines.includes(l))].slice(0, AVOID_CHIPS) as line (line)}
+                  {@const on = avoidLines.includes(line)}
+                  <button
+                    type="button"
+                    onclick={() => {
+                      avoidLines = toggled(avoidLines, line);
+                      connections = null;
+                    }}
+                    class="{chip(on)} tabular-nums"
+                    aria-pressed={on}
+                    title={on ? `Uwzględnij linię ${line}` : `Pomiń linię ${line}`}
+                  >
+                    <span class={on ? "line-through" : undefined}>{line}</span>
+                  </button>
+                {/each}
               </div>
-            {/if}
+            </div>
+          {/if}
 
-            {#if avoidLines.length > 0 || answerLines.length > 1}
-              <div class="flex items-start gap-1.5" role="group" aria-label="Pomiń linie">
-                <span class="w-[66px] shrink-0 text-[12px] leading-8 text-text-faint">Pomiń:</span>
-                <div class="flex min-w-0 flex-1 flex-wrap gap-1.5">
-                  {#each [...avoidLines, ...answerLines.filter((l) => !avoidLines.includes(l))].slice(0, AVOID_CHIPS) as line (line)}
-                    {@const on = avoidLines.includes(line)}
-                    <button
-                      type="button"
-                      onclick={() => {
-                        avoidLines = toggled(avoidLines, line);
-                        connections = null;
-                      }}
-                      class="{chip(on)} tabular-nums"
-                      aria-pressed={on}
-                      title={on ? `Uwzględnij linię ${line}` : `Pomiń linię ${line}`}
-                    >
-                      <span class={on ? "line-through" : undefined}>{line}</span>
-                    </button>
-                  {/each}
-                </div>
+          {#if fromGeo || toGeo}
+            <div class="flex items-start gap-1.5" role="group" aria-label="Jak daleko do przystanku">
+              <span class="w-[66px] shrink-0 text-[12px] leading-8 text-text-faint">Dojście:</span>
+              <div class="flex min-w-0 flex-1 flex-wrap gap-1.5">
+                {#each WALK_OPTIONS as m (m)}
+                  <button
+                    type="button"
+                    onclick={() => {
+                      walkM = m;
+                      connections = null;
+                      try {
+                        window.localStorage.setItem(WALK_KEY, String(m));
+                      } catch {
+                        /* private mode: the choice lasts for this modal only */
+                      }
+                    }}
+                    class={chip(walkM === m)}
+                    aria-pressed={walkM === m}
+                    title={`Przystanki do ${fmtWalk(m)} w linii prostej`}
+                  >
+                    <Icon icon={PersonSimpleWalkIcon} class="text-[14px]" weight={walkM === m ? "fill" : "bold"} />
+                    <span>do {fmtWalk(m)}</span>
+                  </button>
+                {/each}
               </div>
-            {/if}
-
-            {#if fromGeo || toGeo}
-              <div class="flex items-start gap-1.5" role="group" aria-label="Jak daleko do przystanku">
-                <span class="w-[66px] shrink-0 text-[12px] leading-8 text-text-faint">Dojście:</span>
-                <div class="flex min-w-0 flex-1 flex-wrap gap-1.5">
-                  {#each WALK_OPTIONS as m (m)}
-                    <button
-                      type="button"
-                      onclick={() => {
-                        walkM = m;
-                        connections = null;
-                        try {
-                          window.localStorage.setItem(WALK_KEY, String(m));
-                        } catch {
-                          /* private mode: the choice lasts for this modal only */
-                        }
-                      }}
-                      class={chip(walkM === m)}
-                      aria-pressed={walkM === m}
-                      title={`Przystanki do ${fmtWalk(m)} w linii prostej`}
-                    >
-                      <Icon icon={PersonSimpleWalkIcon} class="text-[14px]" weight={walkM === m ? "fill" : "bold"} />
-                      <span>do {fmtWalk(m)}</span>
-                    </button>
-                  {/each}
-                </div>
-              </div>
-            {/if}
-            {@render done()}
-          </div>
-        {/if}
-      </div>
+            </div>
+          {/if}
+          {@render done()}
+        </div>
+      {/if}
     </div>
 
     {#snippet done()}
