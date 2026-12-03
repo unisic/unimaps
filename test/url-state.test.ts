@@ -63,6 +63,8 @@ function run(
   const actions: string[] = [];
   for (const st of steps) {
     const overlays = st.overlays ?? 0;
+    // onPop counts the entry the browser just popped before the sync runs
+    if (st.fromPop) pushed = Math.max(0, pushed - 1);
     const r = historyStep({
       prevDepth,
       depth: st.depth,
@@ -137,7 +139,35 @@ describe("historyStep", () => {
     );
   });
 
-  it("popstate closes never push or go back", () => {
-    assert.deepEqual(run([{ depth: 1 }, { depth: 0, fromPop: true }]).actions, ["push", "replace"]);
+  it("a popstate close never pushes, and goes back only past entries no sheet owns", () => {
+    assert.deepEqual(run([{ depth: 1 }, { depth: 0, fromPop: true }]), { actions: ["push", "replace"], pushed: 0 });
+    // stop, trip over it: back closes the trip only, the stop keeps its entry
+    assert.deepEqual(run([{ depth: 1 }, { depth: 2 }, { depth: 1, fromPop: true }]), {
+      actions: ["push", "push", "replace"],
+      pushed: 1,
+    });
+  });
+
+  it("a bus tapped from nearby or a line sheet: back closes all, the leftover entry is unwound", () => {
+    // nearby (or line) 1, its sheet replaced by the trip in one flush (2), back closes the trip to 0
+    const popped = run([{ depth: 1 }, { depth: 2 }, { depth: 0, fromPop: true }]);
+    assert.deepEqual(popped, { actions: ["push", "push", "back1"], pushed: 0 });
+    // the next bus opened and closed with the X is balanced: one entry, one step back
+    assert.deepEqual(run([{ depth: 1 }, { depth: 2 }, { depth: 0, fromPop: true }, { depth: 2 }, { depth: 0 }]), {
+      actions: ["push", "push", "back1", "push", "back1"],
+      pushed: 0,
+    });
+    // from the search panel, a same-URL overlay, the same
+    assert.deepEqual(run([{ depth: 1, overlays: 1, searchChanged: false }, { depth: 2 }, { depth: 0, fromPop: true }]), {
+      actions: ["push", "push", "back1"],
+      pushed: 0,
+    });
+  });
+
+  it("back to a landed deep link never unwinds past the entry the page was entered with", () => {
+    assert.deepEqual(run([{ depth: 1, landing: true }, { depth: 2 }, { depth: 1, fromPop: true }]), {
+      actions: ["replace", "push", "replace"],
+      pushed: 0,
+    });
   });
 });

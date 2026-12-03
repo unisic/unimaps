@@ -1276,8 +1276,8 @@
       // (a same-URL overlay pushes too; landing on a deep link does not)
       window.history.pushState({ kb: true }, "", search || window.location.pathname);
     } else if (step.action === "back") {
-      // closed from the UI: unwind our entries; the popstate handler consumes
-      // this and repairs the restored URL if it drifted
+      // closed from the UI, or back left entries no sheet owns: unwind our entries; the popstate handler
+      // consumes this and repairs the restored URL if it drifted
       st.expectPop++;
       window.history.go(-step.steps);
     } else if (step.action === "replace") {
