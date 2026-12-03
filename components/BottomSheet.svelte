@@ -72,14 +72,20 @@
 
   const settledOffset = $derived(offsetFor(snap));
 
+  /** MapApp keeps a trip or journey mounted under another sheet inside an [inert] wrapper */
+  const covered = () => sheet?.closest("[inert]") != null;
+
   function onKey(e: KeyboardEvent) {
     // a dialog over the sheet (vehicle card) claims its Escape with preventDefault
-    if (e.key === "Escape" && !e.defaultPrevented) onClose();
+    if (e.key !== "Escape" || e.defaultPrevented || covered()) return;
+    // claimed: the sheet uncovered by this close must not take the same Escape, whatever the listener order
+    e.preventDefault();
+    onClose();
   }
 
-  /* Register O(1) sheet cover for mapGlide lockOn/focusPoint. */
+  /* Register the sheet cover for mapGlide lockOn/focusPoint: one closest() walk, no layout read. */
   $effect(() => {
-    return registerSheetCover(() => (desktop ? 1 : SNAP_COVER[snap]));
+    return registerSheetCover(() => (covered() ? 0 : desktop ? 1 : SNAP_COVER[snap]));
   });
 
   /* Track viewport height changes (orientation, mobile URL bar collapse) */
@@ -240,23 +246,47 @@
   }
 
   /* Pulling the content down while its list is scrolled to the top (or pulling up from peek / a non-scrolling body)
-     drags the sheet directly via GPU translate3d. Non-passive touchmove stops browser overscroll when driving the sheet. */
+     drags the sheet directly via GPU translate3d. Non-passive touchmove stops browser overscroll when driving the sheet.
+     A touch's events stay targeted at the element it began on: once a poll removes that element they no longer bubble
+     to the content and the sheet would never let go, so move/end also listen on it, per gesture. The content keeps its
+     own non-passive touchmove: the browser decides at touchstart, from the listeners there, if moves are cancelable. */
   $effect(() => {
     const root = content;
     if (desktop || !root) return;
+    let bound: HTMLElement | null = null;
+    // a connected target's events bubble to the content and are handled there
+    const skip = (e: TouchEvent) => e.currentTarget !== root && (e.currentTarget as Node).isConnected;
+    const unbind = () => {
+      bound?.removeEventListener("touchmove", onMove);
+      bound?.removeEventListener("touchend", onEnd);
+      bound?.removeEventListener("touchcancel", onEnd);
+      bound = null;
+    };
     const findTouch = (list: TouchList, id: number): Touch | null => {
       for (let i = 0; i < list.length; i++) if (list[i].identifier === id) return list[i];
       return null;
     };
     const onStart = (e: TouchEvent) => {
-      if (touch?.mode === "sheet") return;
+      if (touch?.mode === "sheet") {
+        // a reused identifier (Chrome on Android numbers fingers from 0 again) arrives as a changed touch
+        if (findTouch(e.touches, touch.id) && !findTouch(e.changedTouches, touch.id)) return;
+        // that gesture's end never arrived: let the sheet settle and take this touch
+        if (start?.id === TOUCH_DRAG) cancelDrag();
+      }
+      unbind();
       const t = e.touches[0];
       touch =
         e.touches.length === 1 && start == null && !(e.target as Element).closest?.("input,textarea,select")
           ? { id: t.identifier, x: t.clientX, y: t.clientY, mode: "pending" }
           : null;
+      if (!touch || !e.target || e.target === root) return;
+      bound = e.target as HTMLElement;
+      bound.addEventListener("touchmove", onMove, { passive: false });
+      bound.addEventListener("touchend", onEnd);
+      bound.addEventListener("touchcancel", onEnd);
     };
     const onMove = (e: TouchEvent) => {
+      if (skip(e)) return;
       const tr = touch;
       if (!tr || tr.mode === "native") return;
       const t = findTouch(e.touches, tr.id);
@@ -265,11 +295,16 @@
         const dx = t.clientX - tr.x;
         const dy = t.clientY - tr.y;
         if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
-        const scroller = scrollerOf(e.target as Element, root);
         const vertical = Math.abs(dy) > Math.abs(dx);
+        // a removed target's subtree has no scroller to find: a list scroll must not become a sheet drag
+        if (!vertical || !e.cancelable || !(e.target as Node).isConnected) {
+          tr.mode = "native";
+          return;
+        }
+        const scroller = scrollerOf(e.target as Element, root);
         const pullDown = dy > 0 && (!scroller || scroller.scrollTop <= 0);
         const pullUp = dy < 0 && (snap === "peek" || !scroller);
-        if (!vertical || !e.cancelable || (!pullDown && !pullUp)) {
+        if (!pullDown && !pullUp) {
           tr.mode = "native";
           return;
         }
@@ -280,11 +315,13 @@
       dragTo(t.clientY, e.timeStamp);
     };
     const onEnd = (e: TouchEvent) => {
+      if (skip(e)) return;
       const tr = touch;
       if (!tr) return;
       const t = findTouch(e.changedTouches, tr.id);
       if (!t && e.type !== "touchcancel") return;
       touch = null;
+      unbind();
       if (tr.mode !== "sheet" || start?.id !== TOUCH_DRAG) return;
       // no click on the row the drag started from
       if (e.cancelable) e.preventDefault();
@@ -300,6 +337,7 @@
       root.removeEventListener("touchmove", onMove);
       root.removeEventListener("touchend", onEnd);
       root.removeEventListener("touchcancel", onEnd);
+      unbind();
     };
   });
 </script>

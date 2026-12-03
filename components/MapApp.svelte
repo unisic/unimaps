@@ -29,7 +29,8 @@
   import { isForeignAgency } from "@/lib/shared/cities";
   import { isFleetCity } from "@/lib/client/fleet";
   import { prefetchFavoriteTimetables } from "@/lib/client/timetable";
-  import { buildSearch, parseUrlState, type UrlState } from "@/lib/client/urlState";
+  import { courseStep } from "@/lib/client/tripCourse";
+  import { buildSearch, EMPTY_URL_STATE, historyStep, parseUrlState, type UrlState } from "@/lib/client/urlState";
   import { schedTripKey, vehicleTripKey } from "@/lib/shared/departures";
   import type { StatusBody } from "@/lib/shared/status";
   import { outageText } from "@/lib/client/outage";
@@ -292,7 +293,7 @@
     (() => {
       try {
         const v = window.localStorage.getItem(LAYER_KEY);
-        if (v && v in BASE_LAYERS) {
+        if (v && Object.hasOwn(BASE_LAYERS, v)) {
           layerPicked = true;
           return v as BaseLayerId;
         }
@@ -313,6 +314,9 @@
   /* the trip "Utrudnienia" was opened from: its own alerts and its network */
   let annCtx = $state.raw<TripAlerts | null>(null);
   let cityOpen = $state(false);
+  /* a sheet over the trip or the journey: they stay mounted under it (alarms, wake locks), hidden and inert */
+  const tripCovered = $derived(cityOpen || (annOpen && annCtx != null));
+  const journeyCovered = $derived(tripCovered || trip != null);
   /* "W pobliżu": the bottom of the sheet stack. A stop, trip or journey opened from it covers it
      and closing that one comes back to it; back closes it last */
   let nearbyOpen = $state(false);
@@ -748,8 +752,10 @@
     if (!exec) return;
     let ac: AbortController | null = null;
     let lastOk = Date.now();
+    let ended = false;
+    let misses = 0;
     const refresh = async () => {
-      if (document.hidden || ac) return;
+      if (document.hidden || ac || ended) return;
       ac = new AbortController();
       try {
         const resp = await fetchJSON<TripExecutionResponse>(
@@ -759,12 +765,30 @@
         if (g !== tripSeq || !resp?.trip || trip?.gen !== g) return;
         lastOk = Date.now();
         const times = resp.trip.times ?? [];
+        // a zbiorkom exec id is the vehicle: past the terminus it answers the bus's next course, never this one's
+        const course = courseStep(
+          { line: trip.line, direction: trip.direction, first: trip.rawTimes[0] },
+          resp.trip,
+          misses,
+          cityOfId(exec) !== "bb",
+        );
+        misses = course.misses;
+        ended = course.end;
+        if (!course.apply) return;
         const vLat = Number(resp.vehicle?.lat);
         const vLon = Number(resp.vehicle?.lon);
         const veh = resp.vehicle && Number.isFinite(vLat) && Number.isFinite(vLon) ? { lat: vLat, lon: vLon } : trip.vehicle;
         trip = {
           ...trip,
           ...(times.length ? { rawTimes: times, stops: resolveTripStops(times, trip.stop) } : {}),
+          ...(course.adopt
+            ? {
+                line: resp.trip.line?.name || trip.line,
+                direction: resp.trip.direction || trip.direction,
+                // the empty-open note no longer holds over a running timeline
+                note: trip.note === NOT_STARTED || trip.note === OFF_TRIP ? null : trip.note,
+              }
+            : {}),
           vehicle: veh,
           vti: resp.vehicle_trip_index ?? trip.vti,
           arrived: arrivedSecs(resp) ?? trip.arrived,
@@ -1146,6 +1170,17 @@
       dlConsumed = true;
       if (tripSeq > 0 || selectedStop != null) return;
       if (dl.stop && !s) showToast("Nie znaleziono przystanku z linku.");
+      // a list that loaded without the stop: else every moveend rewrites the stale ids and a reload toasts again
+      // (failed rail stations keep them, a reload can still recover); an opened trip writes its own
+      if (dl.stop && !s && (cityOfId(dl.stop) === RAIL_NET ? railStops : stops).length > 0) {
+        urlState = { ...EMPTY_URL_STATE, map: urlState.map };
+        const search = withCity(buildSearch(urlState), city);
+        if (search !== window.location.search) {
+          window.history.replaceState({ kb: true }, "", search || window.location.pathname);
+        }
+      }
+      // the sheets opened below take the entry the page was entered with (historyStep)
+      urlSync.landing = s != null || dl.exec != null || dl.trip != null;
       if (s) {
         selectedStop = s;
         if (!dl.map) map?.setView([s.lat, s.lon], 16, { animate: false });
@@ -1165,6 +1200,9 @@
     fromPop: false,
     prevDepth: 0,
     prevOverlays: 0,
+    // historyStep's: the depth owning the entry the page was entered with, and the first sync after hydration
+    base: 0,
+    landing: false,
     // sheets with no URL param of their own: back closes them via onPop
     journey: false,
     ann: false,
@@ -1202,8 +1240,14 @@
     const fromPop = st.fromPop;
     st.fromPop = false;
     // a deep link not hydrated yet (waits for /api/stops) stays in the URL:
-    // urlState keeps initialUrl, so a reload or a copied link still has it
-    if (!dlConsumed) return;
+    // urlState keeps initialUrl, so a reload or a copied link still has it;
+    // a sheet the user opens first wins over it
+    if (!dlConsumed) {
+      if (depth === 0) return;
+      dlConsumed = true;
+    }
+    const landing = st.landing;
+    st.landing = false;
     const staticId = isStatic && lastReq?.kind === "static" ? String(lastReq.tripId) : null;
     const m = untrack(() => map);
     const c = m?.getCenter();
@@ -1214,22 +1258,30 @@
       map: m && c ? { lat: c.lat, lon: c.lng, zoom: m.getZoom() } : urlState.map,
     };
     const search = withCity(buildSearch(urlState), city);
-    if (depth > prev && !fromPop) {
+    const step = historyStep({
+      prevDepth: prev,
+      depth,
+      pushed: st.pushed,
+      base: st.base,
+      overlays,
+      prevOverlays,
+      fromPop,
+      landing,
+      searchChanged: search !== window.location.search,
+    });
+    st.pushed = step.pushed;
+    st.base = step.base;
+    if (step.action === "push") {
       // sheet appeared/deepened: its own history entry, so back closes it
       // (a same-URL overlay pushes too; landing on a deep link does not)
-      if (search !== window.location.search || overlays > prevOverlays) {
-        window.history.pushState({ kb: true }, "", search || window.location.pathname);
-        st.pushed++;
-      }
-    } else if (depth < prev && !fromPop && st.pushed > 0) {
-      // closed from the UI: unwind our entries; the popstate handler consumes
-      // this and repairs the restored URL if it drifted
-      const steps = Math.min(st.pushed, prev - depth);
-      st.pushed -= steps;
+      window.history.pushState({ kb: true }, "", search || window.location.pathname);
+    } else if (step.action === "back") {
+      // closed from the UI, or back left entries no sheet owns: unwind our entries; the popstate handler
+      // consumes this and repairs the restored URL if it drifted
       st.expectPop++;
-      window.history.go(-steps);
-    } else if (search !== window.location.search) {
-      // same-level change (stop to stop, filter, trip kind): replace in place
+      window.history.go(-step.steps);
+    } else if (step.action === "replace") {
+      // same-level change (stop to stop, filter, trip kind), a landing, or a sheet taking over a closed one's entry
       window.history.replaceState({ kb: true }, "", search || window.location.pathname);
     }
   });
@@ -1768,7 +1820,17 @@
 
 </script>
 
-<div class="fixed inset-0 h-full w-full overflow-hidden bg-bg">
+<!-- never a scroller: a sheet hangs below the bottom edge, and overflow: hidden still lets focus or script scroll
+     the whole app up by it; clip (Safari 16+) wins over the class where supported, the handler covers the rest -->
+<div
+  class="fixed inset-0 h-full w-full overflow-hidden bg-bg"
+  style="overflow: clip"
+  onscroll={(e) => {
+    const el = e.currentTarget;
+    el.scrollTop = 0;
+    el.scrollLeft = 0;
+  }}
+>
   <!-- data-basemap: what is drawn on the map takes its contrast colours from the basemap, not the theme (--map-*, globals.css) -->
   <div bind:this={mapEl} data-basemap={baseLayer} class="absolute inset-0 z-0 h-full w-full"></div>
   {#if map}
@@ -1927,82 +1989,93 @@
     {/await}
   {/if}
 
-  <!-- one sheet at a time: city chooser over announcements over trip over stop over nearby or
-       line; closing the top one returns to whichever sheet was underneath -->
+  <!-- one sheet shown at a time: city chooser over announcements over trip over journey over stop over nearby or
+       line; closing the top one returns to whichever sheet was underneath. A covered trip or journey stays mounted
+       (its alarm, wake lock and announcer live on), hidden and inert; a covered stop, nearby or line unmounts -->
+  {#if journey}
+    <div class="contents" inert={journeyCovered} style:visibility={journeyCovered ? "hidden" : null}>
+      {#key journey.gen}
+        <JourneyView
+          {journey}
+          {desktop}
+          onClose={closeJourney}
+          onBackToSearch={handleBackToConnections}
+          onSelectLeg={handleSelectJourneyLeg}
+          onFocusStop={handleFocusJourneyStop}
+          {vehicles}
+          onShowToast={showToast}
+        />
+      {/key}
+    </div>
+  {/if}
+  {#if trip}
+    <div class="contents" inert={tripCovered} style:visibility={tripCovered ? "hidden" : null}>
+      {#key trip.gen}
+        <TripPanel
+          {trip}
+          {desktop}
+          {vehMeta}
+          liveVeh={liveTripVeh}
+          onBack={tripFromStop ? closeTrip : null}
+          onClose={handleCloseAll}
+          onFocusStop={handleFocusStop}
+          onLocate={handleLocateVehicle}
+          {following}
+          onToggleFollow={toggleFollow}
+          onRetry={retryTrip}
+          onOpenVehicleCard={openVehicleCard}
+          onShowToast={showToast}
+          onOpenAlerts={openAnnouncements}
+          initialSnap="half"
+        />
+      {/key}
+    </div>
+  {/if}
+  {#if !journey && !journeyCovered}
+    {#if liveStop}
+      {#key `${liveStop.id}:${liveStop.designator}`}
+        <StopView
+          stop={liveStop}
+          {desktop}
+          {vehicles}
+          onClose={handleCloseStop}
+          onShowLive={handleShowLive}
+          onShowStatic={handleShowStatic}
+          onPlanRoute={handlePlanRoute}
+          {walkM}
+        />
+      {/key}
+    {:else if nearbyOpen}
+      <NearbyView
+        {desktop}
+        stops={allStops}
+        pos={nearbyPlace ?? geo.pos}
+        geoStatus={geo.status}
+        place={nearbyPlace}
+        {vehicles}
+        onSelectStop={pickStopFly}
+        onClose={closeNearby}
+      />
+    {:else if openLine}
+      {#key `${openLineCity}-${openLine.operator}-${openLine.name}`}
+        <LineView
+          {desktop}
+          line={openLine}
+          city={openLineCity}
+          {vehicles}
+          {resolveStop}
+          onSelectStop={pickStopFly}
+          onPickVehicle={handleVehicleClick}
+          onVariant={setLineVariant}
+          onClose={closeLine}
+        />
+      {/key}
+    {/if}
+  {/if}
+  <!-- after the covered sheets: on close their inert goes first, so the focus restore can land in them -->
   {#if cityOpen}
     <CitySheet {desktop} onClose={closeCitySheet} />
   {:else if annOpen && annCtx}
     <AnnouncementsSheet {desktop} onClose={closeAnnouncements} trip={annCtx} />
-  {:else if trip}
-    {#key trip.gen}
-      <TripPanel
-        {trip}
-        {desktop}
-        {vehMeta}
-        liveVeh={liveTripVeh}
-        onBack={tripFromStop ? closeTrip : null}
-        onClose={handleCloseAll}
-        onFocusStop={handleFocusStop}
-        onLocate={handleLocateVehicle}
-        {following}
-        onToggleFollow={toggleFollow}
-        onRetry={retryTrip}
-        onOpenVehicleCard={openVehicleCard}
-        onShowToast={showToast}
-        onOpenAlerts={openAnnouncements}
-        initialSnap="half"
-      />
-    {/key}
-  {:else if journey}
-    {#key journey.gen}
-      <JourneyView
-        {journey}
-        {desktop}
-        onClose={closeJourney}
-        onBackToSearch={handleBackToConnections}
-        onSelectLeg={handleSelectJourneyLeg}
-        onFocusStop={handleFocusJourneyStop}
-        {vehicles}
-        onShowToast={showToast}
-      />
-    {/key}
-  {:else if liveStop}
-    {#key `${liveStop.id}:${liveStop.designator}`}
-      <StopView
-        stop={liveStop}
-        {desktop}
-        {vehicles}
-        onClose={handleCloseStop}
-        onShowLive={handleShowLive}
-        onShowStatic={handleShowStatic}
-        onPlanRoute={handlePlanRoute}
-        {walkM}
-      />
-    {/key}
-  {:else if nearbyOpen}
-    <NearbyView
-      {desktop}
-      stops={allStops}
-      pos={nearbyPlace ?? geo.pos}
-      geoStatus={geo.status}
-      place={nearbyPlace}
-      {vehicles}
-      onSelectStop={pickStopFly}
-      onClose={closeNearby}
-    />
-  {:else if openLine}
-    {#key `${openLineCity}-${openLine.operator}-${openLine.name}`}
-      <LineView
-        {desktop}
-        line={openLine}
-        city={openLineCity}
-        {vehicles}
-        {resolveStop}
-        onSelectStop={pickStopFly}
-        onPickVehicle={handleVehicleClick}
-        onVariant={setLineVariant}
-        onClose={closeLine}
-      />
-    {/key}
   {/if}
 </div>
