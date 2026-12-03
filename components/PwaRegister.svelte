@@ -53,10 +53,12 @@
     const onUpdateFound = (): void => {
       const sw = reg?.installing;
       if (!sw) return;
+      // decided when found: the first install's clients.claim() can set the controller before "installed" is handled
+      const update = !!navigator.serviceWorker.controller;
       sw.addEventListener("statechange", () => {
         // "installed" with an active controller = a new version is waiting;
         // without a controller it's the very first install (nothing to swap)
-        if (!disposed && sw.state === "installed" && navigator.serviceWorker.controller) waiting = reg?.waiting ?? null;
+        if (!disposed && update && sw.state === "installed" && navigator.serviceWorker.controller) waiting = reg?.waiting ?? null;
       });
     };
 
