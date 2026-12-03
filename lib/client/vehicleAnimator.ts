@@ -17,6 +17,7 @@
  */
 import L from "leaflet";
 import { preparePolyline, projectStopsAlong, type LatLng } from "../shared/polyline";
+import { getDevicePerf } from "./devicePerf";
 import { fleetIntervalMs, metersPerPixel, unwrapDeg, zoomGateOpen } from "./motionSchedule";
 import { getShape, onShape, requestShapes } from "./shapes";
 import { getSmoothMotion, subscribeSmoothMotion } from "./smoothMotion";
@@ -28,6 +29,8 @@ const SHAPE_MIN_ZOOM = 13;
 const OUTSIDE_SAMPLE_MS = 1000;
 const HEADING_STEP_DEG = 2;
 const MAX_FLEET_INTERVAL = 500;
+
+export type FleetFrameListener = (t: number, smooth: boolean) => void;
 
 interface View {
   trackId: string;
@@ -54,7 +57,9 @@ export interface VehiclesClock {
 export class VehicleAnimator {
   readonly store: MotionStore = createMotionStore();
   private readonly map: L.Map;
+  private readonly minFleetInterval: number;
   private views = new Map<string, View>();
+  private fleetListeners = new Set<FleetFrameListener>();
   private trackedCount = 0;
   private raw = new Map<string, Vehicle>();
   private headingSeen = new Set<string>();
@@ -78,6 +83,7 @@ export class VehicleAnimator {
 
   constructor(map: L.Map) {
     this.map = map;
+    this.minFleetInterval = getDevicePerf().minFleetFrameMs;
     this.enabled = getSmoothMotion();
     this.applyClass();
     this.recomputeView();
@@ -242,7 +248,34 @@ export class VehicleAnimator {
     this.unpin(view);
     if (view.kind === "tracked") this.trackedCount -= 1;
     this.views.delete(viewId);
-    if (this.views.size === 0) this.cancel();
+    if (this.views.size === 0 && this.fleetListeners.size === 0) this.cancel();
+  }
+
+  /** Whether smooth dead-reckoning motion is currently enabled. */
+  isSmoothEnabled(): boolean {
+    return this.enabled;
+  }
+
+  /** Sample a track directly into a caller-owned buffer (used by the canvas fleet renderer). */
+  sampleTrack(trackId: string, t: number, out: MotionSample): boolean {
+    if (!this.store.sample(trackId, t, out)) return false;
+    if (out.heading !== null) this.headingSeen.add(trackId);
+    return true;
+  }
+
+  /** Register a canvas fleet renderer to be ticked at the zoom/device-scaled fleet cadence. */
+  addFleetListener(fn: FleetFrameListener): () => void {
+    this.fleetListeners.add(fn);
+    if (this.enabled) {
+      fn(performance.now(), true);
+      this.schedule();
+    } else {
+      fn(performance.now(), false);
+    }
+    return () => {
+      this.fleetListeners.delete(fn);
+      if (this.views.size === 0 && this.fleetListeners.size === 0) this.cancel();
+    };
   }
 
   /* ------------------------------------------------------------ internals */
@@ -308,7 +341,7 @@ export class VehicleAnimator {
     };
     this.vb = pad(0.5);
     this.sb = pad(0.25);
-    this.baseInterval = fleetIntervalMs(metersPerPixel(b.getCenter().lat, this.map.getZoom()));
+    this.baseInterval = Math.max(this.minFleetInterval, fleetIntervalMs(metersPerPixel(b.getCenter().lat, this.map.getZoom())));
   }
 
   private get fleetInterval(): number {
@@ -341,7 +374,7 @@ export class VehicleAnimator {
   }
 
   private schedule(): void {
-    if (this.disposed || !this.enabled || this.raf || this.timer || this.views.size === 0) return;
+    if (this.disposed || !this.enabled || this.raf || this.timer || (this.views.size === 0 && this.fleetListeners.size === 0)) return;
     if (typeof document !== "undefined" && document.hidden) return;
     if (this.trackedCount > 0 || this.fleetInterval < 100) {
       this.raf = requestAnimationFrame(this.tick);
@@ -394,6 +427,7 @@ export class VehicleAnimator {
     }
     if (tooltipView) this.renderView(tooltipView, t, false);
     if (doFleet) {
+      for (const fn of this.fleetListeners) fn(t, true);
       this.lastFleet = t;
       this.costEma = 0.8 * this.costEma + 0.2 * (performance.now() - c0);
       if (this.costEma > 4) this.costFactor = Math.min(this.costFactor * 1.5, MAX_FLEET_INTERVAL / this.baseInterval);
@@ -406,6 +440,7 @@ export class VehicleAnimator {
     if (!this.enabled || this.disposed) return;
     const t = performance.now();
     for (const view of this.views.values()) this.renderView(view, t, false);
+    for (const fn of this.fleetListeners) fn(t, true);
   }
 
   private renderView(view: View, t: number, force: boolean): void {
@@ -434,6 +469,8 @@ export class VehicleAnimator {
   /** Smooth-motion off: raw fixes, CSS does the glide. */
   private passthrough(): void {
     for (const view of this.views.values()) this.writeRaw(view);
+    const t = performance.now();
+    for (const fn of this.fleetListeners) fn(t, false);
   }
 
   private writeRaw(view: View): void {
@@ -465,6 +502,7 @@ export class VehicleAnimator {
     this.cancel();
     for (const view of this.views.values()) this.unpin(view);
     this.views.clear();
+    this.fleetListeners.clear();
     this.trackedCount = 0;
     this.offs.forEach((off) => off());
     this.offs = [];

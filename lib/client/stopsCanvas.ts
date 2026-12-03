@@ -1,0 +1,641 @@
+/**
+ * High-DPI 2D Canvas renderer for stop and railway station markers (shown from STOP_MIN_ZOOM = 15).
+ *
+ * Replaces up to ~460 DOM `L.Marker`s (~4,600 DOM nodes, 460 GPU composited layers) and an O(N) scan
+ * over 7,500+ stops per pan with:
+ *  - A `SpatialGrid` for O(visible) viewport queries (~0.03 ms);
+ *  - An LRU offscreen sprite cache keyed by stop visual appearance (operator color / split KB+MZK,
+ *    direction carets with white halo stroke, rounded-square station sign, `/rail-station.svg`, and
+ *    zbiorkom pole number badge);
+ *  - One single `<canvas>` in pane `stopsCanvas` (z-index 590, just under `markerPane` 600 and
+ *    `fleetVehicles` 610), moving at GPU speed during pans with 0 ms JS;
+ *  - Accurate click/tap, desktop hover highlight + `kb-tooltip`, and long-press suppression.
+ *
+ * CLIENT-ONLY: imports leaflet; reach only from client trees.
+ */
+import L from "leaflet";
+
+import { registerCanvasHitLayer } from "./canvasHit";
+import { CITY, cityOfId, getPageCity } from "./city";
+import { getDevicePerf } from "./devicePerf";
+import { BRAND_GZM, BRAND_KB, BRAND_MZK, displayStopName, isBusStation } from "./format";
+import { PH_BUS_FILL, PH_CARET_UP_FILL } from "./leafletIcons";
+import { mercatorScale, projectMercator, type PixelPoint } from "./mercator";
+import { buildSpatialGrid, type SpatialGrid } from "./spatialGrid";
+import type { Stop } from "./types";
+import { agencyStyle } from "../shared/cities";
+import { gzmStopKey } from "../shared/gzm-stop-key";
+
+export const STOP_MIN_ZOOM = 15;
+const STOPS_PANE = "stopsCanvas";
+const STOPS_PANE_Z = "590";
+const DEG2RAD = Math.PI / 180;
+const TAU = Math.PI * 2;
+const FONT_STACK = '"Geist", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif';
+
+interface StopSprite {
+  canvas: HTMLCanvasElement;
+  w: number;
+  h: number;
+  anchorX: number;
+  anchorY: number;
+  hitR: number;
+}
+
+interface DrawnStop {
+  stop: Stop;
+  cx: number;
+  cy: number;
+  hitR: number;
+  sprite: StopSprite;
+}
+
+let busPath: Path2D | null = null;
+let caretPath: Path2D | null = null;
+
+function ensureStopPaths(): void {
+  if (busPath) return;
+  busPath = new Path2D(PH_BUS_FILL);
+  caretPath = new Path2D(PH_CARET_UP_FILL);
+}
+
+let railImg: HTMLImageElement | null = null;
+let railImgReady = false;
+const railImgWaiters = new Set<() => void>();
+
+function ensureRailStationImg(): HTMLImageElement | null {
+  if (railImg) return railImgReady ? railImg : null;
+  const img = new Image();
+  img.decoding = "async";
+  img.onload = () => {
+    railImgReady = true;
+    for (const cb of railImgWaiters) cb();
+  };
+  img.src = "/rail-station.svg";
+  railImg = img;
+  return null;
+}
+
+function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+function stopColor(op: Stop["operator"], agency?: string): string {
+  if (op === "BOTH") return "#3f4a57";
+  if (op === "MZK") return BRAND_MZK;
+  if (op === "GZM") return agencyStyle(getPageCity(), agency)?.color ?? BRAND_GZM;
+  return BRAND_KB;
+}
+
+/** An element, never a string: Leaflet writes a string tooltip as innerHTML, and stop names come from the feeds. */
+function buildStopTooltip(s: Stop): HTMLElement {
+  const opBadge =
+    s.operator === "BOTH"
+      ? " · KB + MZK"
+      : s.operator === "MZK"
+        ? " · MZK"
+        : s.operator === "GZM"
+          ? ` · ${agencyStyle(cityOfId(s.id), s.agency)?.name ?? CITY[cityOfId(s.id)].name}`
+          : " · KB";
+  const label = document.createElement("span");
+  label.textContent = `${displayStopName(s.name)}${s.symbol ? ` (${s.symbol})` : ""}${opBadge}`;
+  return label;
+}
+
+export class StopsCanvasRenderer {
+  private readonly map: L.Map;
+  private readonly perf = getDevicePerf();
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D | null;
+  private readonly measureCtx: CanvasRenderingContext2D | null;
+  private readonly sprites = new Map<string, StopSprite>();
+  private readonly pt: PixelPoint = { x: 0, y: 0 };
+
+  private grid: SpatialGrid<Stop> = buildSpatialGrid([]);
+  private visible = true;
+  private onSelect: (s: Stop) => void = () => {};
+  private drawn: DrawnStop[] = [];
+  private drawnCount = 0;
+
+  private topLeft = L.point(0, 0);
+  private cssW = 0;
+  private cssH = 0;
+  private padPxX = 0;
+  private padPxY = 0;
+  private zooming = false;
+  private dirtyRaf = 0;
+  private hoverStopId: string | null = null;
+  private hoverTooltip: L.Tooltip | null = null;
+  private disposed = false;
+
+  private readonly unsubHit: () => void;
+  private readonly onAssetReady: () => void;
+
+  constructor(map: L.Map) {
+    this.map = map;
+    ensureStopPaths();
+
+    let pane = map.getPane(STOPS_PANE);
+    if (!pane) {
+      pane = map.createPane(STOPS_PANE);
+      pane.style.zIndex = STOPS_PANE_Z;
+      pane.style.pointerEvents = "none";
+    }
+
+    const canvas = document.createElement("canvas");
+    canvas.className = "leaflet-zoom-animated";
+    canvas.style.pointerEvents = "none";
+    canvas.style.position = "absolute";
+    canvas.style.top = "0";
+    canvas.style.left = "0";
+    pane.appendChild(canvas);
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d", { alpha: true });
+
+    const mc = document.createElement("canvas");
+    mc.width = 1;
+    mc.height = 1;
+    this.measureCtx = mc.getContext("2d");
+
+    this.onAssetReady = () => {
+      if (this.disposed) return;
+      this.sprites.clear();
+      this.scheduleDraw();
+    };
+    railImgWaiters.add(this.onAssetReady);
+    if (typeof document !== "undefined" && document.fonts?.ready) {
+      void document.fonts.ready.then(() => {
+        if (!this.disposed) {
+          this.sprites.clear();
+          this.scheduleDraw();
+        }
+      });
+    }
+
+    this.resizeAndPosition();
+    map.on("move", this.onMove);
+    map.on("moveend viewreset resize", this.onViewChange);
+    map.on("zoomstart", this.onZoomStart);
+    map.on("zoom", this.onZoom);
+    map.on("zoomanim", this.onZoomAnim);
+    map.on("zoomend", this.onZoomEnd);
+
+    this.unsubHit = registerCanvasHitLayer(map, {
+      priority: 10,
+      hitTest: (cx, cy, touch) => this.findHit(cx, cy, touch) !== null,
+      onClick: (cx, cy, touch) => {
+        const hit = this.findHit(cx, cy, touch);
+        if (!hit) return false;
+        this.onSelect(hit.stop);
+        return true;
+      },
+      onHover: (cx, cy) => this.handleHover(cx, cy),
+    });
+  }
+
+  setStops(stops: readonly Stop[]): void {
+    if (this.disposed) return;
+    this.grid = buildSpatialGrid(stops);
+    this.scheduleDraw();
+  }
+
+  setVisible(visible: boolean): void {
+    if (this.disposed || this.visible === visible) return;
+    this.visible = visible;
+    if (!visible) {
+      this.hoverStopId = null;
+      this.closeHoverTooltip();
+    }
+    this.scheduleDraw();
+  }
+
+  setOnSelect(fn: (s: Stop) => void): void {
+    this.onSelect = fn;
+  }
+
+  /* ------------------------------------------------------------ map events */
+
+  private resizeAndPosition(): void {
+    const size = this.map.getSize();
+    const pad = this.perf.canvasPad;
+    const padX = Math.round(size.x * pad);
+    const padY = Math.round(size.y * pad);
+    const cssW = size.x + padX * 2;
+    const cssH = size.y + padY * 2;
+    const dpr = this.perf.canvasPixelRatio;
+
+    this.padPxX = padX;
+    this.padPxY = padY;
+    if (cssW !== this.cssW || cssH !== this.cssH) {
+      this.cssW = cssW;
+      this.cssH = cssH;
+      this.canvas.width = Math.max(1, Math.round(cssW * dpr));
+      this.canvas.height = Math.max(1, Math.round(cssH * dpr));
+      this.canvas.style.width = `${cssW}px`;
+      this.canvas.style.height = `${cssH}px`;
+    }
+    this.topLeft = this.map.containerPointToLayerPoint([0, 0]).subtract([padX, padY]).round();
+    L.DomUtil.setPosition(this.canvas, this.topLeft);
+  }
+
+  private readonly onMove = (): void => {
+    if (this.zooming || this.disposed) return;
+    const cur = this.map.containerPointToLayerPoint([0, 0]).subtract([this.padPxX, this.padPxY]);
+    if (
+      Math.abs(cur.x - this.topLeft.x) > this.padPxX * 0.8 ||
+      Math.abs(cur.y - this.topLeft.y) > this.padPxY * 0.8
+    ) {
+      this.resizeAndPosition();
+      this.draw();
+    }
+  };
+
+  private readonly onViewChange = (): void => {
+    if (this.disposed) return;
+    this.resizeAndPosition();
+    this.draw();
+  };
+
+  private readonly onZoomStart = (): void => {
+    this.zooming = true;
+  };
+
+  private readonly onZoom = (): void => {
+    if (this.disposed) return;
+    this.resizeAndPosition();
+    this.draw();
+  };
+
+  private readonly onZoomAnim = (e: L.ZoomAnimEvent): void => {
+    const scale = this.map.getZoomScale(e.zoom);
+    const nw = this.map.layerPointToLatLng(this.topLeft);
+    const mapInternal = this.map as unknown as {
+      _latLngToNewLayerPoint(ll: L.LatLng, z: number, c: L.LatLng): L.Point;
+    };
+    const offset = mapInternal._latLngToNewLayerPoint(nw, e.zoom, e.center);
+    L.DomUtil.setTransform(this.canvas, offset, scale);
+  };
+
+  private readonly onZoomEnd = (): void => {
+    this.zooming = false;
+    L.DomUtil.setTransform(this.canvas, this.topLeft, 1);
+    this.resizeAndPosition();
+    this.draw();
+  };
+
+  private scheduleDraw(): void {
+    if (this.disposed || this.dirtyRaf) return;
+    this.dirtyRaf = requestAnimationFrame(() => {
+      this.dirtyRaf = 0;
+      if (!this.disposed) this.draw();
+    });
+  }
+
+  /* ------------------------------------------------------------ stop sprite cache */
+
+  private getSprite(s: Stop): StopSprite {
+    const rail = !!s.rail;
+    const isStation = rail || isBusStation(s.name, s);
+    const dirs = isStation ? [] : (s.dirs ?? []);
+    const op = s.operator ?? "KB";
+    const pole = op === "GZM" && !rail ? s.name.slice(gzmStopKey(s.name).length).trim() : "";
+    const key = rail
+      ? "rail"
+      : `${isStation ? "stn" : "stop"}|${op}|${s.agency ?? ""}|${dirs.length ? dirs.join(",") : "-"}|${pole}`;
+
+    const hit = this.sprites.get(key);
+    if (hit) {
+      this.sprites.delete(key);
+      this.sprites.set(key, hit);
+      return hit;
+    }
+
+    const dpr = this.perf.canvasPixelRatio;
+    const hasPole = pole.length > 0;
+    const w = 44;
+    const topExtra = hasPole ? 14 : 0;
+    const h = 44 + topExtra;
+    const anchorX = w / 2;
+    const anchorY = 22 + topExtra;
+
+    const c = document.createElement("canvas");
+    c.width = Math.round(w * dpr);
+    c.height = Math.round(h * dpr);
+    const g = c.getContext("2d");
+
+    if (g) {
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      if (rail) {
+        const img = ensureRailStationImg();
+        g.save();
+        g.shadowColor = "rgba(0, 0, 0, 0.4)";
+        g.shadowBlur = 6;
+        g.shadowOffsetY = 2;
+        if (img) {
+          g.drawImage(img, anchorX - 14, anchorY - 14, 28, 28);
+        } else {
+          // Crisp fallback while /rail-station.svg loads
+          g.fillStyle = "#ffffff";
+          roundRectPath(g, anchorX - 14, anchorY - 14, 28, 28, 10);
+          g.fill();
+          g.shadowColor = "transparent";
+          g.fillStyle = "#1c1a23";
+          roundRectPath(g, anchorX - 12, anchorY - 12, 24, 24, 8);
+          g.fill();
+        }
+        g.restore();
+      } else {
+        const color = stopColor(op, s.agency);
+
+        // 1. Direction carets around the disc (regular stops only)
+        if (!isStation && dirs.length > 0) {
+          for (const deg of dirs) {
+            g.save();
+            g.translate(anchorX, anchorY);
+            g.rotate(deg * DEG2RAD);
+            // Position caret flush outside the 9 px disc (matches `.stop-dir-ptr` top: 1.5px in 34px box)
+            g.translate(-5, -15.5);
+            // viewBox="32 60 192 116" into 10x7 px
+            const sx = 10 / 192;
+            const sy = 7 / 116;
+            g.scale(sx, sy);
+            g.translate(-32, -60);
+            g.lineJoin = "round";
+            g.lineWidth = 44;
+            g.strokeStyle = "#ffffff";
+            g.stroke(caretPath!);
+            g.fillStyle = color;
+            g.fill(caretPath!);
+            g.restore();
+          }
+        }
+
+        // 2. Central disc or rounded-square station sign
+        if (isStation) {
+          g.save();
+          g.shadowColor = "rgba(0, 0, 0, 0.4)";
+          g.shadowBlur = 6;
+          g.shadowOffsetY = 2;
+          g.fillStyle = color;
+          roundRectPath(g, anchorX - 11, anchorY - 11, 22, 22, 7);
+          g.fill();
+          g.restore();
+
+          g.strokeStyle = "#ffffff";
+          g.lineWidth = 2;
+          roundRectPath(g, anchorX - 12, anchorY - 12, 24, 24, 8);
+          g.stroke();
+
+          g.save();
+          g.translate(anchorX - 7, anchorY - 7);
+          const bs = 14 / 256;
+          g.scale(bs, bs);
+          g.fillStyle = "#ffffff";
+          g.fill(busPath!);
+          g.restore();
+        } else {
+          // Drop shadow + base disc
+          g.save();
+          g.shadowColor = "rgba(0, 0, 0, 0.4)";
+          g.shadowBlur = 4;
+          g.shadowOffsetY = 1;
+          g.beginPath();
+          g.arc(anchorX, anchorY, 9, 0, TAU);
+          g.fillStyle = op === "BOTH" ? BRAND_KB : color;
+          g.fill();
+          g.restore();
+
+          if (op === "BOTH") {
+            // Split disc: left KB red, right MZK blue
+            g.save();
+            g.beginPath();
+            g.arc(anchorX, anchorY, 9, -Math.PI / 2, Math.PI / 2);
+            g.closePath();
+            g.fillStyle = BRAND_MZK;
+            g.fill();
+            g.restore();
+          }
+
+          g.beginPath();
+          g.arc(anchorX, anchorY, 9.75, 0, TAU);
+          g.strokeStyle = "#ffffff";
+          g.lineWidth = 1.5;
+          g.stroke();
+
+          // White bus glyph centered inside disc
+          g.save();
+          g.translate(anchorX - 5.5, anchorY - 5.5);
+          const bs = 11 / 256;
+          g.scale(bs, bs);
+          g.fillStyle = "#ffffff";
+          g.fill(busPath!);
+          g.restore();
+        }
+
+        // 3. Optional zbiorkom pole number badge above marker
+        if (hasPole) {
+          const font = `700 10px ${FONT_STACK}`;
+          let tw = pole.length * 6;
+          if (this.measureCtx) {
+            this.measureCtx.font = font;
+            tw = Math.ceil(this.measureCtx.measureText(pole).width);
+          }
+          const bw = Math.min(w - 4, tw + 8);
+          const bh = 13;
+          const bx = anchorX - bw / 2;
+          const by = anchorY - 15 - bh;
+
+          g.save();
+          g.shadowColor = "rgba(0, 0, 0, 0.4)";
+          g.shadowBlur = 4;
+          g.shadowOffsetY = 1;
+          g.fillStyle = color;
+          roundRectPath(g, bx, by, bw, bh, 5);
+          g.fill();
+          g.restore();
+
+          g.strokeStyle = "#ffffff";
+          g.lineWidth = 1.5;
+          roundRectPath(g, bx - 0.75, by - 0.75, bw + 1.5, bh + 1.5, 5.75);
+          g.stroke();
+
+          g.font = font;
+          g.fillStyle = "#ffffff";
+          g.textAlign = "center";
+          g.textBaseline = "middle";
+          g.fillText(pole, anchorX, by + bh / 2 + 0.5);
+        }
+      }
+    }
+
+    const sprite: StopSprite = { canvas: c, w, h, anchorX, anchorY, hitR: rail ? 15 : isStation ? 13 : 11 };
+    if (this.sprites.size >= this.perf.spriteCacheLimit) {
+      const oldest = this.sprites.keys().next().value;
+      if (oldest !== undefined) this.sprites.delete(oldest);
+    }
+    this.sprites.set(key, sprite);
+    return sprite;
+  }
+
+  /* ------------------------------------------------------------ draw pass */
+
+  private draw(): void {
+    const ctx = this.ctx;
+    if (!ctx || this.disposed) return;
+    const dpr = this.perf.canvasPixelRatio;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, this.cssW, this.cssH);
+    this.drawnCount = 0;
+
+    const zoom = this.map.getZoom();
+    if (!this.visible || this.grid.size === 0 || zoom < STOP_MIN_ZOOM) {
+      if (this.hoverStopId !== null) {
+        this.hoverStopId = null;
+        this.closeHoverTooltip();
+      }
+      return;
+    }
+
+    const b = this.map.getBounds().pad(this.perf.canvasPad + 0.08);
+    const inView = this.grid.query({
+      s: b.getSouth(),
+      w: b.getWest(),
+      n: b.getNorth(),
+      e: b.getEast(),
+    });
+    if (inView.length === 0) return;
+
+    const scale = mercatorScale(zoom);
+    const pixelOrigin = this.map.getPixelOrigin();
+    const originX = pixelOrigin.x + this.topLeft.x;
+    const originY = pixelOrigin.y + this.topLeft.y;
+    const pt = this.pt;
+
+    let hoveredIdx = -1;
+
+    for (let i = 0; i < inView.length; i++) {
+      const s = inView[i];
+      projectMercator(s.lat, s.lon, scale, originX, originY, pt);
+      const cx = Math.round(pt.x);
+      const cy = Math.round(pt.y);
+      const sprite = this.getSprite(s);
+      const idx = this.pushDrawn(s, cx, cy, sprite.hitR, sprite);
+      if (s.id === this.hoverStopId) {
+        hoveredIdx = idx;
+        continue;
+      }
+      ctx.drawImage(sprite.canvas, cx - sprite.anchorX, cy - sprite.anchorY, sprite.w, sprite.h);
+    }
+
+    if (hoveredIdx >= 0) {
+      const h = this.drawn[hoveredIdx];
+      ctx.save();
+      ctx.translate(h.cx, h.cy);
+      ctx.scale(1.15, 1.15);
+      ctx.drawImage(h.sprite.canvas, -h.sprite.anchorX, -h.sprite.anchorY, h.sprite.w, h.sprite.h);
+      ctx.restore();
+      this.syncHoverTooltip(h.stop);
+    } else if (this.hoverStopId !== null) {
+      this.hoverStopId = null;
+      this.closeHoverTooltip();
+    }
+  }
+
+  private pushDrawn(stop: Stop, cx: number, cy: number, hitR: number, sprite: StopSprite): number {
+    const idx = this.drawnCount++;
+    if (idx < this.drawn.length) {
+      const d = this.drawn[idx];
+      d.stop = stop;
+      d.cx = cx;
+      d.cy = cy;
+      d.hitR = hitR;
+      d.sprite = sprite;
+    } else {
+      this.drawn.push({ stop, cx, cy, hitR, sprite });
+    }
+    return idx;
+  }
+
+  /* ------------------------------------------------------------ hit test & tooltip */
+
+  private findHit(containerX: number, containerY: number, touch: boolean): DrawnStop | null {
+    if (!this.visible || this.drawnCount === 0) return null;
+    const lp = this.map.containerPointToLayerPoint([containerX, containerY]);
+    const px = lp.x - this.topLeft.x;
+    const py = lp.y - this.topLeft.y;
+    const extra = touch ? 8 : 3;
+
+    for (let i = this.drawnCount - 1; i >= 0; i--) {
+      const d = this.drawn[i];
+      const r = d.hitR + extra;
+      const dx = px - d.cx;
+      const dy = py - d.cy;
+      if (dx * dx + dy * dy <= r * r) return d;
+    }
+    return null;
+  }
+
+  private handleHover(cx: number, cy: number): boolean {
+    if (Number.isNaN(cx)) {
+      if (this.hoverStopId !== null) {
+        this.hoverStopId = null;
+        this.closeHoverTooltip();
+        this.scheduleDraw();
+      }
+      return false;
+    }
+    const hit = this.findHit(cx, cy, false);
+    const nextId = hit?.stop.id ?? null;
+    if (nextId !== this.hoverStopId) {
+      this.hoverStopId = nextId;
+      if (hit) this.syncHoverTooltip(hit.stop);
+      else this.closeHoverTooltip();
+      this.scheduleDraw();
+    }
+    return hit !== null;
+  }
+
+  private syncHoverTooltip(s: Stop): void {
+    if (!this.hoverTooltip) {
+      this.hoverTooltip = L.tooltip({
+        direction: "top",
+        offset: [0, -14],
+        opacity: 1,
+        className: "kb-tooltip",
+      });
+    }
+    this.hoverTooltip.setLatLng([s.lat, s.lon]).setContent(buildStopTooltip(s));
+    if (!this.map.hasLayer(this.hoverTooltip)) this.hoverTooltip.addTo(this.map);
+  }
+
+  private closeHoverTooltip(): void {
+    if (this.hoverTooltip && this.map.hasLayer(this.hoverTooltip)) {
+      this.map.removeLayer(this.hoverTooltip);
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    if (this.dirtyRaf) cancelAnimationFrame(this.dirtyRaf);
+    this.closeHoverTooltip();
+    this.unsubHit();
+    railImgWaiters.delete(this.onAssetReady);
+    this.map.off("move", this.onMove);
+    this.map.off("moveend viewreset resize", this.onViewChange);
+    this.map.off("zoomstart", this.onZoomStart);
+    this.map.off("zoom", this.onZoom);
+    this.map.off("zoomanim", this.onZoomAnim);
+    this.map.off("zoomend", this.onZoomEnd);
+    this.canvas.remove();
+    this.sprites.clear();
+  }
+}
