@@ -207,6 +207,7 @@ export function resolveCity(search: string, stored: string | null): City | null 
   const p = new URLSearchParams(search);
   const c = p.get("city");
   if (isPageCity(c)) return c;
+  // no hidden city is named (checked above), so a registry city left here, by ?city= or an id, is a rail network
   let rail = isCity(c);
   for (const k of ["stop", "exec", "trip"]) {
     const id = cityOfId(p.get(k));
