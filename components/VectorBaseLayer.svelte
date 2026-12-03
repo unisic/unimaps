@@ -1,15 +1,23 @@
 <script module lang="ts">
   import L from "leaflet";
-  import { setWorkerUrl, type MapStyleImageMissingEvent } from "maplibre-gl";
+  import {
+    setWorkerCount,
+    setWorkerUrl,
+    type MapStyleImageMissingEvent,
+    type StyleSpecification,
+  } from "maplibre-gl";
   import "maplibre-gl/dist/maplibre-gl.css";
   import "@maplibre/maplibre-gl-leaflet";
 
   import type { BasemapStatus } from "@/components/topbar";
+  import { getDevicePerf } from "@/lib/client/devicePerf";
+  import { optimizeVectorStyle } from "@/lib/client/styleOptimize";
 
   /* maplibre-gl 6 looks for its worker next to its own module (import.meta.url), a file
      the bundler never emits: every map failed with "Worker failed to load" and fell back
      to raster tiles. new URL(…, import.meta.url) makes the bundler ship it as an asset. */
   setWorkerUrl(new URL("../node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).href);
+  setWorkerCount(getDevicePerf().glWorkerCount);
 
   const EMPTY_SPRITE_IMAGE = {
     width: 1,
@@ -32,12 +40,10 @@
     '<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">&copy; OpenMapTiles</a> ' +
     'Data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap</a>';
 
-  /** OpenFreeMap labels read `coalesce(name_en, name)`: "Warsaw", "Krakow" next to Polish street names */
-  const polishLabel = (e: unknown): unknown =>
-    Array.isArray(e) ? (e[0] === "get" && e[1] === "name_en" ? ["get", "name:pl"] : e.map(polishLabel)) : e;
-
   /** style JSON never arrived after this long: give up and let the caller fall back */
   const STYLE_TIMEOUT_MS = 5_000;
+  /** wait this long for a lost WebGL context to restore before falling back to raster tiles */
+  const CONTEXT_RESTORE_MS = 1_500;
 </script>
 
 <script lang="ts">
@@ -45,9 +51,14 @@
 
   /**
    * Renders an OpenFreeMap vector style (MapLibre GL) as the Leaflet base layer:
-   * the same free, keyless, crisp basemap zbiorkom.live uses. The GL canvas draws
-   * into Leaflet's `tilePane` (z-index 200), so vehicle/stop markers and trip
-   * routes stay on top untouched.
+   * the same free, keyless, crisp basemap zbiorkom.live uses, tuned for low-end
+   * devices:
+   *  - `transformStyle` strips 3D building extrusions, unused raster sources, and
+   *    (on constrained devices) minor clutter AND applies DARK_PAINT / Polish labels /
+   *    transit POI filters BEFORE commit, so tile workers parse each tile only once;
+   *  - DPR, tile cache size, worker count, powerPreference and drag update cadence
+   *    scale to the device tier (`lib/client/devicePerf.ts`);
+   *  - WebGL context loss restores in place or falls back to raster without a reload.
    */
   let {
     map,
@@ -60,7 +71,7 @@
     style: string;
     /** CSS filter applied to the basemap canvas only (e.g. "brightness(.8)") */
     filter?: string;
-    /** paint overrides by layer id (BaseLayer.paint), applied when the style loads */
+    /** paint overrides by layer id (BaseLayer.paint), merged pre-commit in transformStyle */
     paint?: Record<string, Record<string, string>>;
     /** basemap readiness for the caller's loading veil / raster fallback; an effect dependency */
     onStatus?: (s: BasemapStatus) => void;
@@ -68,23 +79,46 @@
 
   $effect(() => {
     const report = onStatus;
+    const perf = getDevicePerf();
+    const paintOverrides = paint;
     const opts: BridgeOptions = {
       style,
       attribution: OFM_ATTRIBUTION,
-      // ---- smoothness tuning ----
+      // ---- smoothness & low-end device tuning ----
       // moderate padding: keep enough margin for fluid panning without overloading initial network download
       padding: 0.08,
-      // re-centre every frame: at 32 ms a fast glide or fling outruns the padding by a frame or two
-      updateInterval: 16,
-      // no cross-fade: freshly loaded tiles snap in instead of ghosting for 300ms
+      // 16 ms on capable hardware, 32 ms on low-end (Leaflet's CSS pane transform still slides the canvas at 60 fps)
+      updateInterval: perf.glUpdateIntervalMs,
+      // no cross-fade: freshly loaded tiles snap in instead of burning 300 ms of alpha-fade frames
       fadeDuration: 0,
-      /* a phone's DPR 3 canvas is 2.25x the pixels of a DPR 2 one, repainted on every pan frame: panning at 4x CPU
-         throttle left the main thread 66 % idle (2026-11-13), so the cost on a phone is the GPU's fill rate */
-      pixelRatio: Math.min(window.devicePixelRatio, 2),
-      // keep lots of already-rendered tiles so zoom-out/in & back-pan are instant; a phone has no memory for 1024
-      maxTileCacheSize: window.matchMedia("(pointer: coarse)").matches ? 128 : 1024,
+      // strictly 2D Leaflet basemap: skip 3D pitch/rotation handlers, multi-world wrap, and cross-source collision
+      maxPitch: 0,
+      pitchWithRotate: false,
+      dragRotate: false,
+      trackResize: false,
+      renderWorldCopies: false,
+      crossSourceCollisions: false,
+      collectResourceTiming: false,
+      // abort superseded lower-zoom tile decodes during fast pinch / glide zoom
+      cancelPendingTileRequestsWhileZooming: true,
+      validateStyle: process.env.NODE_ENV !== "production",
+      canvasContextAttributes: {
+        antialias: false,
+        powerPreference: perf.glPowerPreference,
+        preserveDrawingBuffer: false,
+      },
+      /* cap WebGL backing pixels by device tier: on a low-end DPR 3 phone, DPR 1.5 cuts GPU fragment fill by 75 % */
+      pixelRatio: perf.glPixelRatio,
+      // bound tile VRAM by device tier so low-RAM phones never lose their WebGL context
+      maxTileCacheSize: perf.maxTileCacheSize,
       // don't re-download still-valid tiles mid-session
       refreshExpiredTiles: false,
+      // rewrite style once before commit (0 post-load setFilter / setLayoutProperty tile reparses)
+      transformStyle: (_prev, next) =>
+        optimizeVectorStyle(next as unknown as Record<string, unknown>, {
+          paint: paintOverrides,
+          pruneDetailLayers: perf.pruneDetailLayers,
+        }) as unknown as StyleSpecification,
     };
     const layer = L.maplibreGL(opts);
     layer.addTo(map);
@@ -93,16 +127,25 @@
     container.style.filter = filter ?? "";
 
     /* readiness: style loaded + first paint frame rendered = visible map.
-       We do NOT block on areTilesLoaded() across the entire surrounding region,
+       We do NOT block waiting for every surrounding tile across the region,
        allowing the progressive vector basemap to display immediately. */
     // the caller's handler reads its own state: tracked here, it would re-create the layer
     untrack(() => report?.("loading"));
     const gl = layer.getMaplibreMap(); // _glMap exists synchronously after addTo
     let settled = false;
+    let contextLostTimer = 0;
+
+    const onRender = () => {
+      if (settled) return;
+      if (gl.isStyleLoaded()) settle("ready");
+    };
+
     const settle = (s: BasemapStatus) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
+      // detach per-frame listener immediately once settled
+      gl.off("render", onRender);
       report?.(s);
     };
 
@@ -116,41 +159,6 @@
       if (gl.isStyleLoaded()) settle("ready");
       else gl.once("idle", onIdle);
     };
-
-    const onRender = () => {
-      if (settled) return;
-      if (gl.isStyleLoaded()) settle("ready");
-    };
-
-    type Filter = Parameters<typeof gl.setFilter>[1];
-    type PaintProp = Parameters<typeof gl.setPaintProperty>[1];
-    const onStyleLoad = () => {
-      for (const l of gl.getStyle().layers) {
-        for (const [prop, value] of Object.entries(paint?.[l.id] ?? {})) gl.setPaintProperty(l.id, prop as PaintProp, value);
-        // text-field is a symbol layer's layout property
-        const f = l.type === "symbol" ? l.layout?.["text-field"] : undefined;
-        if (JSON.stringify(f ?? null).includes('"name_en"')) gl.setLayoutProperty(l.id, "text-field", polishLabel(f) as typeof f);
-        /* the basemap's own stop and station icons sit under (and collide with) our stop markers, and its train
-           station icon stood beside our rail station marker as a twin: all of them go, on every page. Subclasses as
-           OpenFreeMap's tiles carry them (decoded 2026-11-08: bus/bus_stop, bus/bus_station, railway/tram_stop;
-           2026-12-01: railway/station, railway/halt); "Jasna" draws them through poi_transit and poi_r1, "Ciemna"
-           has no poi layer */
-        if (l.type === "symbol" && l["source-layer"] === "poi") {
-          const notStop: Filter = [
-            "!",
-            [
-              "any",
-              ["match", ["get", "subclass"], ["bus_stop", "bus_station", "tram_stop"], true, false],
-              ["all", ["==", ["get", "class"], "railway"], ["match", ["get", "subclass"], ["station", "halt"], true, false]],
-            ],
-          ];
-          /* OpenFreeMap's filters are expressions; a legacy one cannot be combined with one, setFilter's validation
-             then rejects the pair (an error event) and the layer keeps its own filter */
-          gl.setFilter(l.id, l.filter ? (["all", l.filter, notStop] as Filter) : notStop);
-        }
-      }
-    };
-    gl.once("style.load", onStyleLoad);
 
     let styleArrived = false;
     const onStyleData = () => {
@@ -179,6 +187,23 @@
     };
     gl.on("styleimagemissing", onImageMissing);
     gl.on("error", onErr);
+
+    // Low-RAM mobile GPUs can evict the WebGL context in background: clear the fallback timer only
+    // when MapLibre itself confirms painter recovery via its map-level webglcontextrestored event.
+    const onContextLost = (e: { originalEvent?: Event }) => {
+      e.originalEvent?.preventDefault();
+      window.clearTimeout(contextLostTimer);
+      contextLostTimer = window.setTimeout(() => {
+        report?.("failed");
+      }, CONTEXT_RESTORE_MS);
+    };
+    const onContextRestored = () => {
+      window.clearTimeout(contextLostTimer);
+      gl.triggerRepaint();
+    };
+    gl.on("webglcontextlost", onContextLost);
+    gl.on("webglcontextrestored", onContextRestored);
+
     /* re-measure once layout settles (dvh on mobile): a canvas created from a
        stale container size renders a mis-sized patch until something resizes */
     const raf = requestAnimationFrame(() => {
@@ -189,13 +214,15 @@
       // unhook GL listeners before removeLayer: onRemove nulls the GL map
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
+      window.clearTimeout(contextLostTimer);
+      gl.off("webglcontextlost", onContextLost);
+      gl.off("webglcontextrestored", onContextRestored);
       gl.off("styleimagemissing", onImageMissing);
       gl.off("idle", onIdle);
       gl.off("render", onRender);
       gl.off("load", checkReady);
       gl.off("error", onErr);
       gl.off("styledata", onStyleData);
-      gl.off("style.load", onStyleLoad);
       map.removeLayer(layer);
     };
   });
