@@ -285,13 +285,13 @@ describe("swr fetchers: a hung socket never wedges the poll chain", () => {
   const hang = async (_u: string | URL | Request, init?: RequestInit): Promise<Response> =>
     new Promise((_, rej) => init?.signal?.addEventListener("abort", () => rej(init.signal?.reason)));
 
-  it("a caller's own signal still gets the deadline; /api/status keeps its 60 s", async (t) => {
+  it("a caller's own signal still gets the deadline; timeoutMs sets a longer one", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     t.mock.method(globalThis, "fetch", hang);
     const own = new AbortController();
     const removed = t.mock.method(own.signal, "removeEventListener");
     const trip = fetchJSON("/api/trip_execution/1", { signal: own.signal });
-    const status = fetchJSON("/api/status", { signal: AbortSignal.timeout(600_000) });
+    const status = fetchJSON("/api/status", { timeoutMs: 60_000 });
     let statusDone = false;
     status.catch(() => {}).finally(() => (statusDone = true));
     t.mock.timers.tick(LIVE_FETCH_TIMEOUT_MS);
@@ -350,5 +350,19 @@ describe("getTripsBatch — throttled batch", () => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+
+  it("a timed-out batch does not fan out either", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", (_u: string | URL | Request, init?: RequestInit) => {
+      calls++;
+      return new Promise((_, rej) => init?.signal?.addEventListener("abort", () => rej(init.signal?.reason)));
+    });
+    const p = getTripsBatch(["tslow-a", "tslow-b"]);
+    t.mock.timers.tick(LIVE_FETCH_TIMEOUT_MS);
+    const res = await p;
+    assert.equal(calls, 1);
+    assert.equal(res.size, 0);
   });
 });

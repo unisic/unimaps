@@ -487,7 +487,7 @@
     const check = () => {
       if (outageClosed || document.hidden) return;
       // a cold sweep takes up to ~45 s, longer than the live-fetch timeout
-      fetchJSON<StatusBody>("/api/status", { signal: AbortSignal.timeout(60_000) })
+      fetchJSON<StatusBody>("/api/status", { timeoutMs: 60_000 })
         .then((b) => {
           if (!outageClosed) outage = outageText(b, city, cityCfg.agency);
         })
