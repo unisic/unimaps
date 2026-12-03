@@ -26,7 +26,7 @@
     ctrl = ac;
     const timeout = setTimeout(() => ac.abort(new DOMException("Timeout", "TimeoutError")), TIMEOUT_MS);
     try {
-      data = await fetchJSON<StatusBody>("/api/status", { signal: ac.signal, cache: "no-store" });
+      data = await fetchJSON<StatusBody>("/api/status", { signal: ac.signal, cache: "no-store", timeoutMs: TIMEOUT_MS });
       failed = false;
     } catch (err) {
       // a failed refresh keeps the list on screen: the timestamp shows how old it is

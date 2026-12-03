@@ -13,22 +13,22 @@ export function isWarming(err: unknown): boolean {
   return err instanceof HttpError && err.status === 503;
 }
 
-/** a cold /api/status sweep takes up to ~45 s (MapApp, StatusApp) */
-const STATUS_TIMEOUT_MS = 60_000;
-
 /**
- * Every request gets a deadline, a caller's own signal included: a hung socket must not wedge an swr poll chain
- * or keep a caller's controller set forever. No AbortSignal.any: Safari < 17.4.
+ * Every request gets a deadline (`timeoutMs`, default LIVE_FETCH_TIMEOUT_MS), a caller's own signal included: a hung
+ * socket must not wedge an swr poll chain or keep a caller's controller set forever. No AbortSignal.any: Safari < 17.4.
  */
-export async function fetchJSON<T>(url: string, init?: RequestInit): Promise<T> {
+export async function fetchJSON<T>(
+  url: string,
+  { timeoutMs = LIVE_FETCH_TIMEOUT_MS, ...init }: RequestInit & { timeoutMs?: number } = {},
+): Promise<T> {
   const ctrl = new AbortController();
-  const caller = init?.signal;
+  const caller = init.signal;
   const onAbort = (): void => ctrl.abort(caller?.reason);
   if (caller?.aborted) onAbort();
   else caller?.addEventListener("abort", onAbort, { once: true });
   const deadline = setTimeout(
     () => ctrl.abort(new DOMException("signal timed out", "TimeoutError")),
-    url.startsWith("/api/status") ? STATUS_TIMEOUT_MS : LIVE_FETCH_TIMEOUT_MS,
+    timeoutMs,
   );
   try {
     const r = await fetch(url, { ...init, signal: ctrl.signal });
@@ -201,8 +201,14 @@ export async function getTripsBatch(
           result.set(id, tr);
         }
       } catch (err) {
-        // abort: the caller is gone; 429: one getTrip per id would multiply the throttled requests
-        if (signal?.aborted || (err instanceof HttpError && err.status === 429)) break;
+        // abort: the caller is gone; 429 or a timeout: one getTrip per id would multiply requests to a strained server
+        if (
+          signal?.aborted ||
+          (err instanceof HttpError && err.status === 429) ||
+          (err instanceof DOMException && err.name === "TimeoutError")
+        ) {
+          break;
+        }
         // bounded concurrency (max 6) so a 5xx batch fallback does not open 100 sockets at once
         const CONCURRENCY = 6;
         let idx = 0;
