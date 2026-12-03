@@ -7,7 +7,7 @@
  *  - Controls, popups, tooltips, and DOM markers in higher panes (`tripVehicle`, journey pins/callouts)
  *    are never intercepted;
  *  - Drags and pinch-zooms never fire accidental taps;
- *  - Touch devices do zero `mousemove` hover work.
+ *  - Only a mouse hovers: touch and pen pointer moves do no hover work.
  */
 import type L from "leaflet";
 
@@ -18,7 +18,7 @@ export interface CanvasHitLayer {
   hitTest(cx: number, cy: number, touch: boolean): boolean;
   /** Handle a confirmed tap/click at `(cx, cy)`. Return true if handled. */
   onClick(cx: number, cy: number, touch: boolean): boolean;
-  /** Desktop-only hover update. Return true if this layer claims hover at `(cx, cy)` (pass NaN to clear). */
+  /** Mouse-only hover update. Return true if this layer claims hover at `(cx, cy)` (pass NaN to clear). */
   onHover?(cx: number, cy: number): boolean;
 }
 
@@ -31,10 +31,6 @@ interface MapCoordinator {
 }
 
 const coordinators = new WeakMap<L.Map, MapCoordinator>();
-
-function isFinePointer(): boolean {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-}
 
 function shouldIgnoreTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(SKIP_TARGET_SELECTOR) !== null;
@@ -51,7 +47,6 @@ function getOrCreate(map: L.Map): MapCoordinator {
 
   const layers: CanvasHitLayer[] = [];
   const container = map.getContainer();
-  const fine = isFinePointer();
 
   let downX = 0;
   let downY = 0;
@@ -103,7 +98,9 @@ function getOrCreate(map: L.Map): MapCoordinator {
     clearHover();
   };
 
-  const onDragOrZoom = () => {
+  // a programmatic pan or zoom (follow-me fires one about every second) must not swallow a tap in flight
+  const onMoveStart = () => clearHover();
+  const onDragStart = () => {
     moved = true;
     clearHover();
   };
@@ -153,8 +150,9 @@ function getOrCreate(map: L.Map): MapCoordinator {
     container.style.cursor = owner ? "pointer" : "";
   };
 
-  const onMouseMove = (e: MouseEvent) => {
-    if (!fine || activePointerIds.size > 0 || shouldIgnoreTarget(e.target)) {
+  // per event, not per device: a 2-in-1 or a page loaded under touch emulation also has a mouse
+  const onHoverMove = (e: PointerEvent) => {
+    if (e.pointerType !== "mouse" || activePointerIds.size > 0 || shouldIgnoreTarget(e.target)) {
       if (hoverClaimed) clearHover();
       return;
     }
@@ -177,11 +175,10 @@ function getOrCreate(map: L.Map): MapCoordinator {
   window.addEventListener("blur", onWindowBlur);
   container.addEventListener("click", onClick, true);
   container.addEventListener("contextmenu", onContextMenu, true);
-  if (fine) {
-    container.addEventListener("mousemove", onMouseMove, { passive: true });
-    container.addEventListener("mouseleave", onMouseLeave, { passive: true });
-  }
-  map.on("dragstart zoomstart movestart", onDragOrZoom);
+  container.addEventListener("pointermove", onHoverMove, { passive: true });
+  container.addEventListener("mouseleave", onMouseLeave, { passive: true });
+  map.on("dragstart", onDragStart);
+  map.on("zoomstart movestart", onMoveStart);
 
   coord = {
     layers,
@@ -195,11 +192,10 @@ function getOrCreate(map: L.Map): MapCoordinator {
       window.removeEventListener("blur", onWindowBlur);
       container.removeEventListener("click", onClick, true);
       container.removeEventListener("contextmenu", onContextMenu, true);
-      if (fine) {
-        container.removeEventListener("mousemove", onMouseMove);
-        container.removeEventListener("mouseleave", onMouseLeave);
-      }
-      map.off("dragstart zoomstart movestart", onDragOrZoom);
+      container.removeEventListener("pointermove", onHoverMove);
+      container.removeEventListener("mouseleave", onMouseLeave);
+      map.off("dragstart", onDragStart);
+      map.off("zoomstart movestart", onMoveStart);
     },
   };
   coordinators.set(map, coord);
