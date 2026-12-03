@@ -323,7 +323,8 @@ export function lockOn(map: L.Map, target: () => L.LatLng | null, at: () => L.Po
     raf = requestAnimationFrame(frame);
     const dt = lastNow > 0 ? Math.min(100, Math.max(4, now - lastNow)) : 16.67;
     lastNow = now;
-    const zooming = (map as unknown as { _animatingZoom?: boolean })._animatingZoom === true;
+    const rawMap = map as unknown as { _animatingZoom?: boolean; touchZoom?: { _zooming?: boolean } };
+    const zooming = rawMap._animatingZoom === true || rawMap.touchZoom?._zooming === true;
     if (zooming || running.has(map)) {
       prev = null;
       return;

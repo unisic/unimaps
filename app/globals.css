@@ -481,6 +481,7 @@ button,
 .leaflet-overlay-pane .route-casing { stroke: var(--map-bg); }
 .leaflet-overlay-pane .route-walk { stroke: var(--map-text); }
 .leaflet-overlay-pane .route-stop { fill: var(--map-bg); }
+.leaflet-overlay-pane .route-stop.route-stop-selected { fill: #facc15; }
 /* a rail route, the railway map symbol: the line colour broken by dashes of the casing colour along its centre; its
    stations the symbol's ground-filled ring in the map's text colour */
 .leaflet-overlay-pane .route-rail-ties { stroke: var(--map-bg); }

@@ -131,10 +131,22 @@
     }
   }
 
+  function currentTransformY(): number {
+    if (!sheet) return offsetFor(snap);
+    const tr = getComputedStyle(sheet).transform;
+    if (!tr || tr === "none") return 0;
+    try {
+      return new DOMMatrixReadOnly(tr).m42;
+    } catch {
+      const m = /matrix\([^,]+,[^,]+,[^,]+,[^,]+,[^,]+,\s*([^)]+)\)/.exec(tr);
+      return m ? Number(m[1]) || 0 : offsetFor(snap);
+    }
+  }
+
   function beginDrag(id: number, y: number, t: number, target: HTMLElement | null) {
     clearDismiss();
     mounted = true;
-    const curOffset = start ? dragOffset : offsetFor(snap);
+    const curOffset = start ? dragOffset : currentTransformY();
     dragOffset = curOffset;
     if (sheet) {
       sheet.style.transition = "none";

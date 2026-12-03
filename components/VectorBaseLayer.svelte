@@ -94,12 +94,37 @@
       refreshExpiredTiles: false,
     };
 
-    let layer: ReturnType<typeof L.maplibreGL>;
+    let layer: ReturnType<typeof L.maplibreGL> | undefined;
     try {
       layer = L.maplibreGL(opts);
       layer.addTo(map);
     } catch {
-      // WebGL disabled or context creation failed: fall back cleanly to raster tiles
+      // WebGL disabled or context creation failed: roll back partial Leaflet registration before falling back to raster
+      if (layer) {
+        const raw = layer as unknown as {
+          _glMap?: { remove(): void } | null;
+          _container?: HTMLElement | null;
+          _map?: L.Map | null;
+          _leaflet_id?: number;
+          getEvents?: () => Record<string, L.LeafletEventHandlerFn>;
+        };
+        try {
+          if (raw._glMap) {
+            map.removeLayer(layer);
+          } else {
+            const evs = raw.getEvents?.();
+            if (evs) {
+              for (const [ev, fn] of Object.entries(evs)) map.off(ev, fn, layer);
+            }
+            raw._container?.remove();
+            const mapLayers = (map as unknown as { _layers?: Record<number, L.Layer> })._layers;
+            if (mapLayers && raw._leaflet_id != null) delete mapLayers[raw._leaflet_id];
+            raw._map = null;
+          }
+        } catch {
+          /* best-effort rollback */
+        }
+      }
       untrack(() => report?.("failed"));
       return;
     }

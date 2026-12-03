@@ -155,11 +155,22 @@
   const alertByKey = $derived(new Map(alerts.current.map((a) => [a.key, a])));
   /** alert key of the stop row whose 3/5/10 min picker is open */
   let alertMenu = $state<string | null>(null);
+  let alertTriggerEl: HTMLButtonElement | null = null;
   /* the ⋮ menu's anchor (viewport px) while it is open, flipped upward if near the bottom */
   let menuAt = $state.raw<{ top?: number; bottom?: number; right: number; maxH: number } | null>(null);
   let menuBtn: HTMLButtonElement | undefined = $state();
   let menuEl: HTMLDivElement | undefined = $state();
   let scrollEl: HTMLDivElement | undefined = $state();
+
+  /** Mounts the fixed details menu on document.body so BottomSheet's translate3d does not trap its containing block. */
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      },
+    };
+  }
 
   /* last-known live fix: when the vehicle drops off the 5 s feed mid-view
      (finished/stale/pruned) keep the freshest progress instead of regressing
@@ -466,11 +477,17 @@
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.stopPropagation();
+      const trigger = alertTriggerEl;
       alertMenu = null;
+      alertTriggerEl = null;
+      if (trigger?.isConnected) trigger.focus();
     };
     const onDown = (e: PointerEvent) => {
       const target = e.target as Element | null;
-      if (!target?.closest?.("[data-alert-picker]")) alertMenu = null;
+      if (!target?.closest?.("[data-alert-picker]")) {
+        alertMenu = null;
+        alertTriggerEl = null;
+      }
     };
     window.addEventListener("keydown", onKey, true);
     document.addEventListener("pointerdown", onDown);
@@ -685,13 +702,13 @@
         </IconButton>
       </div>
       {#if hasDetails && menuAt}
-        <!-- fixed: the sheet's overflow-hidden would clip it at the peek height. Its pointerdown must not reach
-             the header's drag zone -->
+        <!-- portaled to body: BottomSheet's translate3d would otherwise become the fixed containing block and shift it off-screen -->
         <div
+          use:portal
           bind:this={menuEl}
           role="presentation"
           onpointerdown={(e) => e.stopPropagation()}
-          class="surface kb-scroll fixed z-20 w-[min(300px,calc(100vw-24px))] overflow-y-auto rounded-[20px] p-2 text-[13.5px] animate-drop {menuAt.bottom != null
+          class="surface kb-scroll fixed z-[1050] w-[min(300px,calc(100vw-24px))] overflow-y-auto rounded-[20px] p-2 text-[13.5px] animate-drop {menuAt.bottom != null
             ? 'origin-bottom-right'
             : 'origin-top-right'}"
           style:top={menuAt.top != null ? `${menuAt.top}px` : undefined}
@@ -939,7 +956,17 @@
                   data-alert-picker
                   aria-label={al ? `Wyłącz powiadomienie ${al.leadMin} min przed` : "Powiadom przed odjazdem"}
                   aria-expanded={al ? undefined : alertMenu === ak}
-                  onclick={() => (al ? removeAlert(ak) : (alertMenu = alertMenu === ak ? null : ak))}
+                  onclick={(e) => {
+                    if (al) {
+                      removeAlert(ak);
+                    } else if (alertMenu === ak) {
+                      alertMenu = null;
+                      alertTriggerEl = null;
+                    } else {
+                      alertTriggerEl = e.currentTarget;
+                      alertMenu = ak;
+                    }
+                  }}
                   class="tap grid h-11 w-10 shrink-0 place-items-center rounded-xl text-[17px] hover:bg-tint/5 {al
                     ? 'text-primary'
                     : 'text-text-mute hover:text-text'}"

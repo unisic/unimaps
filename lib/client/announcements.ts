@@ -184,8 +184,14 @@ function subscribe(fn: () => void, c: City): () => void {
       timer = null;
       if (holdTimer) clearTimeout(holdTimer);
       holdTimer = null;
-      ctl?.abort();
-      ctl = null;
+      if (ctl) {
+        ctl.abort();
+        ctl = null;
+        if (snapshot.status === "loading") {
+          snapshot = { ...snapshot, status: "idle" };
+          lastFetchAt = 0;
+        }
+      }
     }
   };
 }

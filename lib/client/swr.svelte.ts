@@ -127,10 +127,9 @@ function next<T>(e: Entry<T>): void {
   const every = typeof r === "function" ? r(e.data) : (r ?? 0);
   let ms = every;
   if (e.error !== undefined && (e.opts.shouldRetryOnError?.(e.error) ?? true)) {
-    // Exponential backoff capped at MAX_RETRY_MS: never hammer a failing server on the fast 2-4 s cadence
+    // Exponential backoff capped at MAX_RETRY_MS: backs off fast polls without delaying long intervals (e.g. 15 min stops)
     const rawRetry = Math.floor((Math.random() + 0.5) * (1 << Math.min(e.retries++, 6))) * RETRY_MS;
-    const retry = Math.min(MAX_RETRY_MS, rawRetry);
-    ms = every > 0 ? Math.max(every, retry) : retry;
+    ms = Math.min(MAX_RETRY_MS, rawRetry);
   }
   if (ms > 0) e.timer = setTimeout(() => tick(e), ms);
 }

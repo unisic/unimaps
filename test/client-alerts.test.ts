@@ -119,6 +119,10 @@ describe("setNewsPush silentReannounce", () => {
       const ok = await setNewsPush("bb", true, { silentReannounce: true });
       assert.equal(ok, false);
       assert.equal(newsPushOn("bb"), true, "transient 5xx during silent re-announce must not wipe user preference");
+
+      const disableOk = await setNewsPush("bb", false);
+      assert.equal(disableOk, false);
+      assert.equal(newsPushOn("bb"), true, "failed disable (HTTP 503) must preserve saved preference to match UI rollback");
     } finally {
       Reflect.deleteProperty(globalThis, "window");
       if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);

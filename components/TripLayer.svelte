@@ -307,7 +307,9 @@
     };
   });
 
-  let lastRouteSig = "";
+  let lastRouted: typeof routed = null;
+  let lastRouteColor = "";
+  let lastRouteRail = false;
   /* the route and its stops; a re-run updates the drawn layers in place (no rebuild, z-order kept) */
   $effect(() => {
     const color = lineColor;
@@ -315,9 +317,10 @@
     map.getPane(LABEL_PANE)?.style.setProperty("--route-c", color);
     const pts = routed;
     if (pts && pts.length >= 2) {
-      const routeSig = `${pts.length}:${pts[0][0]},${pts[0][1]}:${pts[pts.length - 1][0]},${pts[pts.length - 1][1]}:${color}:${rail}`;
-      const changed = routeSig !== lastRouteSig;
-      lastRouteSig = routeSig;
+      const changed = pts !== lastRouted || color !== lastRouteColor || rail !== lastRouteRail;
+      lastRouted = pts;
+      lastRouteColor = color;
+      lastRouteRail = rail;
       const casing = layers.put(
         "casing",
         () => L.polyline(pts, ROUTE_CASING),
@@ -349,18 +352,21 @@
         casing.bringToBack();
       }
     } else {
-      lastRouteSig = "";
+      lastRouted = null;
+      lastRouteColor = "";
+      lastRouteRail = false;
     }
     const stops = tripStops ?? [];
     const ranked: { rank: number; label: L.Tooltip }[] = [];
     stops.forEach(({ t, s, selected }, i) => {
       const center = stopAt[i];
       // High-contrast selected stop ring: route-colored stroke around a bright amber core (readable on light & dark basemaps)
+      const baseStop = routeStop(color);
       const style: L.CircleMarkerOptions = selected
-        ? { ...routeStop(color), radius: 8, weight: 3.5, fillColor: "#facc15" }
+        ? { ...baseStop, className: `${baseStop.className ?? ""} route-stop-selected`.trim(), radius: 8, weight: 3.5, fillColor: "#facc15" }
         : rail
           ? routeStation(i === 0 || i === stops.length - 1)
-          : routeStop(color);
+          : baseStop;
       const tip = () => {
         const platform = formatPlatform(t.platform, isBusStation(t.stop_name, s), s.rail);
         return el("span", "", `${displayStopName(t.stop_name)} · ${t.departure_time}${platform ? ` (${platform})` : ""}`);
@@ -372,7 +378,10 @@
           L.circleMarker(center, style)
             .bindTooltip(tip, { direction: "top", sticky: true, className: "kb-tooltip" })
             .on("click", () => onSelectStop(s)),
-        (m) => m.setLatLng(center).setStyle(style).getTooltip()?.setContent(tip),
+        (m) => {
+          m.setLatLng(center).setStyle(style).getTooltip()?.setContent(tip);
+          m.getElement()?.classList.toggle("route-stop-selected", selected);
+        },
       );
       const label = layers.put(
         `${key}-name`,
