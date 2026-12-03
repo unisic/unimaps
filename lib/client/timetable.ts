@@ -61,6 +61,8 @@ export async function loadDay(
       neededTripIds.length > 0 ? await getTripsBatch(neededTripIds, signal) : new Map<string, Trip | null>();
     // getTripsBatch stops early on abort: a half-resolved day must not be cached
     if (signal.aborted) return { status: "error" };
+    // ... nor on a 429 or a timeout, with rows of line "?": fail the load so the next open tries again
+    if (neededTripIds.some((id) => !tripMap.has(String(id)))) throw new Error("trips batch incomplete");
     const rows: TtRow[] = deps.map((dp) => {
       const trip = tripMap.get(String(dp.trip_id));
       return {
