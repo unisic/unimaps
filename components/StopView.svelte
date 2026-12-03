@@ -189,8 +189,8 @@
     vehicles?: Vehicle[];
     onClose: () => void;
     onShowLive: (execId: string, tripId: string | number | null) => void;
-    /** `serviceDate`: the timetable day the row belongs to ("YYYY-MM-DD") */
-    onShowStatic: (tripId: string | number, serviceDate: string) => void;
+    /** `planTs`: the tapped row's planned departure at this stop (epoch s) */
+    onShowStatic: (tripId: string | number, planTs: number) => void;
     onPlanRoute?: (s: Stop) => void;
     /** straight-line distance from the user's location, rounded to 10 m; null = unknown or too far */
     walkM?: number | null;
@@ -844,12 +844,12 @@
   {@const timeText = veh && !past ? etaLabel(timing, nowTs) : etaClock(timing)}
   {#if stop.rail}
     {@render railRow(row, timing, past, dayLabel(item.date), () =>
-      veh ? onShowLive(veh.id, item.trip_id) : onShowStatic(item.trip_id, item.date),
+      veh ? onShowLive(veh.id, item.trip_id) : onShowStatic(item.trip_id, item.planTs),
     )}
   {:else}
   <button
     type="button"
-    onclick={() => (veh ? onShowLive(veh.id, item.trip_id) : onShowStatic(item.trip_id, item.date))}
+    onclick={() => (veh ? onShowLive(veh.id, item.trip_id) : onShowStatic(item.trip_id, item.planTs))}
     class="tap-row flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
   >
     <LineBadge {line} operator={row.operator} city={stopCity} agency={row.agency} />
@@ -1158,7 +1158,7 @@
                 <li>
                   <button
                     type="button"
-                    onclick={() => onShowStatic(s.trip_id, s.date)}
+                    onclick={() => onShowStatic(s.trip_id, s.planTs)}
                     class="tap-row flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-tint/5 active:bg-tint/8"
                   >
                     <span class="w-11 shrink-0 text-[15px] font-semibold tabular-nums {past ? 'text-text-mute' : 'text-text'}">

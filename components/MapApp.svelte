@@ -93,7 +93,7 @@
 
   type LastRequest =
     | { kind: "live"; execId: string; tripId: string | number | null; stop: Stop | null }
-    | { kind: "static"; tripId: string | number; stop: Stop | null; serviceDate?: string };
+    | { kind: "static"; tripId: string | number; stop: Stop | null; stopPlanTs?: number };
 
   /** The OSMF attribution guidelines let the credit line collapse to an "i" in its corner after 5 s or
    *  the first touch of the map; a tap (or Enter) on the "i" opens it again until the next touch. */
@@ -579,7 +579,7 @@
       alerts: tripData?.alerts,
       ...(predicted ? { predicted: true } : {}),
       // set by openTripStatic on this gen's loading trip, kept across the rebuild
-      ...(trip?.gen === gen && trip.serviceDate ? { serviceDate: trip.serviceDate } : {}),
+      ...(trip?.gen === gen && trip.stopPlanTs != null ? { stopPlanTs: trip.stopPlanTs } : {}),
     };
     if (initialRouted || !needRoute) return;
     let road: LatLng[] | null = null;
@@ -644,14 +644,14 @@
     tripId: string | number,
     stop: Stop | null,
     note: string | null = null,
-    serviceDate?: string,
+    stopPlanTs?: number,
   ) {
     if (!tripId) return;
     tripExecAbort?.abort();
     tripExecAbort = null;
-    lastReq = { kind: "static", tripId, stop, serviceDate };
+    lastReq = { kind: "static", tripId, stop, stopPlanTs };
     const gen = ++tripSeq;
-    trip = { ...loadingTrip(gen, false, stop, note, null, tripId), ...(serviceDate ? { serviceDate } : {}) };
+    trip = { ...loadingTrip(gen, false, stop, note, null, tripId), ...(stopPlanTs != null ? { stopPlanTs } : {}) };
     let tr: Trip | null = null;
     try {
       tr = await getTrip(tripId);
@@ -872,7 +872,7 @@
     const req = lastReq;
     if (!req) return;
     if (req.kind === "live") void openTripLive(req.execId, req.tripId, req.stop);
-    else void openTripStatic(req.tripId, req.stop, null, req.serviceDate);
+    else void openTripStatic(req.tripId, req.stop, null, req.stopPlanTs);
   }
 
   function closeJourney() {
@@ -1397,9 +1397,9 @@
     void openTripLive(execId, tripId, selectedStop);
   }
 
-  function handleShowStatic(tripId: string | number, serviceDate: string) {
+  function handleShowStatic(tripId: string | number, planTs: number) {
     vehMeta = null;
-    void openTripStatic(tripId, selectedStop, null, serviceDate);
+    void openTripStatic(tripId, selectedStop, null, planTs);
   }
 
   function handleVehicleClick(v: Vehicle) {
