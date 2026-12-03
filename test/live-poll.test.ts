@@ -356,7 +356,8 @@ describe("getTripsBatch — throttled batch", () => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     let calls = 0;
     t.mock.method(globalThis, "fetch", (_u: string | URL | Request, init?: RequestInit) => {
-      calls++;
+      // only the batch hangs: a per-id fan-out fails fast on `calls` instead of waiting for its own deadlines
+      if (++calls > 1) return Promise.reject(new TypeError("network"));
       return new Promise((_, rej) => init?.signal?.addEventListener("abort", () => rej(init.signal?.reason)));
     });
     const p = getTripsBatch(["tslow-a", "tslow-b"]);
