@@ -199,7 +199,7 @@
             ? document.querySelector<HTMLElement>(`[data-side="${CSS.escape(openerSide)}"]`)
             : null;
         // the tile left the view (a shelf it no longer sorts into, a closed search): the list's panel, not an input
-        (el ?? document.querySelector<HTMLElement>('[role="tabpanel"][id^="panel-"]'))?.focus({ preventScroll: true });
+        (el ?? document.querySelector<HTMLElement>("[data-focus-fallback]"))?.focus({ preventScroll: true });
       });
     };
   });

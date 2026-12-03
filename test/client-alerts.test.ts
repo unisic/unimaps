@@ -124,6 +124,12 @@ describe("fleet watches", () => {
       assert.equal(await setFleetWatch("123", false, "gzm"), true);
       assert.deepEqual([...fleetWatches("gzm")], [], "removed once the server confirmed");
 
+      for (status of [400, 404]) {
+        store.set("kb:fleetWatch", JSON.stringify({ "123": Date.now() + 3_600_000 }));
+        assert.equal(await setFleetWatch("123", false, "gzm"), false);
+        assert.deepEqual([...fleetWatches("gzm")], [], `a ${status} on DELETE: the server holds no watch`);
+      }
+
       store.set("kb:fleetWatch", JSON.stringify({ "123": Date.now() + 3_600_000 }));
       subscribed = null;
       const calls = fetchMock.mock.callCount();
