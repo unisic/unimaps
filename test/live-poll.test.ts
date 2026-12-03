@@ -258,7 +258,7 @@ describe("getConnections — a failed search is not an empty result", () => {
 });
 
 describe("swr fetchers: a hung socket never wedges the poll chain", () => {
-  it("gives vehiclesFetcher and a signal-less fetchJSON a timeout, keeps a caller's own signal", async () => {
+  it("gives vehiclesFetcher and a signal-less fetchJSON a timeout, follows a caller's own signal", async () => {
     const realFetch = globalThis.fetch;
     const seen: (AbortSignal | null | undefined)[] = [];
     globalThis.fetch = async (_u: string | URL | Request, init?: RequestInit) => {
@@ -266,16 +266,50 @@ describe("swr fetchers: a hung socket never wedges the poll chain", () => {
       return Response.json({ vehicles: [] });
     };
     try {
-      const own = new AbortController().signal;
+      const own = new AbortController();
       await vehiclesFetcher("/api/vehicles");
       await fetchJSON("/api/stops");
-      await fetchJSON("/api/line", { signal: own });
       assert.ok(seen[0] instanceof AbortSignal);
       assert.ok(seen[1] instanceof AbortSignal);
-      assert.equal(seen[2], own);
+      // aborted before the request: the request starts aborted with the caller's reason
+      own.abort();
+      await fetchJSON("/api/line", { signal: own.signal });
+      assert.ok(seen[2]?.aborted);
+      assert.equal(seen[2]?.reason, own.signal.reason);
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+
+  /* pending until its signal aborts, rejecting with the signal's reason like fetch */
+  const hang = async (_u: string | URL | Request, init?: RequestInit): Promise<Response> =>
+    new Promise((_, rej) => init?.signal?.addEventListener("abort", () => rej(init.signal?.reason)));
+
+  it("a caller's own signal still gets the deadline; /api/status keeps its 60 s", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    t.mock.method(globalThis, "fetch", hang);
+    const own = new AbortController();
+    const removed = t.mock.method(own.signal, "removeEventListener");
+    const trip = fetchJSON("/api/trip_execution/1", { signal: own.signal });
+    const status = fetchJSON("/api/status", { signal: AbortSignal.timeout(600_000) });
+    let statusDone = false;
+    status.catch(() => {}).finally(() => (statusDone = true));
+    t.mock.timers.tick(LIVE_FETCH_TIMEOUT_MS);
+    await assert.rejects(trip, (e: unknown) => e instanceof DOMException && e.name === "TimeoutError");
+    assert.equal(own.signal.aborted, false, "the caller's controller is not aborted by the deadline");
+    assert.equal(removed.mock.callCount(), 1, "the abort listener is released when the request settles");
+    await new Promise((r) => setImmediate(r));
+    assert.equal(statusDone, false);
+    t.mock.timers.tick(60_000 - LIVE_FETCH_TIMEOUT_MS);
+    await assert.rejects(status, (e: unknown) => e instanceof DOMException && e.name === "TimeoutError");
+  });
+
+  it("the caller's abort still cancels at once, with its reason", async (t) => {
+    t.mock.method(globalThis, "fetch", hang);
+    const own = new AbortController();
+    const p = fetchJSON("/api/geocode?q=a", { signal: own.signal });
+    own.abort();
+    await assert.rejects(p, (e: unknown) => e instanceof DOMException && e.name === "AbortError");
   });
 });
 
