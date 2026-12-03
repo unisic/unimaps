@@ -82,8 +82,11 @@
   const rail = $derived(isRailFleet(city));
   let tabsEl: HTMLDivElement | undefined = $state();
   let cityNavEl: HTMLElement | undefined = $state();
-  let cityThumb = $state.raw<{ x: number; w: number } | null>(null);
+  /** the active city's pill as a clip on a highlight as wide as the nav's content: left inset, right inset */
+  let cityThumb = $state.raw<{ l: number; r: number; w: number } | null>(null);
   let cityThumbAnim = $state(false);
+  /** the last city switch came from a pointer: a keyboard one (Enter on a link, click detail 0) moves the pill at once */
+  let cityByPointer = false;
   const inert = $derived(side !== null);
 
   const syncSearch = () => (search = window.location.search);
@@ -99,6 +102,7 @@
     if (e && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)) return;
     e?.preventDefault();
     if (next === city) return;
+    cityByPointer = (e?.detail ?? 0) > 0;
     const p = new URLSearchParams();
     p.set("city", next);
     if (tab === "statystyki") p.set("widok", "statystyki");
@@ -115,7 +119,8 @@
     const el = nav.querySelector<HTMLElement>(`[data-city="${activeCity}"]`);
     if (!el) return;
     cityThumbAnim = animate;
-    cityThumb = { x: el.offsetLeft, w: el.offsetWidth };
+    const w = nav.scrollWidth;
+    cityThumb = { l: el.offsetLeft, r: w - el.offsetLeft - el.offsetWidth, w };
     if (animate) {
       el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
     }
@@ -125,8 +130,9 @@
   $effect(() => {
     const active = city;
     if (!cityNavEl) return;
-    const animate = lastThumbCity !== null && lastThumbCity !== active;
+    const animate = lastThumbCity !== null && lastThumbCity !== active && cityByPointer;
     lastThumbCity = active;
+    cityByPointer = false;
     measureCityThumb(active, animate);
   });
 
@@ -244,7 +250,7 @@
       {#if freshness}
         {freshness}
       {:else}
-        <span aria-hidden="true" class="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-good"></span>
+        <span aria-hidden="true" class="h-1.5 w-1.5 rounded-full bg-good"></span>
         dane aktualne
       {/if}
     </p>
@@ -444,12 +450,14 @@
         class="relative flex w-full shrink-0 gap-0.5 overflow-x-auto rounded-full border border-hairline bg-surface p-0.5 [scrollbar-width:none] sm:w-auto sm:p-1"
       >
         {#if cityThumb}
+          <!-- clip-path, not width: the fleet refetches in the same frames, a width would lay the nav out on each -->
           <span
             aria-hidden="true"
-            class="pointer-events-none absolute inset-y-0.5 left-0 rounded-full bg-surface-3 shadow-sm sm:inset-y-1"
+            class="pointer-events-none absolute inset-y-0.5 left-0 bg-surface-3 sm:inset-y-1 {cityThumbAnim
+              ? 'transition-[clip-path] duration-250 ease-spring motion-reduce:transition-none'
+              : ''}"
             style:width="{cityThumb.w}px"
-            style:transform="translate3d({cityThumb.x}px, 0, 0)"
-            style:transition={cityThumbAnim ? "transform 300ms var(--ease-spring), width 300ms var(--ease-spring)" : "none"}
+            style:clip-path="inset(0 {cityThumb.r}px 0 {cityThumb.l}px round 999px)"
           ></span>
         {/if}
         {#each CITIES as c (c.key)}
@@ -458,7 +466,7 @@
             data-city={c.key}
             aria-current={c.key === city ? "page" : undefined}
             onclick={(e) => selectCity(c.key, e)}
-            class="tap relative z-10 grid min-h-10 flex-1 place-items-center whitespace-nowrap rounded-full px-3 text-[13px] font-semibold transition-colors sm:min-h-9 sm:flex-initial sm:font-medium {c.key ===
+            class="tap relative z-10 grid min-h-10 flex-1 place-items-center whitespace-nowrap rounded-full px-3 text-[13px] font-semibold sm:min-h-9 sm:flex-initial sm:font-medium {c.key ===
             city
               ? 'text-text'
               : 'text-text-mute hover:text-text'}"

@@ -804,11 +804,12 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_interactive_supports_focus -->
+<!-- the scrim is the ::before, so it fades on its own while the panel slides up through it -->
 <div
   role="dialog"
   aria-modal={!desktop}
   aria-label="Wyszukiwarka połączeń"
-  class="fixed inset-0 z-[2000] flex items-end justify-center bg-black/55 animate-fade md:pointer-events-none md:bg-transparent"
+  class="fixed inset-0 z-[2000] flex items-end justify-center before:absolute before:inset-0 before:bg-black/55 before:animate-scrim md:pointer-events-none md:before:hidden"
   onclick={(e) => {
     if (e.target === e.currentTarget) onClose();
   }}
@@ -816,7 +817,7 @@
   <div
     bind:this={dialogEl}
     tabindex="-1"
-    class="surface kb-scroll relative flex max-h-[92dvh] w-full flex-col overflow-y-auto rounded-t-3xl outline-none animate-rise md:pointer-events-auto md:absolute md:bottom-3 md:left-3 md:top-[72px] md:max-h-none md:w-[400px] md:overflow-hidden md:rounded-3xl xl:top-3"
+    class="surface kb-scroll relative flex max-h-[92dvh] w-full flex-col overflow-y-auto rounded-t-3xl outline-none animate-sheet-in md:animate-rise md:pointer-events-auto md:absolute md:bottom-3 md:left-3 md:top-[72px] md:max-h-none md:w-[400px] md:overflow-hidden md:rounded-3xl xl:top-3"
   >
     <!-- Header, desktop only: on a phone the close button stands over the swap one and the inputs stay on top instead -->
     <header class="flex items-center justify-between gap-3 border-b border-hairline bg-surface py-2.5 pl-4 pr-2.5 max-md:hidden">
@@ -1234,7 +1235,7 @@
                 <button
                   type="button"
                   onclick={() => applyRoute(r.from, r.to, r.fromName, r.toName)}
-                  class="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-tint/6 active:bg-tint/10"
+                  class="tap-row flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-tint/6 active:bg-tint/10"
                 >
                   <Icon {icon} class="w-4 shrink-0 text-[15px] text-primary" />
                   <span class="flex min-w-0 items-center gap-1.5 text-[14px] text-text">
@@ -1273,7 +1274,7 @@
                 <button
                   type="button"
                   onclick={() => (p && !setting ? applyPlace(p, target, label) : (assign = setting ? null : slot))}
-                  class="flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-tint/6 active:bg-tint/10"
+                  class="tap-row flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-tint/6 active:bg-tint/10"
                 >
                   <Icon {icon} class="w-4 shrink-0 text-[15px] text-primary" weight={p ? "fill" : "bold"} />
                   <span class="min-w-0">
@@ -1300,7 +1301,7 @@
             <button
               type="button"
               onclick={handlePickGeo}
-              class="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-tint/6 active:bg-tint/10"
+              class="tap-row flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-tint/6 active:bg-tint/10"
             >
               <Icon icon={CrosshairIcon} class="w-4 shrink-0 text-[15px] text-primary" weight="bold" />
               <span class="min-w-0">
@@ -1328,7 +1329,7 @@
                   <button
                     type="button"
                     onclick={() => handlePickStop(item.s, target)}
-                    class="flex min-h-11 w-full items-center justify-between rounded-xl px-3 py-2 text-left transition-colors hover:bg-tint/6 active:bg-tint/10"
+                    class="tap-row flex min-h-11 w-full items-center justify-between rounded-xl px-3 py-2 text-left hover:bg-tint/6 active:bg-tint/10"
                   >
                     <span class="flex min-w-0 items-center gap-3">
                       <span class="grid w-4 shrink-0 place-items-center text-[14px] text-primary" aria-hidden="true">
@@ -1370,7 +1371,7 @@
                       if (target === "from") pickOrigin(pt);
                       else pickDest(pt);
                     }}
-                    class="flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-tint/6 active:bg-tint/10"
+                    class="tap-row flex min-h-11 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-tint/6 active:bg-tint/10"
                   >
                     <Icon icon={MapPinIcon} class="w-4 shrink-0 text-[15px] text-text-faint" />
                     <span class="min-w-0">

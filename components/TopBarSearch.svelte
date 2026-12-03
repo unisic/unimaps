@@ -833,7 +833,7 @@
 {#if showDropdown}
   <div
     bind:this={dropdown}
-    class="surface kb-scroll absolute left-0 top-full z-[1003] mt-2 flex max-h-[min(65dvh,460px)] w-full flex-col overflow-y-auto overscroll-contain rounded-[20px] p-1.5 animate-palette"
+    class="surface kb-scroll absolute left-0 top-full z-[1003] mt-2 flex max-h-[min(65dvh,460px)] w-full flex-col overflow-y-auto overscroll-contain rounded-[20px] p-1.5"
   >
     {#if flatLen === 0}
       <div class="px-4 py-8 text-center text-[13px] text-text-faint">
@@ -863,7 +863,7 @@
                   onclick={() => pick(it)}
                 >
                   <span
-                    class="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-[13px] transition-[background-color,color,scale] duration-150 active:scale-[0.99] {isSelected
+                    class="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-[13px] {isSelected
                       ? 'bg-tint/8 text-text'
                       : 'text-text-mute hover:bg-tint/6'}"
                   >
@@ -918,7 +918,7 @@
                           <span
                             class="h-1.5 w-1.5 shrink-0 rounded-full {it.v.not_started
                               ? 'bg-text-faint'
-                              : 'animate-pulse-dot bg-good'}"
+                              : 'bg-good'}"
                             aria-hidden="true"
                           ></span>
                           <span class="truncate">

@@ -63,6 +63,7 @@
 
   import { useNow } from "@/components/hooks.svelte";
   import Icon from "@/components/Icon.svelte";
+  import { rubberband, settleMs } from "@/components/sheet";
   import {
     ArrowRightIcon,
     BellIcon,
@@ -204,23 +205,69 @@
     };
   });
 
-  /* phone (< md): pull the handle or the header down to close; a short slow pull springs back */
-  let pull = $state.raw<{ id: number; y: number; t: number } | null>(null);
+  /* phone (< md): it enters like the map's sheets. Pull the handle or the header down to close (past 120 px, or a
+     flick past 30 px): it travels out at the finger's speed, then closes; a short slow pull springs back, a pull up
+     gives at most 24 px */
+  const phone = !window.matchMedia("(min-width: 768px)").matches;
+  let pull = $state.raw<{ id: number; y: number; t: number; from: number } | null>(null);
   let pullY = $state(0);
+  /** below the screen: entering (until two frames are painted) or leaving after a dismissing pull */
+  let away = $state<"enter" | "leave" | null>(phone && !prefersReducedMotion() ? "enter" : null);
+  let travelMs = $state(350);
+  let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+  onMount(() => {
+    if (!away) return;
+    let raf = requestAnimationFrame(() => {
+      raf = requestAnimationFrame(() => {
+        if (away === "enter") away = null;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf);
+      clearTimeout(leaveTimer);
+    };
+  });
+  function leave() {
+    if (leaveTimer === undefined) return;
+    clearTimeout(leaveTimer);
+    leaveTimer = undefined;
+    onClose();
+  }
   function onPullStart(e: PointerEvent) {
     if (pull || !e.isPrimary || e.pointerType === "mouse") return;
     if (window.matchMedia("(min-width: 768px)").matches) return;
     if ((e.target as HTMLElement).closest("button,a")) return;
-    pull = { id: e.pointerId, y: e.clientY, t: e.timeStamp };
+    // caught mid-travel (entering, springing back, leaving): the pull carries on from where the sheet is
+    clearTimeout(leaveTimer);
+    leaveTimer = undefined;
+    const tr = panel ? getComputedStyle(panel).transform : "none";
+    const from = tr === "none" ? 0 : new DOMMatrixReadOnly(tr).m42;
+    away = null;
+    pullY = from;
+    pull = { id: e.pointerId, y: e.clientY, t: e.timeStamp, from };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+  function onPullMove(e: PointerEvent) {
+    if (pull?.id !== e.pointerId) return;
+    const y = pull.from + e.clientY - pull.y;
+    pullY = y >= 0 ? y : -Math.min(24, rubberband(-y, window.innerHeight, 0.3));
   }
   function onPullEnd(e: PointerEvent) {
     if (pull?.id !== e.pointerId) return;
-    // average speed in px/ms: a flick closes a short pull too
-    const flick = pullY / Math.max(1, e.timeStamp - pull.t) > 0.6;
+    // this pull's distance and average speed in px/ms: a flick closes a short pull too
+    const d = pullY - pull.from;
+    const v = d / Math.max(1, e.timeStamp - pull.t);
     pull = null;
-    if (e.type === "pointerup" && (pullY > 120 || (flick && pullY > 30))) onClose();
-    else pullY = 0;
+    if (e.type === "pointerup" && (d > 120 || (d > 30 && v > 0.11))) {
+      if (!panel || prefersReducedMotion()) return onClose();
+      // translate(100%) is the panel's own height
+      travelMs = settleMs(panel.offsetHeight - pullY, v * 1000);
+      away = "leave";
+      leaveTimer = setTimeout(leave, travelMs + 50);
+    } else {
+      travelMs = 250;
+      pullY = 0;
+    }
   }
 
   const notFound = $derived(isNotFound(detail.error));
@@ -1014,22 +1061,24 @@
 {/snippet}
 
 <div class="fixed inset-0 z-[2000] flex items-end justify-center md:items-center md:p-6">
-  <div class="absolute inset-0 animate-fade bg-black/65" onclick={onClose} aria-hidden="true"></div>
+  <div class="absolute inset-0 animate-scrim bg-black/65 md:animate-fade" onclick={onClose} aria-hidden="true"></div>
+  <!-- on a phone the second shadow is 24 px of the panel's ground under it: a pull up lifts it off the screen's edge -->
   <div
     bind:this={panel}
     role="dialog"
     aria-modal="true"
     aria-labelledby={titleId}
     tabindex="-1"
-    class="relative flex max-h-[92dvh] w-full animate-rise flex-col overflow-hidden rounded-t-3xl border border-hairline bg-bg shadow-[var(--shadow-sheet)] focus:outline-none md:max-h-[88dvh] md:max-w-3xl md:rounded-3xl"
-    style:transform={pullY > 0 ? `translate3d(0, ${pullY}px, 0)` : undefined}
-    style:transition={pull ? "none" : "transform 0.25s var(--ease-spring)"}
+    class="relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl border border-hairline bg-bg shadow-[var(--shadow-sheet)] focus:outline-none max-md:shadow-[var(--shadow-sheet),0_24px_0_var(--color-bg)] md:max-h-[88dvh] md:max-w-3xl md:rounded-3xl {phone ? '' : 'animate-rise'}"
+    style:transform={away ? "translate3d(0, 100%, 0)" : pullY !== 0 ? `translate3d(0, ${pullY}px, 0)` : undefined}
+    style:transition={pull || prefersReducedMotion() ? "none" : `transform ${travelMs}ms var(--ease-spring)`}
+    ontransitionend={(e) => e.target === panel && e.propertyName === "transform" && away === "leave" && leave()}
   >
     <div
       role="presentation"
       class="shrink-0 select-none touch-none md:touch-auto"
       onpointerdown={onPullStart}
-      onpointermove={(e) => pull?.id === e.pointerId && (pullY = Math.max(0, e.clientY - pull.y))}
+      onpointermove={onPullMove}
       onpointerup={onPullEnd}
       onpointercancel={onPullEnd}
     >

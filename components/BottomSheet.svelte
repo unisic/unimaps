@@ -1,7 +1,20 @@
 <script lang="ts">
-  import { onMount, type Snippet } from "svelte";
+  import { onMount, untrack, type Snippet } from "svelte";
 
-  import { FULL, HALF, PEEK, registerSheetCover, SNAP_COVER, type Snap } from "@/components/sheet";
+  import {
+    FULL,
+    HALF,
+    handoffFrom,
+    PEEK,
+    registerSheetCover,
+    rubberband,
+    settleMs,
+    SNAP_COVER,
+    topSheet,
+    trackSheet,
+    type Snap,
+  } from "@/components/sheet";
+  import { prefersReducedMotion } from "@/lib/client/motion";
 
   let {
     onClose,
@@ -41,16 +54,22 @@
     return null;
   }
 
-  // Apple WWDC 2018 Fluid Interfaces rubber-band formula
-  function rubberband(overshoot: number, dimension: number, constant = 0.45): number {
-    return (overshoot * dimension * constant) / (dimension + constant * Math.abs(overshoot));
-  }
-
   // svelte-ignore state_referenced_locally
   let snap = $state<Snap>(initialSnap);
   let isDragging = $state(false);
-  let mounted = $state(false);
+  /** where the sheet this one replaces rested (a stop then its trip, bus to bus), null when nothing was open before */
+  const from = handoffFrom(performance.now());
+  /** the swapped-in sheet's content fades in; the surface stays */
+  const swapFade = from != null ? "animate-swap" : "";
+  /** the sheet's translate while it is not at its snap: entering (reduced motion: none) or swiped away */
+  let parked = $state<string | null>(prefersReducedMotion() ? null : from != null ? `${from}px` : "100%");
   let winH = $state(typeof window !== "undefined" ? window.innerHeight : 800);
+  /** the drag zone (handle and header): the peek shows it, measured by a size binding */
+  let dragZone = $state<HTMLElement>();
+  let dragH = $state(0);
+  let safeB = $state(0);
+  /** the content's bottom padding during a downward settle: the old one, else a blank band shows under the list */
+  let heldPad = $state<number | null>(null);
 
   let sheet = $state<HTMLElement>();
   let content = $state<HTMLDivElement>();
@@ -58,17 +77,21 @@
   let start: { id: number; y: number; t: number; startOffset: number; target: HTMLElement | null } | null = null;
   let moves: { y: number; t: number }[] = [];
   let dragOffset = 0;
-  let dismissTimer: ReturnType<typeof setTimeout> | null = null;
+  /** what runs when the current settle lands: on transitionend, or 50 ms after its duration if that never fires */
+  let landing: { fn: () => void; timer: ReturnType<typeof setTimeout> } | null = null;
   /** a touch in the content: undecided, driving the sheet, or left to the browser (scroll, tap) */
   let touch: { id: number; x: number; y: number; mode: "pending" | "sheet" | "native" } | null = null;
 
   /** Effective sheet full height (minus bottom bleed) in pixels. */
   const sheetFullPx = () => Math.max(160, Math.min(FULL * winH, winH - 56));
+  /** Peek: the drag zone and the bottom safe area under it, never above half (1/4 until measured). */
+  const peekPx = () => Math.min(dragH > 0 ? dragH + safeB : PEEK * winH, HALF * winH);
   const offsetFor = (s: Snap): number => {
     const fullH = sheetFullPx();
-    const visibleH = Math.min(fullH, SNAP_COVER[s] * winH);
+    const visibleH = Math.min(fullH, s === "peek" ? peekPx() : SNAP_COVER[s] * winH);
     return Math.max(0, Math.round(fullH - visibleH));
   };
+  const visibleAt = (s: Snap): number => sheetFullPx() - offsetFor(s);
 
   const settledOffset = $derived(offsetFor(snap));
 
@@ -85,7 +108,15 @@
 
   /* Register the sheet cover for mapGlide lockOn/focusPoint: one closest() walk, no layout read. */
   $effect(() => {
-    return registerSheetCover(() => (covered() ? 0 : desktop ? 1 : SNAP_COVER[snap]));
+    return registerSheetCover(() =>
+      covered() ? 0 : desktop ? 1 : snap === "peek" ? visibleAt("peek") / winH : SNAP_COVER[snap],
+    );
+  });
+
+  /* env() has no JS API: the drag zone carries the bottom safe area in scroll-padding, which does nothing there.
+     Re-read on a resize (winH): a rotation moves the home indicator. */
+  $effect(() => {
+    if (dragZone && winH > 0) safeB = parseFloat(getComputedStyle(dragZone).scrollPaddingBottom) || 0;
   });
 
   /* Track viewport height changes (orientation, mobile URL bar collapse) */
@@ -101,13 +132,21 @@
   onMount(() => {
     const restore = document.activeElement as HTMLElement | null;
     sheet?.focus({ preventScroll: true });
+    const release = trackSheet(
+      () => sheet,
+      () => (parked == null ? settledOffset : sheetFullPx() + BLEED),
+    );
     return () => {
-      if (dismissTimer) clearTimeout(dismissTimer);
-      if (restore && restore.isConnected) restore.focus?.({ preventScroll: true });
+      release();
+      clearLanding();
+      // gone (a remounted list) or the page body (the opener went inert under this sheet): the sheet left on top
+      const to = restore?.isConnected && restore !== document.body ? restore : topSheet();
+      to?.focus({ preventScroll: true });
     };
   });
 
-  // Entrance transition on mount + reset drag state if switching to desktop
+  /* Entrance: up from below, or from where the sheet this one replaces rested. Two frames: the start is painted
+     before the transition is set, a single frame may batch both. Switching to desktop resets the drag state. */
   $effect(() => {
     if (desktop) {
       start = null;
@@ -115,26 +154,50 @@
       isDragging = false;
       return;
     }
-    const raf = requestAnimationFrame(() => (mounted = true));
+    const el = sheet;
+    if (!el || untrack(() => parked) == null) return;
+    let raf = requestAnimationFrame(() => {
+      raf = requestAnimationFrame(() => {
+        // a drag grabbed it first
+        if (parked == null) return;
+        el.style.transition = "transform 350ms var(--ease-spring)";
+        parked = null;
+      });
+    });
     return () => cancelAnimationFrame(raf);
   });
 
-  function clearDismiss() {
-    if (dismissTimer) {
-      clearTimeout(dismissTimer);
-      dismissTimer = null;
-    }
+  function afterSettle(ms: number, fn: () => void) {
+    clearLanding();
+    landing = { fn, timer: setTimeout(land, ms + 50) };
   }
 
-  function settle(to: Snap) {
-    clearDismiss();
-    mounted = true;
+  function land() {
+    const l = landing;
+    clearLanding();
+    l?.fn();
+  }
+
+  function clearLanding() {
+    if (landing) clearTimeout(landing.timer);
+    landing = null;
+  }
+
+  /** `v`: release velocity in px/s (positive = downward); the settle leaves the finger at its speed. */
+  function settle(to: Snap, v = 0) {
+    clearLanding();
+    parked = null;
+    const pad = heldPad ?? settledOffset;
+    const fromY = dragOffset;
     snap = to;
     dragOffset = offsetFor(to);
+    const ms = prefersReducedMotion() ? 0 : settleMs(dragOffset - fromY, v);
+    heldPad = ms > 0 && dragOffset > pad ? pad : null;
     if (sheet) {
-      sheet.style.transition = "transform 0.35s var(--ease-spring)";
+      sheet.style.transition = ms > 0 ? `transform ${ms}ms var(--ease-spring)` : "none";
       sheet.style.transform = `translate3d(0, ${dragOffset}px, 0)`;
     }
+    if (heldPad != null) afterSettle(ms, () => (heldPad = null));
   }
 
   function currentTransformY(): number {
@@ -150,8 +213,8 @@
   }
 
   function beginDrag(id: number, y: number, t: number, target: HTMLElement | null) {
-    clearDismiss();
-    mounted = true;
+    clearLanding();
+    parked = null;
     const curOffset = start ? dragOffset : currentTransformY();
     dragOffset = curOffset;
     if (sheet) {
@@ -214,21 +277,23 @@
     const fullH = sheetFullPx();
     const curVisibleH = fullH - dragOffset;
     const projectedH = curVisibleH - (releaseVel / 1000) * 120;
-    const v = vh();
+    const [fullV, halfV, peekV] = [visibleAt("full"), visibleAt("half"), visibleAt("peek")];
 
     // Optional explicit swipe-to-dismiss (only if enabled & swiping fast past peek)
-    if (dismissOnDrag && projectedH < PEEK * v - 80 && releaseVel > 900) {
-      mounted = false;
+    if (dismissOnDrag && projectedH < peekV - 80 && releaseVel > 900) {
+      if (prefersReducedMotion()) return onClose();
+      parked = "100%";
+      // translate(100%) is the section's own height, the bleed included
+      const ms = settleMs(fullH + BLEED - dragOffset, releaseVel);
       if (sheet) {
-        sheet.style.transition = "transform 0.28s var(--ease-spring)";
+        sheet.style.transition = `transform ${ms}ms var(--ease-spring)`;
         sheet.style.transform = "translate3d(0, 100%, 0)";
       }
-      clearDismiss();
-      dismissTimer = setTimeout(onClose, 280);
+      afterSettle(ms, onClose);
       return;
     }
 
-    settle(projectedH >= ((FULL + HALF) / 2) * v ? "full" : projectedH <= ((HALF + PEEK) / 2) * v ? "peek" : "half");
+    settle(projectedH >= (fullV + halfV) / 2 ? "full" : projectedH <= (halfV + peekV) / 2 ? "peek" : "half", releaseVel);
   }
 
   function cancelDrag() {
@@ -352,10 +417,10 @@
     tabindex="-1"
     role="dialog"
     aria-label={ariaLabel}
-    class="surface absolute bottom-3 left-3 top-[72px] z-[1001] flex w-[400px] flex-col overflow-hidden rounded-3xl outline-none animate-rise xl:top-3"
+    class="surface absolute bottom-3 left-3 top-[72px] z-[1001] flex w-[400px] flex-col overflow-hidden rounded-3xl outline-none {from != null ? '' : 'animate-rise'} xl:top-3"
   >
-    <div class="shrink-0">{@render header()}</div>
-    <div class="relative flex min-h-0 flex-1 flex-col">
+    <div class="shrink-0 {swapFade}">{@render header()}</div>
+    <div class="relative flex min-h-0 flex-1 flex-col {swapFade}">
       <div
         class="pointer-events-none absolute inset-x-0 top-0 z-10 h-3 bg-gradient-to-b from-surface to-transparent"
         aria-hidden="true"
@@ -373,16 +438,18 @@
     data-snap={snap}
     class="surface absolute inset-x-0 z-[1001] flex flex-col overflow-hidden rounded-t-[24px] outline-none {isDragging
       ? 'select-none'
-      : ''}"
+      : ''} {from != null ? '' : 'motion-reduce:animate-swap'}"
     style:bottom="-{BLEED}px"
     style:padding-bottom="{BLEED}px"
     style:height="calc(min(75dvh, 100dvh - env(safe-area-inset-top, 0px) - 3.5rem) + {BLEED}px)"
-    style:transform={mounted ? `translate3d(0, ${settledOffset}px, 0)` : "translate3d(0, 100%, 0)"}
-    style:transition={isDragging ? "none" : "transform 0.35s var(--ease-spring)"}
+    style:transform={`translate3d(0, ${parked ?? `${settledOffset}px`}, 0)`}
     style:will-change={isDragging ? "transform" : undefined}
     style:box-shadow="var(--shadow-sheet)"
+    ontransitionend={(e) => e.target === sheet && e.propertyName === "transform" && land()}
   >
     <div
+      bind:this={dragZone}
+      bind:offsetHeight={dragH}
       class="shrink-0 cursor-grab select-none active:cursor-grabbing"
       role="presentation"
       onpointerdown={onPointerDown}
@@ -390,17 +457,18 @@
       onpointerup={(e) => e.pointerId === start?.id && endDrag(e.clientY, e.timeStamp, true)}
       onpointercancel={(e) => e.pointerId === start?.id && cancelDrag()}
       style:touch-action="none"
+      style:scroll-padding-bottom="env(safe-area-inset-bottom, 0px)"
     >
       <div class="flex w-full items-center justify-center pb-1.5 pt-2" aria-hidden="true">
         <div class="h-1 w-9 rounded-full bg-tint/20 transition-colors hover:bg-tint/35 active:bg-tint/45"></div>
       </div>
-      {@render header()}
+      <div class={swapFade}>{@render header()}</div>
     </div>
     <div
       bind:this={content}
-      class="relative min-h-0 flex-1 overflow-hidden"
+      class="relative min-h-0 flex-1 overflow-hidden {swapFade}"
       style:touch-action="pan-y"
-      style:padding-bottom="{settledOffset}px"
+      style:padding-bottom="{heldPad ?? settledOffset}px"
     >
       <div
         class="pointer-events-none absolute inset-x-0 top-0 z-10 h-3 bg-gradient-to-b from-surface to-transparent"
