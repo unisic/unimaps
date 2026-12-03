@@ -642,7 +642,7 @@
         </label>
       </div>
     {/if}
-    {#if lines.length > 1 && (tab !== "live" || poles > 1)}
+    {#if chipsOwnRow}
       <span class="my-1.5 w-px shrink-0 bg-hairline" aria-hidden="true"></span>
     {/if}
     {#if lines.length > 1}
@@ -879,7 +879,11 @@
             {#if walkM != null}
               <span class="tabular-nums text-text-faint">{formatDistance(walkM)}</span>
             {/if}
-            <span class="inline-flex min-w-0 gap-x-2.5">
+            <!-- a zbiorkom name behind the distance truncates on this line rather than wrap away with all after it;
+                 4rem holds the widest distance ("99,9 km", about 45 px) and the gap -->
+            <span
+              class="inline-flex min-w-0 gap-x-2.5 {stop.operator === 'GZM' && walkM != null ? 'max-w-[calc(100%-4rem)]' : ''}"
+            >
               {#if stop.operator === "BOTH"}
                 {@render operatorTag("kb", "KB")}
                 {@render operatorTag("mzk", "MZK")}
