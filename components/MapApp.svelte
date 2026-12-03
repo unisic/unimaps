@@ -292,7 +292,7 @@
     (() => {
       try {
         const v = window.localStorage.getItem(LAYER_KEY);
-        if (v && v in BASE_LAYERS) {
+        if (v && Object.hasOwn(BASE_LAYERS, v)) {
           layerPicked = true;
           return v as BaseLayerId;
         }
