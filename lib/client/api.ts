@@ -13,11 +13,31 @@ export function isWarming(err: unknown): boolean {
   return err instanceof HttpError && err.status === 503;
 }
 
-/** A caller without its own signal gets a timeout: a hung socket must not wedge an swr poll chain. */
-export async function fetchJSON<T>(url: string, init?: RequestInit): Promise<T> {
-  const r = await fetch(url, init?.signal ? init : { ...init, signal: AbortSignal.timeout(LIVE_FETCH_TIMEOUT_MS) });
-  if (!r.ok) throw new HttpError(r.status, url);
-  return (await r.json()) as T;
+/**
+ * Every request gets a deadline (`timeoutMs`, default LIVE_FETCH_TIMEOUT_MS), a caller's own signal included: a hung
+ * socket must not wedge an swr poll chain or keep a caller's controller set forever. No AbortSignal.any: Safari < 17.4.
+ */
+export async function fetchJSON<T>(
+  url: string,
+  { timeoutMs = LIVE_FETCH_TIMEOUT_MS, ...init }: RequestInit & { timeoutMs?: number } = {},
+): Promise<T> {
+  const ctrl = new AbortController();
+  const caller = init.signal;
+  const onAbort = (): void => ctrl.abort(caller?.reason);
+  if (caller?.aborted) onAbort();
+  else caller?.addEventListener("abort", onAbort, { once: true });
+  const deadline = setTimeout(
+    () => ctrl.abort(new DOMException("signal timed out", "TimeoutError")),
+    timeoutMs,
+  );
+  try {
+    const r = await fetch(url, { ...init, signal: ctrl.signal });
+    if (!r.ok) throw new HttpError(r.status, url);
+    return (await r.json()) as T;
+  } finally {
+    clearTimeout(deadline);
+    caller?.removeEventListener("abort", onAbort);
+  }
 }
 
 /**
@@ -181,8 +201,14 @@ export async function getTripsBatch(
           result.set(id, tr);
         }
       } catch (err) {
-        // abort: the caller is gone; 429: one getTrip per id would multiply the throttled requests
-        if (signal?.aborted || (err instanceof HttpError && err.status === 429)) break;
+        // abort: the caller is gone; 429 or a timeout: one getTrip per id would multiply requests to a strained server
+        if (
+          signal?.aborted ||
+          (err instanceof HttpError && err.status === 429) ||
+          (err instanceof DOMException && err.name === "TimeoutError")
+        ) {
+          break;
+        }
         // bounded concurrency (max 6) so a 5xx batch fallback does not open 100 sockets at once
         const CONCURRENCY = 6;
         let idx = 0;
@@ -286,7 +312,7 @@ export function walkRoute(a: LatLng, b: LatLng): Promise<LatLng[] | null> {
   const hit = walkCache.get(key);
   if (hit) return hit;
   const p = (async (): Promise<LatLng[] | null> => {
-    const now = Date.now();
+    const now = performance.now();
     const wait = Math.max(0, footNextAt - now);
     footNextAt = Math.max(footNextAt, now) + 1_000;
     if (wait) await new Promise((r) => setTimeout(r, wait));

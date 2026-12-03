@@ -10,12 +10,14 @@
  *  - non-hashed icons / manifest are stale-while-revalidate (a changed file
  *    reaches installed PWAs on the next load);
  *  - navigations are network-first, cached per path ("/", "/brygady") with
- *    the "/" shell as the last offline fallback.
+ *    the "/" shell as the last offline fallback; a network slower than
+ *    NAV_TIMEOUT_MS (a tunnel, a bus) gets that path's own cached copy instead.
  */
 // PwaRegister registers /sw.js?v=<build id>: every deploy is a new SW (update toast) whose
 // activate drops the previous deploy's cache, so hashed chunks never pile up
 const CACHE = "kb-shell-" + (new URL(self.location.href).searchParams.get("v") || "v2");
 const SHELL = "/";
+const NAV_TIMEOUT_MS = 4000;
 
 const PRECACHE_URLS = [
   "/",
@@ -140,15 +142,28 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // page navigations: network-first, cached shell offline
+  // page navigations: network-first, cached shell offline or when the network has not answered in NAV_TIMEOUT_MS
   if (req.mode === "navigate") {
     event.respondWith(
       (async () => {
         const cache = await caches.open(CACHE);
-        try {
-          const resp = await fetch(req);
+        const fromNet = (resp) => {
           if (resp.ok) event.waitUntil(cache.put(url.pathname, resp.clone()).catch(() => {}));
           return resp;
+        };
+        const net = fetch(req);
+        // a late answer or failure after the timer won with a cached copy is dropped
+        net.catch(() => {});
+        let timer;
+        const slow = new Promise((resolve) => {
+          timer = setTimeout(resolve, NAV_TIMEOUT_MS, null);
+        });
+        try {
+          const resp = await Promise.race([net, slow]).finally(() => clearTimeout(timer));
+          if (resp) return fromNet(resp);
+          // only this path's own copy beats a slow network: the map shell must not stand in for /status or the 404 page
+          const hit = await cache.match(url.pathname);
+          return hit ?? fromNet(await net);
         } catch {
           const hit = (await cache.match(url.pathname)) ?? (await cache.match(SHELL));
           return hit ?? Response.error();
