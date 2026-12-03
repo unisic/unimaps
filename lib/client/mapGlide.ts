@@ -59,20 +59,20 @@ export function installSmoothZoom(map: L.Map): void {
   if (installed.has(map)) return;
   installed.add(map);
   const m = map as FrameMap;
-  // Redraw only lightweight SVG route renderers during smooth zoom frames (never full-screen L.Canvas with
-  // ~1,000 vehicle dots, which Leaflet cleanly scales via CSS and redraws once on zoomend).
-  // Cache SVG renderers lazily via layeradd/layerremove instead of scanning every marker on the map at 60-120 Hz.
-  const svgRenderers = new Set<PathRenderer>();
+  // Redraw every vector renderer (SVG routes + Canvas vehicle dots) on smooth zoom frames so Leaflet's
+  // CSS scale stays 1 instead of stretching 5 px Canvas dots into giant blurry blobs mid-zoom.
+  // Cache renderers via layeradd/layerremove instead of scanning every marker on the map at 60-120 Hz.
+  const activeRenderers = new Set<PathRenderer>();
   const trackRenderer = (l: L.Layer) => {
-    if (l instanceof L.SVG) svgRenderers.add(l as PathRenderer);
+    if (l instanceof L.Renderer) activeRenderers.add(l as PathRenderer);
   };
   m.eachLayer(trackRenderer);
   m.on("layeradd", (e: L.LayerEvent) => trackRenderer(e.layer));
   m.on("layerremove", (e: L.LayerEvent) => {
-    if (e.layer instanceof L.SVG) svgRenderers.delete(e.layer as PathRenderer);
+    if (e.layer instanceof L.Renderer) activeRenderers.delete(e.layer as PathRenderer);
   });
   m.on("zoom", () => {
-    for (const l of svgRenderers) {
+    for (const l of activeRenderers) {
       l._onZoomEnd();
       l._update();
     }
