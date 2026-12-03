@@ -115,6 +115,14 @@ function run<T>(e: Entry<T>): Promise<void> {
   return revalidate(e, e.opts.dedupingInterval ?? 2000).then(() => next(e));
 }
 
+/**
+ * Exponential backoff after `retries` failures in a row, jittered x0.5 to x1.5 and capped at MAX_RETRY_MS: backs off
+ * fast polls without delaying long intervals (e.g. 15 min stops). Never 0: a 0 would arm no timer and end the chain.
+ */
+export function retryDelay(retries: number, rnd: () => number = Math.random): number {
+  return Math.min(MAX_RETRY_MS, Math.round((rnd() + 0.5) * (1 << Math.min(retries, 6)) * RETRY_MS));
+}
+
 function next<T>(e: Entry<T>): void {
   if (e.timer) clearTimeout(e.timer);
   e.timer = null;
@@ -126,10 +134,10 @@ function next<T>(e: Entry<T>): void {
   const r = e.opts.refreshInterval;
   const every = typeof r === "function" ? r(e.data) : (r ?? 0);
   let ms = every;
-  if (e.error !== undefined && (e.opts.shouldRetryOnError?.(e.error) ?? true)) {
-    // Exponential backoff capped at MAX_RETRY_MS: backs off fast polls without delaying long intervals (e.g. 15 min stops)
-    const rawRetry = Math.floor((Math.random() + 0.5) * (1 << Math.min(e.retries++, 6))) * RETRY_MS;
-    ms = Math.min(MAX_RETRY_MS, rawRetry);
+  if (e.error !== undefined) {
+    // an error the entry declares lasting (a 404) does not heal by polling: focus and reconnect still revalidate
+    if (!(e.opts.shouldRetryOnError?.(e.error) ?? true)) return;
+    ms = retryDelay(e.retries++);
   }
   if (ms > 0) e.timer = setTimeout(() => tick(e), ms);
 }
