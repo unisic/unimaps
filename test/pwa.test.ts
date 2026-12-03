@@ -175,7 +175,7 @@ describe("PWA Specification and Assets Verification", () => {
       assert.equal(await (await sw.dispatch("/other", "navigate"))!.text(), "map");
     });
 
-    it("a navigation the network does not answer in time gets the cached page, online answers clear their timer", async () => {
+    it("a navigation the network does not answer in time gets that path's cached copy, online answers clear their timer", async () => {
       const sw = loadSw({ "/": "map", "/brygady": "brygady" });
       assert.equal(await (await sw.dispatch("/brygady", "navigate"))!.text(), "brygady");
       await sw.dispatch("/", "navigate");
@@ -186,10 +186,34 @@ describe("PWA Specification and Assets Verification", () => {
       assert.equal(sw.pendingTimers(), 1);
       sw.fireTimers();
       assert.equal(await (await slow).text(), "brygady");
-      const slowNew = sw.dispatch("/other", "navigate")!;
+    });
+
+    it("a slow path never loaded before waits for the network, the shell only when the network fails", async () => {
+      const sw = loadSw({ "/": "map", "/status": "status" });
+      await sw.dispatch("/", "navigate");
+      sw.stalled = true;
+      let done = false;
+      const slow = sw.dispatch("/status", "navigate")!;
+      void slow.finally(() => (done = true));
       await new Promise((r) => setImmediate(r));
       sw.fireTimers();
-      assert.equal(await (await slowNew).text(), "map");
+      await new Promise((r) => setImmediate(r));
+      assert.equal(done, false, "the map shell must not stand in for /status");
+      sw.release();
+      assert.equal(await (await slow).text(), "status");
+      await sw.settled();
+      sw.stalled = false;
+      sw.offline = true;
+      assert.equal(await (await sw.dispatch("/status", "navigate"))!.text(), "status", "its late answer was cached");
+
+      sw.offline = false;
+      sw.stalled = true;
+      const lost = sw.dispatch("/other", "navigate")!;
+      await new Promise((r) => setImmediate(r));
+      sw.fireTimers();
+      sw.offline = true;
+      sw.release();
+      assert.equal(await (await lost).text(), "map");
     });
 
     it("icons are stale-while-revalidate: a changed file replaces the cached copy behind the scenes", async () => {
@@ -218,12 +242,17 @@ function loadSw(files: Record<string, string>, query = "") {
     put: async (r: Request | string, resp: Response) => void store.set(key(r), resp),
   };
   const timers = new Map<number, () => void>();
+  const held: (() => void)[] = [];
   let timerId = 0;
   const h = {
     files,
     offline: false,
-    /** the network accepts requests and never answers */
+    /** the network holds requests until release() */
     stalled: false,
+    /** settles the held requests: answered from `files`, or failed when offline */
+    release(): void {
+      held.splice(0).forEach((go) => go());
+    },
     /** runs the pending timers (the SW's setTimeout is fake) */
     fireTimers(): void {
       const due = [...timers.values()];
@@ -259,8 +288,8 @@ function loadSw(files: Record<string, string>, query = "") {
     },
   };
   const fakeFetch = async (r: Request | string): Promise<Response> => {
+    if (h.stalled) await new Promise<void>((go) => held.push(go));
     if (h.offline) throw new TypeError("offline");
-    if (h.stalled) return new Promise<Response>(() => {});
     const body = files[new URL(key(r)).pathname];
     return body == null ? new Response("nf", { status: 404 }) : new Response(body);
   };
