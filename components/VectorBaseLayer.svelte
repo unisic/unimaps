@@ -97,7 +97,7 @@
       maxPitch: 0,
       pitchWithRotate: false,
       dragRotate: false,
-      trackResize: false,
+      // trackResize stays on: the bridge only resizes its wrapper div and relies on MapLibre's ResizeObserver for the canvas
       renderWorldCopies: false,
       crossSourceCollisions: false,
       collectResourceTiming: false,
