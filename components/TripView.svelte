@@ -63,6 +63,9 @@
     stopClock,
     stopDelay,
     stopVisitIndex,
+    tripHeaderDelay,
+    tripMark,
+    untilSecs,
     wrapDay,
     transitMode,
     tripTimeMatchesStop,
@@ -247,7 +250,7 @@
      "czeka na odjazd" and never a delay (backend/src/mzk_state.rs) */
   const notStarted = $derived(isLiveWithLoc && currentVeh?.not_started === true);
   /* a metro train placed by the timetable (`scheduled`): its position is no fix, so neither "Na żywo" nor the alight flag */
-  const timetablePos = $derived(isLiveWithLoc && currentVeh?.scheduled === true);
+  const liveMark = $derived(tripMark(trip.canceled, currentVeh, isLiveWithLoc, predicted));
 
   /* time since the app got the shown position (in the ⋮ menu), ticking each second while the menu is open. A new
      `fix_at` (MZK: every ping, even a bus standing still; KB: only a changed position, upstream has no ping time)
@@ -410,13 +413,8 @@
   /* the vehicle on the rail in stop units: k = at stop k, k + p = between stops k and k + 1 */
   const railPos = $derived(Math.min(rawTimes.length - 1, Math.max(-0.5, isAtStop ? vti : vti - 1 + activeProgress)));
   const rule = $derived(delayRule(currentVeh, isGzmTrip && !rail));
-  /* a KB vehicle with `delay_src` decides alone: its null delay is withheld, never replaced by upstream's estimate */
   const headerDelay = $derived(
-    notStarted || trip.canceled
-      ? null
-      : rule === "vehicle"
-        ? (currentVeh?.delay ?? null)
-        : (currentVeh?.delay ?? rawTimes[vti ?? -1]?.estimate?.time_diff ?? null),
+    tripHeaderDelay(currentVeh, rawTimes[vti ?? -1]?.estimate?.time_diff, notStarted, trip.canceled),
   );
   const direction = $derived(trip.direction || vehMeta?.headsign);
   const loopStops = $derived(detectLoopStops(rawTimes));
@@ -588,7 +586,7 @@
             ? planned + forecast
             : null;
     const rowDiff = actual != null && planned != null ? wrapDay(actual - planned) : null;
-    const left = actual != null && !passed ? wrapDay(actual - now) : Infinity;
+    const left = actual != null && !passed ? untilSecs(actual, now) : Infinity;
     const coord = stopByIndex.get(t.index);
     const selected = !!trip.stop && tripTimeMatchesStop(t, trip.stop);
     const last = idx === rawTimes.length - 1;
@@ -596,7 +594,7 @@
        Not on the last stop: a loop ending where it started arrives there, it never departs */
     const ak = selected && trip.execId ? tripAlertKey(trip.execId, t.index, trip.tripId || currentVeh?.trip_id) : null;
     const al = ak ? alertByKey.get(ak) : undefined;
-    const canAlert = al != null || (ak != null && !passed && !last && planned != null);
+    const canAlert = al != null || (ak != null && !passed && !last && !canceled && planned != null);
     return {
       isCurrent: idx === vti,
       passed,
@@ -617,7 +615,7 @@
       al,
       canAlert,
       /* the alight flag on every stop still ahead of a live bus (the bell row keeps its bell) */
-      canAlight: isLiveWithLoc && !notStarted && !timetablePos && !canceled && idx > vti && !(canAlert && ak),
+      canAlight: liveMark === "live" && !canceled && idx > vti && !(canAlert && ak),
       alighting: armed && alight?.idx === idx,
     };
   }
@@ -653,21 +651,21 @@
             {loading ? "Wczytywanie…" : direction ? displayStopName(direction) : `Linia ${trip.line}`}
           </h2>
           <div class="mt-1 flex items-center gap-x-2 text-[12px] text-text-mute">
-            {#if trip.canceled}
+            {#if liveMark === "canceled"}
               <!-- the "Kurs odwołany" banner below says it all: no live, forecast or delay mark -->
-            {:else if isLiveWithLoc && notStarted}
+            {:else if liveMark === "waiting"}
               <span class="inline-flex shrink-0 items-center gap-1.5 font-medium text-late">
                 <span class="h-1.5 w-1.5 rounded-full bg-late" aria-hidden="true"></span>
                 Czeka na odjazd
               </span>
-            {:else if timetablePos}
+            {:else if liveMark === "timetable"}
               <span class="shrink-0 text-text-faint">Z rozkładu</span>
-            {:else if isLiveWithLoc}
+            {:else if liveMark === "live"}
               <span class="inline-flex shrink-0 items-center gap-1.5 font-medium text-good">
                 <span class="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-good" aria-hidden="true"></span>
                 Na żywo
               </span>
-            {:else if predicted}
+            {:else if liveMark === "predicted"}
               <span class="shrink-0 font-medium text-good">Prognoza</span>
             {:else}
               <span class="shrink-0 text-text-faint">Rozkładowy</span>
