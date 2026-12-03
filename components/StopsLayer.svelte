@@ -126,6 +126,9 @@
             desired.add(s.id);
             const cur = shown.get(s.id);
             if (cur) {
+              if (cur.stop.lat !== s.lat || cur.stop.lon !== s.lon) {
+                cur.marker.setLatLng([s.lat, s.lon]);
+              }
               cur.stop = s;
               const { key, icon } = iconKeyAndIcon(s);
               if (cur.iconKey !== key) {

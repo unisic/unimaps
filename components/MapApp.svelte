@@ -1251,16 +1251,8 @@
 
   /* "Pokaż na mapie" in the card: its course is usually the open trip, else open that one */
   function showCardOnMap(execId: string) {
-    if (tripExecId === execId) {
-      closeVehicleCard();
-      return;
-    }
-    // Reuse the card's history entry for the new trip instead of racing async history.back() against openTripLive
-    if (cardOpen) {
-      cardOpen = null;
-      cardSide = null;
-      urlSync.pushed++;
-    }
+    closeVehicleCard();
+    if (tripExecId === execId) return;
     vehMeta = null;
     void openTripLive(execId, null, null);
   }
@@ -1587,10 +1579,6 @@
   }
 
   function handleLocate() {
-    if (geo.status === "denied") {
-      showToast("Brak zgody na lokalizację. Włącz ją w ustawieniach przeglądarki.");
-      return;
-    }
     // following (or still acquiring): the tap turns the GPS off (stops the drain)
     if (geoFollowing || geo.status === "locating") {
       wantFly = false;
@@ -1598,7 +1586,7 @@
       geo.stop();
       return;
     }
-    // off, or on after a drag ended following: follow, recentred by the effect below on the current or first fix
+    // off, denied (retry in case permission changed), or on after a drag ended following: follow
     wantFly = true;
     geoFollow = true;
     geo.locate();
@@ -1973,7 +1961,7 @@
       />
     {/key}
   {:else if liveStop}
-    {#key liveStop.id}
+    {#key `${liveStop.id}:${liveStop.designator}`}
       <StopView
         stop={liveStop}
         {desktop}

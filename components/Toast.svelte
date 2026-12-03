@@ -19,15 +19,33 @@
     /** notifies owner while hovered or focused so auto-dismiss pauses */
     onPause?: (paused: boolean) => void;
   } = $props();
+
+  let hovered = false;
+  let focusedWithin = false;
+  const syncPause = () => onPause?.(hovered || focusedWithin);
 </script>
 
 <div
   role="status"
   aria-live="polite"
-  onpointerenter={() => onPause?.(true)}
-  onpointerleave={() => onPause?.(false)}
-  onfocusin={() => onPause?.(true)}
-  onfocusout={() => onPause?.(false)}
+  onpointerenter={() => {
+    hovered = true;
+    syncPause();
+  }}
+  onpointerleave={() => {
+    hovered = false;
+    syncPause();
+  }}
+  onfocusin={() => {
+    focusedWithin = true;
+    syncPause();
+  }}
+  onfocusout={(e) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      focusedWithin = false;
+      syncPause();
+    }
+  }}
   class="surface fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+0.75rem+60px)] z-[1100] flex w-max max-w-[min(400px,calc(100vw-24px))] -translate-x-1/2 items-center gap-2 rounded-2xl py-1.5 pl-4 pr-1.5 text-[13px] text-text animate-drop"
 >
   <span class="min-w-0 flex-1 leading-snug">{text}</span>

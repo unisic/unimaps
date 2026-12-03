@@ -221,8 +221,10 @@
     <span
       class="flex shrink-0 items-center gap-1.5 px-2 text-[12.5px] font-semibold tabular-nums text-text-mute"
       title={offline ? "Brak połączenia" : "Pojazdy online"}
-      aria-label={offline ? "Brak połączenia z serwerem" : count != null ? `Pojazdy online: ${count}` : "Ładowanie liczby pojazdów"}
     >
+      <span class="sr-only">
+        {offline ? "Brak połączenia z serwerem" : count != null ? `Pojazdy online: ${count}` : "Ładowanie liczby pojazdów"}
+      </span>
       <span class="h-1.5 w-1.5 rounded-full {offline ? 'bg-danger' : 'animate-pulse-dot bg-good'}" aria-hidden="true"
       ></span><span aria-hidden="true">{count ?? "…"}</span>
     </span>

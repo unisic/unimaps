@@ -104,6 +104,7 @@ function withCallerSignal<T>(p: Promise<T>, signal?: AbortSignal): Promise<T | n
 }
 
 export function getTrip(tripId: string | number, signal?: AbortSignal): Promise<Trip | null> {
+  if (signal?.aborted) return Promise.resolve(null);
   const key = String(tripId);
   const hit = tripCache.get(key);
   if (hit) return withCallerSignal(hit, signal);

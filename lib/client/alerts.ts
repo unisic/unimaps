@@ -199,7 +199,7 @@ export function newsPushOn(city: City): boolean {
 export async function setNewsPush(
   city: City,
   on: boolean,
-  opts?: { silentReannounce?: boolean },
+  _opts?: { silentReannounce?: boolean },
 ): Promise<boolean> {
   try {
     const sub = await pushSubscription(on);
@@ -213,9 +213,9 @@ export async function setNewsPush(
           signal: AbortSignal.timeout(10_000),
         })
       ).ok;
-    if (!opts?.silentReannounce || ok) {
+    if (ok) {
       try {
-        window.localStorage.setItem(newsKey(city), on && ok ? "1" : "0");
+        window.localStorage.setItem(newsKey(city), on ? "1" : "0");
       } catch {
         /* private mode */
       }

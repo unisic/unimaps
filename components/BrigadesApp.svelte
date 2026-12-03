@@ -87,7 +87,10 @@
   const syncSearch = () => (search = window.location.search);
   function onPopState() {
     syncSearch();
-    filters = filtersFromParams(new URLSearchParams(window.location.search));
+    const next = filtersFromParams(new URLSearchParams(window.location.search));
+    if ((Object.keys(DEFAULT_FILTERS) as (keyof FleetFilters)[]).some((k) => next[k] !== filters[k])) {
+      filters = next;
+    }
   }
 
   function setFilters(next: FleetFilters) {

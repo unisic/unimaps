@@ -114,7 +114,7 @@
 </script>
 
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
 
   import type { ConnectionsModalProps } from "@/components/ConnectionsModal.svelte";
   import TimeInput24H from "@/components/connections/TimeInput24H.svelte";
@@ -328,6 +328,7 @@
         assign = null;
       } else if (activeInput !== null && fromParam && toParam) {
         activeInput = null;
+        dialogEl?.focus({ preventScroll: true });
       } else {
         onClose();
       }
@@ -418,7 +419,7 @@
       arriveBy: arriveBy && !!time,
       city,
     };
-    const delayMs = panel !== null ? 240 : 0;
+    const delayMs = untrack(() => panel !== null) ? 240 : 0;
     const ac = new AbortController();
     let cancelled = false;
 
