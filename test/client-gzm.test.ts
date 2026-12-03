@@ -137,6 +137,8 @@ describe("city resolution", () => {
     assert.equal(dropHiddenLink("?map=50.06140,19.93660,13&city=krakow"), "");
     assert.equal(dropHiddenLink("?exec=krakow%3A1_25&city=gzm"), "");
     assert.equal(dropHiddenLink("?trip=krakow%3Aabc&utm_source=x"), "?utm_source=x");
+    // a kept ?lines=1 would open BB on a reload
+    assert.equal(dropHiddenLink("?city=krakow&lines=1"), "");
     assert.deepEqual(parseUrlState(dropHiddenLink("?map=50.06140,19.93660,13&city=krakow&lines=1")), EMPTY_URL_STATE);
     // rail and page links stay as they are
     assert.equal(dropHiddenLink("?city=ks&map=50.25,19.02,13"), "?city=ks&map=50.25,19.02,13");
