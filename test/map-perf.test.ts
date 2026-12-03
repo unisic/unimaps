@@ -1,7 +1,6 @@
 /**
  * Pure unit tests for the low-end map rendering optimizations:
  *  - device budgets, pixel ratios and the DPR watcher (devicePerf.ts)
- *  - pre-commit MapLibre vector style optimizer (styleOptimize.ts)
  *  - spatial hash grid for viewport stop culling (spatialGrid.ts)
  *  - zero-allocation EPSG:3857 Mercator projection (mercator.ts)
  *  - adaptive vehicle pill density fallback (fleetMarkers.ts)
@@ -13,7 +12,6 @@ import { detectDevicePerf, isSoftwareWebGL, onPixelRatioChange } from "../lib/cl
 import { fleetMarkers, PILL_FORCE_ZOOM, PILL_MIN_ZOOM, shouldUseDots } from "../lib/client/fleetMarkers";
 import { mercatorScale, projectMercator } from "../lib/client/mercator";
 import { buildSpatialGrid } from "../lib/client/spatialGrid";
-import { optimizeVectorStyle, polishLabelExpr, type VectorStyleSpec } from "../lib/client/styleOptimize";
 
 describe("device performance profiling", () => {
   it("gives weak hardware hints (<= 2 GB, <= 2 cores, saveData) small budgets but full pixel ratios", () => {
@@ -164,97 +162,6 @@ describe("isSoftwareWebGL", () => {
     assert.equal(isSoftwareWebGL(fakeGl("Apple GPU")), false);
     assert.equal(isSoftwareWebGL(fakeGl("ANGLE (NVIDIA, NVIDIA GeForce RTX 4070)")), false);
     assert.equal(isSoftwareWebGL(fakeGl("Adreno (TM) 740")), false);
-  });
-});
-
-describe("pre-commit MapLibre vector style optimizer", () => {
-  const sampleStyle = (): VectorStyleSpec => ({
-    version: 8,
-    sources: {
-      ne2_shaded: { type: "raster", tiles: ["https://tiles.openfreemap.org/natural_earth/{z}/{x}/{y}.png"] },
-      openmaptiles: { type: "vector", url: "https://tiles.openfreemap.org/planet" },
-    },
-    layers: [
-      { id: "background", type: "background", paint: { "background-color": "#0c0c0c" } },
-      { id: "natural_earth", type: "raster", source: "ne2_shaded", maxzoom: 7 },
-      { id: "park_outline", type: "line", source: "openmaptiles", "source-layer": "park" },
-      { id: "building", type: "fill", source: "openmaptiles", "source-layer": "building", minzoom: 13, maxzoom: 14 },
-      { id: "building-3d", type: "fill-extrusion", source: "openmaptiles", "source-layer": "building", minzoom: 14 },
-      { id: "highway-shield-us-interstate", type: "symbol", source: "openmaptiles", "source-layer": "transportation_name" },
-      { id: "poi_r20", type: "symbol", source: "openmaptiles", "source-layer": "poi", minzoom: 17 },
-      {
-        id: "poi_transit",
-        type: "symbol",
-        source: "openmaptiles",
-        "source-layer": "poi",
-        filter: ["all", ["has", "name"], ["==", ["get", "class"], "railway"]],
-        layout: { "text-field": ["coalesce", ["get", "name_en"], ["get", "name"]] },
-      },
-      {
-        id: "poi_legacy",
-        type: "symbol",
-        source: "openmaptiles",
-        "source-layer": "poi",
-        filter: ["==", "class", "shop"],
-      },
-    ],
-  });
-
-  it("strips 3D building extrusions, natural_earth raster source, and US shields without mutating input", () => {
-    const orig = sampleStyle();
-    const snap = JSON.stringify(orig);
-    const out = optimizeVectorStyle(orig, { paint: { background: { "background-color": "#0a0a0e" } } });
-
-    assert.equal(JSON.stringify(orig), snap, "input style must never be mutated");
-    const ids = (out.layers ?? []).map((l) => l.id);
-    assert.ok(!ids.includes("building-3d"), "fill-extrusion must be removed");
-    assert.ok(!ids.includes("natural_earth"), "natural_earth raster must be removed");
-    assert.ok(!ids.includes("highway-shield-us-interstate"), "US shields must be removed");
-    assert.ok(!("ne2_shaded" in (out.sources ?? {})), "unused raster source must be dropped");
-    assert.ok("openmaptiles" in (out.sources ?? {}), "active vector source must be kept");
-
-    const bldg = out.layers?.find((l) => l.id === "building");
-    assert.ok(bldg);
-    assert.equal(bldg.maxzoom, undefined, "flat 2D building layer must extend past z14 once 3D is removed");
-    assert.equal(bldg.minzoom, 13);
-
-    const bg = out.layers?.find((l) => l.id === "background");
-    assert.equal(bg?.paint?.["background-color"], "#0a0a0e", "paint overrides merged pre-commit");
-
-    const transit = out.layers?.find((l) => l.id === "poi_transit");
-    assert.deepEqual(transit?.layout?.["text-field"], ["coalesce", ["get", "name:pl"], ["get", "name"]]);
-    assert.equal((transit?.filter as unknown[])?.[0], "all", "expression filter with ['has','name'] receives transit exclusion");
-    assert.equal((transit?.filter as unknown[])?.length, 3);
-
-    const legacy = out.layers?.find((l) => l.id === "poi_legacy");
-    assert.deepEqual(legacy?.filter, ["==", "class", "shop"], "legacy filter left untouched for MapLibre validation");
-
-    // Idempotent when MapLibre re-runs transformStyle on WebGL context restore
-    const second = optimizeVectorStyle(out, { paint: { background: { "background-color": "#0a0a0e" } } });
-    assert.deepEqual(
-      second.layers?.find((l) => l.id === "poi_transit")?.filter,
-      transit?.filter,
-      "restoring an already-transformed style must not re-wrap POI filters",
-    );
-  });
-
-  it("prunes minor decorative layers and raises building minzoom on low-end devices", () => {
-    const out = optimizeVectorStyle(sampleStyle(), { pruneDetailLayers: true });
-    const ids = (out.layers ?? []).map((l) => l.id);
-    assert.ok(!ids.includes("poi_r20"));
-    assert.ok(!ids.includes("park_outline"));
-    const bldg = out.layers?.find((l) => l.id === "building");
-    assert.equal(bldg?.minzoom, 14.5);
-  });
-
-  it("polishLabelExpr rewrites nested name_en getters and preserves identity when absent", () => {
-    const untouched = ["get", "name"];
-    assert.equal(polishLabelExpr(untouched), untouched);
-    assert.deepEqual(polishLabelExpr(["coalesce", ["get", "name_en"], ["get", "name"]]), [
-      "coalesce",
-      ["get", "name:pl"],
-      ["get", "name"],
-    ]);
   });
 });
 

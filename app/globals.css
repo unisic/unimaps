@@ -343,72 +343,6 @@ button,
    Shape carries the kind (circle = stop, rounded square = bus station, like
    the road sign), colour carries the operator, carets carry the direction. */
 
-.stop-mk-icon { background: none; border: 0; }
-.stop-mk {
-  position: relative; width: 34px; height: 34px;
-  color: var(--color-kb);
-  cursor: pointer;
-  animation: pop 0.22s var(--ease-spring) backwards;
-  transition: transform 0.16s var(--ease-spring);
-}
-.stop-mk.is-mzk { color: var(--color-mzk); }
-.stop-mk.is-gzm { color: var(--color-gzm); }
-.stop-mk.is-both { color: #3f4a57; }
-.leaflet-marker-icon.stop-mk-icon:focus-visible .stop-mk {
-  transform: scale(1.15);
-}
-@media (hover: hover) and (pointer: fine) {
-  .leaflet-marker-icon.stop-mk-icon:hover .stop-mk { transform: scale(1.15); }
-  /* leaflet.css sets marker z-index inline per marker (~200-800 by latitude); lift hovered stop above neighbours */
-  .leaflet-marker-icon.stop-mk-icon:hover { z-index: 9000 !important; }
-}
-
-.stop-mk-sign {
-  position: absolute; top: 50%; left: 50%;
-  width: 18px; height: 18px; transform: translate(-50%, -50%);
-  display: grid; place-items: center;
-  border-radius: 999px;
-  background: currentColor;
-  box-shadow: 0 0 0 1.5px #fff, 0 1px 4px rgba(0, 0, 0, 0.4);
-  z-index: 2;
-}
-.stop-mk-sign svg { width: 11px; height: 11px; display: block; fill: #fff; }
-.stop-mk.is-both .stop-mk-sign {
-  background: linear-gradient(90deg, var(--color-kb) 50%, var(--color-mzk) 50%);
-}
-
-.stop-mk-sign.stop-mk-station {
-  width: 22px; height: 22px;
-  border-radius: 7px;
-  box-shadow: 0 0 0 2px #fff, 0 2px 6px rgba(0, 0, 0, 0.4);
-  z-index: 3;
-}
-.stop-mk-sign.stop-mk-station svg { width: 14px; height: 14px; }
-/* a railway station: public/rail-station.svg, the bus station's sign a size up (24 px in its 2 px white ring) with a
-   side-view train, in the map's ink: no operator's colour, so it reads the same on every page and both basemaps;
-   its shadow is the bus station's */
-.stop-mk-rail {
-  position: absolute; top: 50%; left: 50%;
-  width: 28px; height: 28px; max-width: none; transform: translate(-50%, -50%);
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.4));
-  pointer-events: none;
-}
-
-/* a zbiorkom pole's post number over its marker: clear of a caret pointing north */
-.stop-mk-pole {
-  position: absolute; bottom: calc(100% - 2px); left: 50%;
-  transform: translateX(-50%);
-  padding: 1.5px 4px;
-  border-radius: 5px;
-  background: var(--color-gzm);
-  color: #fff;
-  box-shadow: 0 0 0 1.5px #fff, 0 1px 4px rgba(0, 0, 0, 0.4);
-  font: 700 10px/1 var(--font-sans);
-  font-variant-numeric: tabular-nums;
-  pointer-events: none;
-  z-index: 4;
-}
-
 /* one wrapper per bearing, rotating about the icon centre (17px = half of 34) */
 .stop-dir {
   position: absolute; inset: 0;
@@ -471,10 +405,12 @@ button,
 
 /* what is drawn on the map contrasts with the basemap, and the basemap is its own choice (kb:baseLayer), not the
    theme's: MapApp writes the style it shows as data-basemap, and the map's ground, text and muted text take that
-   tone. Chips with their own background (tooltips, popups, markers, pills) stay on the theme tokens */
+   tone. Chips with their own background (tooltips, popups, markers, pills) stay on the theme tokens.
+   --map-ground is the style's background (PALETTE[...].ground in lib/client/mapStyle.ts, kept equal by
+   test/map-style.test.ts); --map-bg is white on the light basemap, where it reaches 4.5:1 under every operator colour */
 .leaflet-container { --map-bg: var(--color-bg); --map-text: var(--color-text); --map-mute: var(--color-text-mute); }
-.leaflet-container[data-basemap="dark"] { --map-bg: var(--tone-dark-bg); --map-text: var(--tone-dark-text); --map-mute: var(--tone-dark-mute); }
-.leaflet-container[data-basemap="kb"] { --map-bg: var(--tone-light-bg); --map-text: var(--tone-light-text); --map-mute: var(--tone-light-mute); }
+[data-basemap="dark"] { --map-ground: #131218; --map-bg: var(--map-ground); --map-text: var(--tone-dark-text); --map-mute: var(--tone-dark-mute); }
+[data-basemap="kb"] { --map-ground: #efeef3; --map-bg: #ffffff; --map-text: var(--tone-light-text); --map-mute: var(--tone-light-mute); }
 
 /* route casings and walk dots take the map's contrast colour: a dark rim on the dark basemap, a light
    one on the light basemap. A CSS stroke beats the stroke attribute Leaflet's SVG renderer writes. */
@@ -486,6 +422,51 @@ button,
    stations the symbol's ground-filled ring in the map's text colour */
 .leaflet-overlay-pane .route-rail-ties { stroke: var(--map-bg); }
 .leaflet-overlay-pane .route-station { stroke: var(--map-text); fill: var(--map-bg); }
+/* a line colour under 3:1 on the dark ground is lifted 30 % toward white there, as the stop names are: matched on
+   the stroke Leaflet writes (a CSS stroke beats it); test/map-style.test.ts keeps the list equal to the colours of
+   lib/shared/cities.json that need it */
+.leaflet-container[data-basemap="dark"] .leaflet-overlay-pane path:not(.journey-alt) {
+  &[stroke="#0060a9" i] { stroke: color-mix(in srgb, #0060a9 70%, white); }
+  &[stroke="#0061a4" i] { stroke: color-mix(in srgb, #0061a4 70%, white); }
+  &[stroke="#00629e" i] { stroke: color-mix(in srgb, #00629e 70%, white); }
+  &[stroke="#00658b" i] { stroke: color-mix(in srgb, #00658b 70%, white); }
+  &[stroke="#00658f" i] { stroke: color-mix(in srgb, #00658f 70%, white); }
+  &[stroke="#00677d" i] { stroke: color-mix(in srgb, #00677d 70%, white); }
+  &[stroke="#006874" i] { stroke: color-mix(in srgb, #006874 70%, white); }
+  &[stroke="#006c45" i] { stroke: color-mix(in srgb, #006c45 70%, white); }
+  &[stroke="#006e2d" i] { stroke: color-mix(in srgb, #006e2d 70%, white); }
+  &[stroke="#006f00" i] { stroke: color-mix(in srgb, #006f00 70%, white); }
+  &[stroke="#013b7e" i] { stroke: color-mix(in srgb, #013b7e 70%, white); }
+  &[stroke="#024ea2" i] { stroke: color-mix(in srgb, #024ea2 70%, white); }
+  &[stroke="#0e2391" i] { stroke: color-mix(in srgb, #0e2391 70%, white); }
+  &[stroke="#0f6d34" i] { stroke: color-mix(in srgb, #0f6d34 70%, white); }
+  &[stroke="#163e6d" i] { stroke: color-mix(in srgb, #163e6d 70%, white); }
+  &[stroke="#1e4784" i] { stroke: color-mix(in srgb, #1e4784 70%, white); }
+  &[stroke="#1e5c94" i] { stroke: color-mix(in srgb, #1e5c94 70%, white); }
+  &[stroke="#1f6497" i] { stroke: color-mix(in srgb, #1f6497 70%, white); }
+  &[stroke="#205fa6" i] { stroke: color-mix(in srgb, #205fa6 70%, white); }
+  &[stroke="#293d9b" i] { stroke: color-mix(in srgb, #293d9b 70%, white); }
+  &[stroke="#2b449b" i] { stroke: color-mix(in srgb, #2b449b 70%, white); }
+  &[stroke="#322a5b" i] { stroke: color-mix(in srgb, #322a5b 70%, white); }
+  &[stroke="#3b528c" i] { stroke: color-mix(in srgb, #3b528c 70%, white); }
+  &[stroke="#4048e1" i] { stroke: color-mix(in srgb, #4048e1 70%, white); }
+  &[stroke="#4c57a9" i] { stroke: color-mix(in srgb, #4c57a9 70%, white); }
+  &[stroke="#775a00" i] { stroke: color-mix(in srgb, #775a00 70%, white); }
+  &[stroke="#7c5800" i] { stroke: color-mix(in srgb, #7c5800 70%, white); }
+  &[stroke="#8a1a12" i] { stroke: color-mix(in srgb, #8a1a12 70%, white); }
+  &[stroke="#934b00" i] { stroke: color-mix(in srgb, #934b00 70%, white); }
+  &[stroke="#943993" i] { stroke: color-mix(in srgb, #943993 70%, white); }
+  &[stroke="#9a4600" i] { stroke: color-mix(in srgb, #9a4600 70%, white); }
+  &[stroke="#9b4500" i] { stroke: color-mix(in srgb, #9b4500 70%, white); }
+  &[stroke="#a1229f" i] { stroke: color-mix(in srgb, #a1229f 70%, white); }
+  &[stroke="#a5316e" i] { stroke: color-mix(in srgb, #a5316e 70%, white); }
+  &[stroke="#b02d28" i] { stroke: color-mix(in srgb, #b02d28 70%, white); }
+  &[stroke="#b80068" i] { stroke: color-mix(in srgb, #b80068 70%, white); }
+  &[stroke="#ba0059" i] { stroke: color-mix(in srgb, #ba0059 70%, white); }
+  &[stroke="#bf0017" i] { stroke: color-mix(in srgb, #bf0017 70%, white); }
+  &[stroke="#bf0603" i] { stroke: color-mix(in srgb, #bf0603 70%, white); }
+  &[stroke="#c10000" i] { stroke: color-mix(in srgb, #c10000 70%, white); }
+}
 /* the other routes of a search under the chosen one: each leg a paler version of its own line colour (--alt-c, set
    on the path), the map's muted text colour where color-mix is missing; a hover brightens it */
 .leaflet-overlay-pane .journey-alt { stroke: var(--map-mute); transition: stroke-opacity 160ms ease; }
@@ -518,7 +499,7 @@ button,
 @keyframes route-label-in { from { opacity: 0; transform: translateY(-4px); } }
 
 .leaflet-container {
-  background: var(--color-bg);
+  background: var(--map-ground, var(--color-bg));
   font-family: var(--font-sans);
   outline: none;
 }
@@ -610,14 +591,15 @@ button,
   .veh-rail, .veh-rail-svg { height: 9px; }
 }
 
+/* on the map's tokens, not the theme's: 90 % of --map-bg keeps --map-mute at 4.5:1 over anything under it */
 .leaflet-control-attribution {
-  background: color-mix(in srgb, var(--color-bg) 60%, transparent) !important;
-  color: var(--color-text-faint) !important;
+  background: color-mix(in srgb, var(--map-bg) 90%, transparent) !important;
+  color: var(--map-mute) !important;
   font-size: 10px !important;
   padding: 2px 8px !important;
   border-radius: 0 8px 0 0;
 }
-.leaflet-control-attribution a { color: var(--color-text-mute) !important; }
+.leaflet-control-attribution a { color: var(--map-text) !important; }
 /* drop the Leaflet-prefix flag icon — visual noise in a tiny license line
    (leaflet.css pins it with `display: inline !important`, hence the specificity) */
 .leaflet-control-attribution svg.leaflet-attribution-flag { display: none !important; }
