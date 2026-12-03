@@ -45,7 +45,8 @@ export const easeFly = cubicBezier(0.25, 0.1, 0.25, 1);
 /** Lowest zoom of a fly from zoom `z0` to `z1` across `dist` px (at `z0`) on a map whose shorter side
  *  is `side` px: at least a level out, and far enough that both ends fit in half that side at once. */
 export function flyDip(z0: number, z1: number, dist: number, side: number): number {
-  return Math.min(Math.min(z0, z1) - 1, z0 - Math.log2(Math.max(dist, 1) / (side / 2)));
+  const safeSide = Math.max(1, side);
+  return Math.min(Math.min(z0, z1) - 1, z0 - Math.log2(Math.max(dist, 1) / (safeSide / 2)));
 }
 
 /** The fly at eased progress `s`: [share of the pan done, zoom]. The zoom runs a parabola through `dip`

@@ -171,6 +171,9 @@ function subscribe(fn: () => void, c: City): () => void {
           void refreshAnnouncements();
         }, RAIL_GATE_WAIT_MS);
       }
+    } else if (railDecided && (withRail !== snapshot.rail || Date.now() - lastFetchAt >= REFRESH_MS)) {
+      // catch up immediately if rail overlay was toggled while unsubscribed or refresh window elapsed
+      void refreshAnnouncements();
     }
   }
   return () => {
@@ -181,6 +184,8 @@ function subscribe(fn: () => void, c: City): () => void {
       timer = null;
       if (holdTimer) clearTimeout(holdTimer);
       holdTimer = null;
+      ctl?.abort();
+      ctl = null;
     }
   };
 }

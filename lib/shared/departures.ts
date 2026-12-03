@@ -547,11 +547,29 @@ export function preSortRows<R extends TimingRow>(rows: readonly R[], nowTs: numb
  * Europe/Warsaw: the timetable's seconds-of-day placed on the absolute time line
  * the board uses. ≥ 86400 rolls into the next day. null for a malformed date.
  */
+/** Per-date Warsaw UTC offset cache: on 363/365 non-DST days every timetable row shares one offset. */
+const dayOffCache = new Map<string, { utc0: number; offSec: number | null }>();
+
 export function warsawDayTs(dateISO: string, secsOfDay: number): number | null {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateISO);
-  if (!m || !Number.isFinite(secsOfDay)) return null;
-  // the wall clock read as if it were UTC, then shifted by the Warsaw offset in force at that instant
-  const naive = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 1000 + secsOfDay;
+  if (!Number.isFinite(secsOfDay)) return null;
+  let entry = dayOffCache.get(dateISO);
+  if (!entry) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateISO);
+    if (!m) return null;
+    const utc0 = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 1000;
+    // check whether the offset stays constant across the whole service day [00:00, 30:00]
+    const off0 = warsawWall(utc0 - warsawWall(utc0).off * 60).off;
+    const end = utc0 + 30 * 3600;
+    const off1 = warsawWall(end - warsawWall(end).off * 60).off;
+    entry = { utc0, offSec: off0 === off1 ? off0 * 60 : null };
+    if (dayOffCache.size > 64) dayOffCache.clear();
+    dayOffCache.set(dateISO, entry);
+  }
+  if (entry.offSec !== null && secsOfDay >= 0 && secsOfDay <= 30 * 3600) {
+    return entry.utc0 + secsOfDay - entry.offSec;
+  }
+  // DST transition day or out-of-range secsOfDay: exact two-step resolution
+  const naive = entry.utc0 + secsOfDay;
   const first = naive - warsawWall(naive).off * 60;
   return naive - warsawWall(first).off * 60;
 }

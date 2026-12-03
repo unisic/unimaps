@@ -4,6 +4,7 @@
   import BottomSheet from "@/components/BottomSheet.svelte";
   import Icon from "@/components/Icon.svelte";
   import { ArrowRightIcon, ArrowsDownUpIcon, CaretRightIcon, XIcon } from "@/components/icon-paths";
+  import EmptyState from "@/components/ui/EmptyState.svelte";
   import ErrorState from "@/components/ui/ErrorState.svelte";
   import IconButton from "@/components/ui/IconButton.svelte";
   import LineBadge from "@/components/ui/LineBadge.svelte";
@@ -174,7 +175,7 @@
             <span class="truncate">{dir ? displayStopName(dir.headsign) : `Linia ${line.name}`}</span>
           </h2>
           <p class="mt-0.5 truncate text-[12px] text-text-faint">
-            {agency ? `${agency.name} · ` : ""}{dir ? `z ${displayStopName(dir.rows[0].name)}, ` : ""}{mine.length > 0
+            {agency ? `${agency.name} · ` : ""}{dir && dir.rows.length > 0 ? `z ${displayStopName(dir.rows[0].name)}, ` : ""}{mine.length > 0
               ? `${mine.length} ${rail ? pociagPlural(mine.length) : wozPlural(mine.length)} na trasie`
               : rail
                 ? "brak pociągów na trasie"
@@ -207,8 +208,8 @@
       />
     {:else if !data}
       <SkeletonRows />
-    {:else if !dir}
-      <p class="px-6 py-10 text-center text-[13.5px] text-text-faint">Linia nie kursuje dziś według rozkładu.</p>
+    {:else if !dir || dir.rows.length === 0}
+      <EmptyState text="Linia nie kursuje dziś według rozkładu." />
     {:else}
       {@const rows = dir.rows}
       <ol class="px-2" style:--line-c={color}>
@@ -229,7 +230,7 @@
             {/if}
             <span
               class="absolute left-[19px] size-4 rounded-full border-[3px] {r.trunk
-                ? 'border-(--line-c) bg-bg'
+                ? 'border-(--line-c) bg-surface'
                 : 'border-(--line-c) bg-(--line-c)/30'}"
               style:top={`${ROW / 2 - 8}px`}
               aria-hidden="true"
@@ -265,12 +266,12 @@
                   b.v.delay != null && !b.v.not_started ? `, ${delayTxt(b.v.delay)}` : ""
                 }`}
                 title={b.v.side_number ? `${rail ? "" : "#"}${b.v.side_number}` : undefined}
-                class="tap absolute z-10 grid size-6 place-items-center rounded-full bg-(--line-c) text-[14px] text-white ring-2 ring-bg transition-transform duration-500"
-                style:left={`${15 + b.x * 14}px`}
+                class="absolute z-10 grid size-6 place-items-center rounded-full bg-(--line-c) text-[14px] text-white ring-2 ring-surface transition-[transform,filter] duration-300 after:absolute after:-inset-2 after:content-[''] hover:brightness-110 active:brightness-95"
+                style:left={`${15 + b.x * 18}px`}
                 style:top="0"
                 style:transform={`translateY(${b.y - 12}px)`}
               >
-                <ModeIcon mode={transitMode(b.v.operator, b.v.vehicle_type)} />
+                <ModeIcon mode={rail ? "train" : transitMode(b.v.operator, b.v.vehicle_type)} />
               </button>
             {/each}
             {#if expanded}

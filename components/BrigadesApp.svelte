@@ -22,11 +22,11 @@
 
   /** Data older than this is called out in the header (the poller writes every ~5 s). */
   const STALE_AFTER_SEC = 90;
-  /** the KPI tiles (and their skeleton): a grid from sm up */
-  const KPI_GRID = "gap-3 sm:grid sm:grid-cols-[repeat(auto-fit,minmax(160px,1fr))]";
+  /** Primary KPI tiles: 4-col grid on sm+, horizontal swipe strip on phones */
+  const KPI_GRID = "gap-2.5 sm:grid sm:grid-cols-2 lg:grid-cols-4";
   /** on a phone: one swipeable row bleeding to the screen edges */
   const KPI_SWIPE = "-mx-4 flex snap-x scroll-px-4 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:overflow-visible sm:px-0";
-  const KPI_TILE = "w-40 shrink-0 snap-start rounded-2xl border px-3.5 py-3 text-left sm:w-auto";
+  const KPI_TILE = "w-44 shrink-0 snap-start rounded-2xl border px-3.5 py-3 text-left sm:w-auto";
 
   const CITIES = (Object.keys(FLEET_CITY) as FleetCity[]).map((key) => ({ key, short: FLEET_CITY[key].tab, name: CITY[key].name }));
 
@@ -54,20 +54,17 @@
   import { onMount, type Snippet } from "svelte";
 
   import Icon from "@/components/Icon.svelte";
-  import { CaretLeftIcon, HeartIcon } from "@/components/icon-paths";
+  import { ArrowUpIcon, CaretLeftIcon, CheckIcon, HeartIcon, WarningCircleIcon } from "@/components/icon-paths";
   import { localUpdatedAt, readBrygadyCity, type FleetStats } from "@/lib/client/fleet";
   import { useFleet } from "@/lib/client/fleet.svelte";
-  import { VERY_LATE_SEC, type FleetSummaryItem } from "@/lib/shared/fleet";
+  import { classifyDelay, VERY_LATE_SEC, type FleetSummaryItem } from "@/lib/shared/fleet";
 
-  import { delayClass } from "@/lib/client/format";
-  import { clockFromEpoch, fleetOf, fmtDelayMin, fmtInt, fmtKm, isRailFleet, pluralPl } from "./brygady/common";
+  import { clockFromEpoch, DELAY_TEXT, fleetOf, fmtDelayMin, fmtInt, fmtKm, isRailFleet, pluralPl } from "./brygady/common";
   import { DEFAULT_FILTERS, filtersFromParams, filtersToParams, type FleetFilters, type StatusFilter } from "./brygady/fleetFilters";
   import FleetList from "./brygady/FleetList.svelte";
   import FleetStatsView from "./brygady/FleetStatsView.svelte";
   import { isLate } from "./brygady/gallery";
   import { useEpochNow } from "./brygady/hooks.svelte";
-  import { ALERT, ARROW_UP } from "./brygady/icons";
-  import Svg from "./brygady/Svg.svelte";
   import VehicleSheet from "./brygady/VehicleSheet.svelte";
 
   /* the page is client-rendered: the city (URL, else localStorage) is known before the first frame */
@@ -80,11 +77,18 @@
   const fleet = useFleet(() => side !== null, city);
   let filters = $state.raw<FleetFilters>(filtersFromParams(new URLSearchParams(location.search)));
   const clockNow = useEpochNow(1000);
+  const dayBucket = $derived(Math.floor(clockNow.current / 300));
+  const dayLabel = $derived(DAY_FMT.format(dayBucket * 300 * 1000));
   const brand = FLEET_CITY[city];
+  const rail = isRailFleet(city);
   let tabsEl: HTMLDivElement | undefined = $state();
   const inert = $derived(side !== null);
 
   const syncSearch = () => (search = window.location.search);
+  function onPopState() {
+    syncSearch();
+    filters = filtersFromParams(new URLSearchParams(window.location.search));
+  }
 
   function setFilters(next: FleetFilters) {
     filters = next;
@@ -119,7 +123,7 @@
 
   function setTab(t: Tab) {
     window.history.replaceState(
-      {},
+      window.history.state,
       "",
       urlWith((p) => (t === "statystyki" ? p.set("widok", "statystyki") : p.delete("widok"))),
     );
@@ -180,7 +184,7 @@
   }
 </script>
 
-<svelte:window onpopstate={syncSearch} />
+<svelte:window onpopstate={onPopState} />
 
 {#snippet liveClock()}
   <div class="hidden shrink-0 pl-1 pr-2 text-right sm:block">
@@ -204,7 +208,14 @@
   pick?: { on: boolean; patch: Partial<FleetFilters> },
 )}
   {#snippet body()}
-    <span class="block text-[12.5px] text-text-mute">{label}</span>
+    <span class="flex items-center justify-between gap-2 text-[12.5px] text-text-mute">
+      <span>{label}</span>
+      {#if pick?.on}
+        <span class="inline-flex items-center gap-0.5 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10.5px] font-semibold text-primary">
+          <Icon icon={CheckIcon} size={10} />filtr
+        </span>
+      {/if}
+    </span>
     <span class="mt-0.5 block text-[24px] font-semibold leading-tight tracking-[-0.02em] tabular-nums {tone}">{value}</span>
     <span class="mt-0.5 block text-[12px] leading-snug text-text-faint">
       {#if typeof note === "string"}{note}{:else}{@render note()}{/if}
@@ -215,10 +226,9 @@
       type="button"
       aria-pressed={pick.on}
       onclick={() => showInGallery(pick.patch)}
-      class="{KPI_TILE} transition-colors {pick.on ? 'border-primary/50 bg-primary-dim' : 'border-hairline bg-surface hover:bg-surface-2'}"
+      class="{KPI_TILE} transition-colors {pick.on ? 'border-primary/50 bg-primary-dim' : 'border-hairline bg-surface hover:border-tint/15 hover:bg-surface-2'}"
     >
       {@render body()}
-      <span class="mt-1 block text-[12px] font-medium text-primary">{pick.on ? "Wyłącz filtr" : "Pokaż w galerii"}</span>
     </button>
   {:else}
     <div class="{KPI_TILE} border-hairline bg-surface">{@render body()}</div>
@@ -226,74 +236,92 @@
 {/snippet}
 
 {#snippet kpiStrip(stats: FleetStats, vehicles: FleetSummaryItem[])}
-  {@const running = stats.activeCount - stats.waitingCount}
+  {@const running = Math.max(0, stats.activeCount - stats.waitingCount)}
   {@const measured = stats.measuredCount > 0}
   {@const late = vehicles.filter(isLate)}
   {@const veryLate = late.filter((v) => (v.delaySec ?? 0) > VERY_LATE_SEC).length}
-  <!-- the phone's catalogue starts at the search box (its status chips carry the counts); there the tiles
-       are one swipeable row on the Statystyki tab -->
-  <section aria-label="Dziś: {brand.name}" class="{KPI_GRID} {tab === 'pojazdy' ? 'hidden' : KPI_SWIPE}">
-    {@render tile(
-      "W trasie",
-      fmtInt(running),
-      `z ${fleetOf(city, stats.totalFleet)}${stats.waitingCount > 0 ? `, ${stats.waitingCount} ${pluralPl(stats.waitingCount, "czeka", "czekają", "czeka")}` : ""}`,
-      undefined,
-      statusPick("active"),
-    )}
-    {@render tile(
-      "Spóźnione",
-      fmtInt(late.length),
-      `ponad +3 min${veryLate > 0 ? `, ${fmtInt(veryLate)} ponad +10 min` : ""}`,
-      late.length > 0 ? "text-late" : undefined,
-      statusPick("late"),
-    )}
-    {@render tile(
-      "Punktualność",
-      measured ? `${stats.onTimePercentage}%` : "–",
-      measured ? `od −1 do +3 min, ${stats.measuredCount} ${pluralPl(stats.measuredCount, "pojazd", "pojazdy", "pojazdów")}` : "brak pomiarów",
-      !measured ? undefined : stats.onTimePercentage >= 80 ? "text-good" : "text-late",
-    )}
-    {@render tile(
-      "Mediana opóźnienia",
-      stats.medianDelaySec !== null ? fmtDelayMin(stats.medianDelaySec) : "–",
-      measured ? `średnio ${fmtDelayMin(stats.averageDelaySec)}` : "brak pomiarów",
-      stats.medianDelaySec !== null ? delayClass(stats.medianDelaySec) : undefined,
-    )}
-    {#snippet cancelledNote()}
-      {#if stats.coursesCancelledToday > 0}
-        <span class="text-danger">
-          {fmtInt(stats.coursesCancelledToday)}
-          {pluralPl(stats.coursesCancelledToday, "przerwany", "przerwane", "przerwanych")}
+  {@const elecOn = filters.fuel === "electric"}
+  <!-- the phone's catalogue starts at the search box (its status chips carry the counts); there the summary
+       lives on the Statystyki tab -->
+  <section aria-label="Dziś: {brand.name}" class="flex flex-col gap-2.5 {tab === 'pojazdy' ? 'hidden sm:flex' : ''}">
+    <div class="{KPI_GRID} {KPI_SWIPE}">
+      {@render tile(
+        "W trasie",
+        fmtInt(running),
+        `z ${fleetOf(city, stats.totalFleet)}${stats.waitingCount > 0 ? `, ${stats.waitingCount} ${pluralPl(stats.waitingCount, "czeka", "czekają", "czeka")}` : ""}`,
+        undefined,
+        statusPick("active"),
+      )}
+      {@render tile(
+        "Spóźnione",
+        fmtInt(late.length),
+        `ponad +3 min${veryLate > 0 ? `, ${fmtInt(veryLate)} ponad +10 min` : ""}`,
+        late.length > 0 ? "text-late" : undefined,
+        statusPick("late"),
+      )}
+      {@render tile(
+        "Punktualność",
+        measured ? `${stats.onTimePercentage}%` : "–",
+        measured
+          ? `od −1 do +3 min, ${stats.measuredCount} ${rail ? pluralPl(stats.measuredCount, "pociąg", "pociągi", "pociągów") : pluralPl(stats.measuredCount, "pojazd", "pojazdy", "pojazdów")}`
+          : "brak pomiarów",
+        !measured ? undefined : stats.onTimePercentage >= 80 ? "text-good" : "text-late",
+      )}
+      {@render tile(
+        "Mediana opóźnienia",
+        stats.medianDelaySec !== null ? fmtDelayMin(stats.medianDelaySec) : "–",
+        measured ? `średnio ${fmtDelayMin(stats.averageDelaySec)}` : "brak pomiarów",
+        stats.medianDelaySec !== null ? DELAY_TEXT[classifyDelay(stats.medianDelaySec)] : undefined,
+      )}
+    </div>
+    <div class="flex flex-wrap items-center gap-x-5 gap-y-2 rounded-xl border border-hairline bg-surface/65 px-3.5 py-2 text-[12.5px] text-text-mute">
+      <div class="flex items-baseline gap-1.5 tabular-nums">
+        <span>Kursy dziś</span>
+        <strong class="font-semibold text-text">{fmtInt(stats.coursesCompletedToday)}</strong>
+        {#if stats.coursesCancelledToday > 0}
+          <span class="text-danger">
+            ({fmtInt(stats.coursesCancelledToday)} {pluralPl(stats.coursesCancelledToday, "przerwany", "przerwane", "przerwanych")})
+          </span>
+        {/if}
+      </div>
+      <div class="flex items-baseline gap-1.5 tabular-nums">
+        <span>Km dziś</span>
+        <strong class="font-semibold text-text">{fmtKm(stats.kmToday)}</strong>
+        <span class="text-text-faint">
+          · {fmtInt(stats.activeLines.length)} {pluralPl(stats.activeLines.length, "linia", "linie", "linii")}
         </span>
-      {:else}
-        żaden nie przerwany
+      </div>
+      {#if stats.electricCount > 0 || stats.hybridCount > 0 || stats.hydrogenCount > 0}
+        <button
+          type="button"
+          aria-pressed={elecOn}
+          onclick={() => showInGallery({ fuel: elecOn ? "all" : "electric" })}
+          class="inline-flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] tabular-nums transition-colors {elecOn
+            ? 'border-primary/50 bg-primary-dim text-text'
+            : 'border-hairline bg-surface hover:border-tint/15 hover:text-text'}"
+        >
+          <span>{rail ? "EZT" : "Elektryczne"}</span>
+          <strong class="font-semibold text-text">{fmtInt(stats.electricCount)}</strong>
+          {#if stats.hybridCount > 0 || stats.hydrogenCount > 0}
+            <span class="text-text-faint">
+              ({[
+                stats.hybridCount > 0 ? `${fmtInt(stats.hybridCount)} hyb.` : "",
+                stats.hydrogenCount > 0 ? `${fmtInt(stats.hydrogenCount)} wod.` : "",
+              ]
+                .filter(Boolean)
+                .join(", ")})
+            </span>
+          {/if}
+        </button>
       {/if}
-    {/snippet}
-    {@render tile("Kursy dziś", fmtInt(stats.coursesCompletedToday), cancelledNote)}
-    {@render tile(
-      "Km dziś",
-      fmtKm(stats.kmToday),
-      `${fmtInt(stats.activeLines.length)} ${pluralPl(stats.activeLines.length, "linia", "linie", "linii")} w ruchu`,
-    )}
-    {@render tile(
-      "Elektryczne",
-      fmtInt(stats.electricCount),
-      [
-        stats.hybridCount > 0 ? `${fmtInt(stats.hybridCount)} ${pluralPl(stats.hybridCount, "hybrydowy", "hybrydowe", "hybrydowych")}` : "",
-        stats.hydrogenCount > 0 ? `${fmtInt(stats.hydrogenCount)} ${pluralPl(stats.hydrogenCount, "wodorowy", "wodorowe", "wodorowych")}` : "",
-      ]
-        .filter(Boolean)
-        .join(", ") || "w taborze",
-      undefined,
-      { on: filters.fuel === "electric", patch: { fuel: filters.fuel === "electric" ? "all" : "electric" } },
-    )}
+    </div>
   </section>
 {/snippet}
 
 {#snippet tabs()}
   <!-- svelte-ignore a11y_interactive_supports_focus -->
   <!-- roving tabindex: the focused tab inside takes the keys, the list itself is not a tab stop -->
-  <div role="tablist" aria-label="Widok" onkeydown={onTabsKeyDown} class="mt-5 flex gap-1 border-b border-hairline">
+  <div role="tablist" aria-label="Widok" onkeydown={onTabsKeyDown} class="mt-4 flex gap-1 border-b border-hairline sm:mt-5">
     {#each TABS as t (t.key)}
       {@const on = t.key === tab}
       <button
@@ -316,24 +344,33 @@
 
 {#snippet loadingBody()}
   <div aria-label="Ładowanie floty" role="status">
-    <div class="{KPI_GRID} hidden">
-      {#each [0, 1, 2, 3, 4, 5, 6] as i (i)}
-        <div class="skeleton h-[6.75rem] rounded-2xl"></div>
+    <div class="{KPI_GRID} {tab === 'pojazdy' ? 'hidden sm:grid' : 'grid grid-cols-2'}">
+      {#each [0, 1, 2, 3] as i (i)}
+        <div class="skeleton h-[5.5rem] rounded-2xl"></div>
       {/each}
     </div>
-    <div class="skeleton h-11 w-56 rounded-lg sm:mt-5"></div>
-    <div class="skeleton mt-4 h-11 w-full max-w-[560px] rounded-xl"></div>
-    <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-      {#each [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as i (i)}
-        <div class="skeleton h-40 rounded-2xl"></div>
-      {/each}
-    </div>
+    <div class="skeleton mt-2.5 h-10 w-full rounded-xl {tab === 'pojazdy' ? 'hidden sm:block' : ''}"></div>
+    <div class="skeleton mt-4 h-11 w-56 rounded-lg sm:mt-5"></div>
+    {#if tab === "statystyki"}
+      <div class="skeleton mt-4 h-[250px] w-full rounded-2xl"></div>
+      <div class="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div class="skeleton h-52 rounded-2xl"></div>
+        <div class="skeleton h-52 rounded-2xl"></div>
+      </div>
+    {:else}
+      <div class="skeleton mt-4 h-11 w-full max-w-[560px] rounded-xl"></div>
+      <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {#each [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as i (i)}
+          <div class="skeleton h-40 rounded-2xl"></div>
+        {/each}
+      </div>
+    {/if}
   </div>
 {/snippet}
 
 <div inert={inert} class="min-h-dvh bg-bg text-text">
   <header class="sticky top-0 z-30 border-b border-hairline bg-bg pt-[env(safe-area-inset-top)]">
-    <div class="mx-auto flex h-16 w-full max-w-[1440px] items-center gap-2 px-2 sm:px-4 lg:px-6">
+    <div class="mx-auto flex min-h-14 w-full max-w-[1440px] flex-wrap items-center gap-x-2 gap-y-1.5 px-2 py-1.5 sm:h-16 sm:flex-nowrap sm:px-4 sm:py-0 lg:px-6">
       <a
         href="/"
         aria-label="Wróć do mapy"
@@ -347,15 +384,18 @@
           <!-- a phone has no room for the clock: its time rides here -->
           <span aria-hidden="true" class="h-1.5 w-1.5 shrink-0 rounded-full sm:hidden {stale ? 'bg-late' : 'bg-good'}"></span>
           <span class="truncate sm:hidden">{`${brand.name} · ${freshness || clockFromEpoch(clockNow.current)}`}</span>
-          <span class="hidden truncate sm:inline">{`${brand.name} · ${DAY_FMT.format(clockNow.current * 1000)} · katalog taboru`}</span>
+          <span class="hidden truncate sm:inline">{`${brand.name} · ${dayLabel} · katalog taboru`}</span>
         </p>
       </div>
-      <nav aria-label="Miasto" class="flex shrink-0 gap-0.5 rounded-full border border-hairline bg-surface p-0.5 sm:p-1">
+      <nav
+        aria-label="Miasto"
+        class="flex w-full shrink-0 gap-0.5 overflow-x-auto rounded-full border border-hairline bg-surface p-0.5 [scrollbar-width:none] sm:w-auto sm:p-1"
+      >
         {#each CITIES as c (c.key)}
           <a
             href="/brygady?city={c.key}"
             aria-current={c.key === city ? "page" : undefined}
-            class="grid min-h-11 min-w-12 place-items-center rounded-full px-3 text-[13px] font-semibold transition-colors sm:min-h-9 sm:font-medium {c.key ===
+            class="grid min-h-10 flex-1 place-items-center whitespace-nowrap rounded-full px-3 text-[13px] font-semibold transition-colors sm:min-h-9 sm:flex-initial sm:font-medium {c.key ===
             city
               ? 'bg-primary-dim text-text'
               : 'text-text-mute hover:text-text'}"
@@ -388,7 +428,7 @@
           role="status"
           class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-late/30 bg-late/8 px-4 py-2.5 text-[13px] text-text"
         >
-          <Svg icon={ALERT} size={15} class="shrink-0 text-late" />
+          <Icon icon={WarningCircleIcon} size={15} class="shrink-0 text-late" />
           <span class="flex-1">
             Nie udało się odświeżyć danych.{data.stats.updatedAt > 0 ? ` Ostatnia aktualizacja o ${clockFromEpoch(data.stats.updatedAt)}.` : ""}
           </span>
@@ -430,7 +470,7 @@
     {#if city !== "bb"}
       <footer class="mt-10 border-t border-hairline pt-4 text-[12px] leading-relaxed text-text-faint">
         Dane na żywo: {CITY[city].attribution}. Kursy, opóźnienia i kilometry zbieramy od rana, gdy
-        {isRailFleet(city) ? "pociąg" : "pojazd"} jest w trasie. {isRailFleet(city) ? "Numery pociągów" : "Brygady"} i następny kurs pochodzą
+        {rail ? "pociąg" : "pojazd"} jest w trasie. {rail ? "Numery pociągów" : "Brygady"} i następny kurs pochodzą
         {brand.distSource}, kilometry z długości kursów w rozkładzie.
       </footer>
     {:else}
@@ -463,6 +503,6 @@
     aria-label="Przewiń na górę"
     class="fixed bottom-[max(1rem,env(safe-area-inset-bottom))] right-4 z-20 grid h-12 w-12 animate-pop place-items-center rounded-full border border-hairline bg-surface-2 text-text shadow-[var(--shadow-float)] transition-colors hover:bg-surface-3"
   >
-    <Svg icon={ARROW_UP} size={18} />
+    <Icon icon={ArrowUpIcon} size={18} />
   </button>
 {/if}

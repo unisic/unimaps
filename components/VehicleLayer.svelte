@@ -12,9 +12,6 @@
     dot: boolean;
   }
 
-  /** a fleet zoomed in mounts pills only this far around the viewport (StopsLayer's margin) */
-  const BOUNDS_PAD = 0.25;
-
   /** Tooltip DOM (textContent only: upstream strings are never parsed as HTML): the line and where it goes on top,
    *  the state as one tinted chip, then which vehicle it is. */
   function buildVehicleTooltip(v: Vehicle | undefined): HTMLElement {
@@ -69,6 +66,7 @@
 <script lang="ts">
   import { vehiclesClock } from "@/lib/client/api";
   import type { City } from "@/lib/client/city";
+  import { getDeviceProfile } from "@/lib/client/deviceProfile";
   import { fleetMarkers } from "@/lib/client/fleetMarkers";
   import { transitMode } from "@/lib/client/format";
   import { makeVehicleIcon } from "@/lib/client/leafletIcons";
@@ -95,6 +93,7 @@
     lineCity = "bb",
     only = null,
     operatorFilter = "all",
+    sharedCanvas = null,
   }: {
     map: L.Map;
     vehicles: Vehicle[];
@@ -114,33 +113,42 @@
     only?: ReadonlySet<string> | null;
     /** filter by operator (BB's KB / MZK); the rail overlay's trains are never filtered out */
     operatorFilter?: "all" | "kb" | "mzk";
+    /** optional map-wide L.Canvas so bus and rail dot layers share one backing bitmap */
+    sharedCanvas?: L.Canvas | null;
   } = $props();
 
   let animator: VehicleAnimator | null = null;
   let layerGroup: L.LayerGroup | null = null;
   let canvas: L.Canvas | null = null;
   const views = new Map<string, MarkerView>();
-  // bumped on moveend: the cull box and the dot/pill switch follow the view
+  // bumped on moveend/zoomend: the cull box and the dot/pill switch follow the view
   let viewTick = $state(0);
 
   // lifecycle: one layer group + the map's shared animator
   $effect(() => {
     const anim = acquireVehicleAnimator(map);
     const group = L.layerGroup();
-    const renderer = L.canvas({ tolerance: 4 });
-    const onMoveEnd = () => {
-      viewTick += 1;
+    const ownedCanvas = sharedCanvas ? null : L.canvas({ tolerance: 4 });
+    const renderer = sharedCanvas ?? ownedCanvas!;
+    let rafId = 0;
+    const onViewEnd = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        viewTick += 1;
+      });
     };
     animator = anim;
     layerGroup = group;
     canvas = renderer;
-    map.on("moveend", onMoveEnd);
+    map.on("moveend zoomend", onViewEnd);
     return () => {
-      map.off("moveend", onMoveEnd);
+      map.off("moveend zoomend", onViewEnd);
+      if (rafId) cancelAnimationFrame(rafId);
       for (const id of views.keys()) anim.removeView(id);
       views.clear();
       group.remove();
-      renderer.remove();
+      ownedCanvas?.remove();
       layerGroup = null;
       canvas = null;
       animator = null;
@@ -157,7 +165,7 @@
 
   // reconcile markers with the filtered set
   $effect(() => {
-    // read first: every moveend re-runs the reconcile against the new view
+    // read first: every moveend/zoomend re-runs the reconcile against the new view
     void viewTick;
     const anim = animator;
     const group = layerGroup;
@@ -180,7 +188,7 @@
     else if (ln) shown = shown.filter((v) => onLine(v, ln) && cityOfId(v.id) === lnCity);
     else if (operatorFilter === "kb") shown = shown.filter((v) => v.operator !== "MZK");
     else if (operatorFilter === "mzk") shown = shown.filter((v) => v.operator === "MZK" || !!CITY[cityOfId(v.id)].rail);
-    const b = map.getBounds().pad(BOUNDS_PAD);
+    const b = map.getBounds().pad(getDeviceProfile().markerBoundsPad);
     const { dots, list } = fleetMarkers(shown, map.getZoom(), {
       s: b.getSouth(),
       w: b.getWest(),

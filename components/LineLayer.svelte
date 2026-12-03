@@ -138,15 +138,22 @@
   });
 
   // frame the pattern once per variant, clear of the sheet (mobile) / the panel (desktop)
+  let fittedKey: string | null = null;
   $effect(() => {
+    if (!variant) {
+      fittedKey = null;
+      return;
+    }
+    const key = roadKey;
     const list = stops;
-    if (list.length < 2) return;
+    if (list.length < 2 || fittedKey === key) return;
+    fittedKey = key;
     untrack(() => {
       const opts: L.FitBoundsOptions = desktop
         ? { paddingTopLeft: [440, 60], paddingBottomRight: [60, 40] }
         : { paddingTopLeft: [24, 80], paddingBottomRight: [24, Math.round(window.innerHeight * 0.3)] };
       const reduce = prefersReducedMotion();
-      map.getContainer().classList.add("map-moving");
+      if (!reduce) map.getContainer().classList.add("map-moving");
       map.fitBounds(L.latLngBounds(list.map((s): LatLng => [s.lat, s.lon])), {
         ...opts,
         maxZoom: 16,
@@ -186,14 +193,22 @@
       ties?.bringToBack();
       trunk.bringToBack();
       casing.bringToBack();
+      const dashedCasing: L.PolylineOptions = { ...ROUTE_CASING, weight: 7, opacity: 0.75, dashArray: "6 9" };
       const dashed: L.PolylineOptions = { ...routeLine(color), weight: 4, opacity: 0.9, dashArray: "6 9" };
       branchLines.forEach((run, i) => {
-        // under the trunk and the circles, where it leaves the trunk
+        // under the trunk and the circles, with a contrast casing so light colours stay legible on bright basemaps
         layers
           .put(
             `branch-${i}`,
             () => L.polyline(run, dashed),
             (l) => l.setLatLngs(run).setStyle(dashed),
+          )
+          .bringToBack();
+        layers
+          .put(
+            `branch-casing-${i}`,
+            () => L.polyline(run, dashedCasing),
+            (l) => l.setLatLngs(run).setStyle(dashedCasing),
           )
           .bringToBack();
       });

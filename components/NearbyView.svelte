@@ -5,6 +5,7 @@
   import type { GeoStatus } from "@/components/hooks.svelte";
   import Icon from "@/components/Icon.svelte";
   import { CaretRightIcon, MapPinIcon, PersonSimpleWalkIcon, XIcon } from "@/components/icon-paths";
+  import EmptyState from "@/components/ui/EmptyState.svelte";
   import ErrorState from "@/components/ui/ErrorState.svelte";
   import IconButton from "@/components/ui/IconButton.svelte";
   import LineBadge from "@/components/ui/LineBadge.svelte";
@@ -45,11 +46,12 @@
 
   const NEAR_STOPS = 3;
   const ROWS_PER_STOP = 3;
+  const MAX_NEAR_M = 25_000;
 
   /** designator -> its live rows, or null when that one board failed */
   type Boards = Map<string, DepartureRow[] | null>;
 
-  const near = $derived(pos ? nearestStops(stops, pos, NEAR_STOPS) : []);
+  const near = $derived(pos ? nearestStops(stops, pos, NEAR_STOPS, MAX_NEAR_M) : []);
   /* the poll restarts only when the SET of nearby stops changes, not on every GPS fix */
   const key = $derived(
     near
@@ -66,6 +68,8 @@
   $effect(() => {
     const k = key;
     void attempt;
+    boards = null;
+    err = false;
     if (!k) return;
     return untrack(() => {
       const designators = k.split("\n");
@@ -103,6 +107,9 @@
       poll.start();
       const kick = () => poll.kick();
       document.addEventListener("visibilitychange", kick);
+      window.addEventListener("pageshow", kick);
+      window.addEventListener("focus", kick);
+      window.addEventListener("online", kick);
       const id = setInterval(() => {
         nowTs = Date.now() / 1000 + skew;
         poll.tick();
@@ -111,6 +118,9 @@
         poll.stop();
         clearInterval(id);
         document.removeEventListener("visibilitychange", kick);
+        window.removeEventListener("pageshow", kick);
+        window.removeEventListener("focus", kick);
+        window.removeEventListener("online", kick);
       };
     });
   });
@@ -157,15 +167,17 @@
     style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)"
   >
     {#if !pos}
-      <p class="px-6 py-10 text-center text-[13.5px] text-text-faint">
-        {geoStatus === "locating"
+      <EmptyState
+        text={geoStatus === "locating"
           ? "Ustalam lokalizację…"
           : geoStatus === "idle"
             ? "Lokalizacja wyłączona."
             : "Brak dostępu do lokalizacji. Włącz ją w ustawieniach przeglądarki."}
-      </p>
+      />
+    {:else if stops.length === 0}
+      <SkeletonRows count={3} />
     {:else if near.length === 0}
-      <SkeletonRows />
+      <EmptyState text="Brak przystanków w promieniu 25 km od tego miejsca." />
     {:else if err && !boards}
       <ErrorState
         message={err === "warming" ? GZM_LOADING : undefined}
@@ -194,7 +206,7 @@
             <Icon icon={CaretRightIcon} class="shrink-0 text-text-faint" />
           </button>
           {#if rows === undefined}
-            <SkeletonRows />
+            <SkeletonRows count={3} />
           {:else if rows === null}
             <p class="px-2 pb-2 text-[12.5px] text-text-faint">Brak danych z tego przystanku</p>
           {:else if items.length === 0}

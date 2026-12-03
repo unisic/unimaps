@@ -168,9 +168,9 @@ const tmpB: PointAt = { lat: 0, lon: 0, seg: 0 };
 
 /** Travel direction at s, measured over [s-back, s+ahead] so OSRM micro-segments
  *  don't flip the heading arrow. */
-export function tangentBearing(pl: Polyline, s: number, back = 5, ahead = 15): number | null {
-  pointAt(pl, s - back, -1, tmpA);
-  pointAt(pl, s + ahead, -1, tmpB);
+export function tangentBearing(pl: Polyline, s: number, segHint = -1, back = 5, ahead = 15): number | null {
+  pointAt(pl, s - back, segHint, tmpA);
+  pointAt(pl, s + ahead, tmpA.seg, tmpB);
   return planarBearing(tmpA.lat, tmpA.lon, tmpB.lat, tmpB.lon);
 }
 
@@ -201,6 +201,36 @@ export function projectOnPolyline(
   const slack = opts.slackM ?? 15;
   const hint = opts.hint;
   let bestD = Infinity;
+  // fast path when no hint is provided: only the single minimum distance matters (zero candidate array allocations)
+  if (hint === undefined) {
+    let bestS = 0;
+    let bestSeg = -1;
+    for (let i = segmentAt(pl, lo); i < pl.n - 1 && pl.cum[i] <= hi; i++) {
+      const aLat = pl.lat[i];
+      const aLon = pl.lon[i];
+      const kx = M_PER_DEG * Math.cos(((aLat + pl.lat[i + 1]) / 2) * RAD);
+      const dx = (pl.lon[i + 1] - aLon) * kx;
+      const dy = (pl.lat[i + 1] - aLat) * M_PER_DEG;
+      const px = (lon - aLon) * kx;
+      const py = (lat - aLat) * M_PER_DEG;
+      const len2 = dx * dx + dy * dy;
+      let t = len2 > 0 ? (px * dx + py * dy) / len2 : 0;
+      t = Math.min(1, Math.max(0, t));
+      const segLen = pl.cum[i + 1] - pl.cum[i];
+      let s = pl.cum[i] + t * segLen;
+      if (s < lo || s > hi) {
+        s = Math.min(hi, Math.max(lo, s));
+        t = segLen > 0 ? (s - pl.cum[i]) / segLen : 0;
+      }
+      const d = Math.hypot(px - t * dx, py - t * dy);
+      if (d < bestD) {
+        bestD = d;
+        bestS = s;
+        bestSeg = i;
+      }
+    }
+    return bestSeg < 0 ? null : { s: bestS, d: bestD, seg: bestSeg };
+  }
   const cand: Projection[] = [];
   for (let i = segmentAt(pl, lo); i < pl.n - 1 && pl.cum[i] <= hi; i++) {
     const aLat = pl.lat[i];
@@ -227,15 +257,7 @@ export function projectOnPolyline(
   let best: Projection | null = null;
   for (const c of cand) {
     if (c.d > bestD + slack) continue;
-    if (!best) {
-      best = c;
-      continue;
-    }
-    if (hint !== undefined) {
-      if (Math.abs(c.s - hint) < Math.abs(best.s - hint)) best = c;
-    } else if (c.d < best.d) {
-      best = c;
-    }
+    if (!best || Math.abs(c.s - hint) < Math.abs(best.s - hint)) best = c;
   }
   return best;
 }

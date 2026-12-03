@@ -85,15 +85,20 @@ export class VehicleAnimator {
     const onZoomEvt = (): void => {
       this.lastZoomEvt = performance.now();
     };
+    let lastPassFrame = -1;
     const onZoomEnd = (): void => {
       this.lastZoomEvt = performance.now();
       this.epoch += 1;
+      this.costFactor = 1;
       this.recomputeView();
       this.demandShapes();
+      lastPassFrame = performance.now();
       this.fullPass();
-      this.schedule();
+      this.schedule(true);
     };
     const onMoveEnd = (): void => {
+      // zoomend and moveend often fire in the exact same tick on zoom: avoid running fullPass twice
+      if (performance.now() - lastPassFrame < 16) return;
       this.recomputeView();
       this.demandShapes();
       this.fullPass();
@@ -152,13 +157,16 @@ export class VehicleAnimator {
     if (this.headingSeen.size > 2 * this.store.size() + 64) {
       for (const id of this.headingSeen) if (!this.store.has(id)) this.headingSeen.delete(id);
     }
-    // shapes another vehicle (or an earlier view) already fetched
-    for (const key of this.store.missingShapes()) {
+    // single missingShapes pass: attach cached shapes and request still-missing ones in view
+    const missing = this.store.missingShapes();
+    const stillMissing = new Set<string>();
+    for (const key of missing) {
       const s = getShape(key);
       if (s) this.store.setShape(makeMotionShape(s.id, s.pl, s.stops));
+      else stillMissing.add(key);
     }
     this.repin();
-    this.demandShapes();
+    if (stillMissing.size) this.demandShapes(stillMissing);
     if (this.enabled) this.schedule();
     else this.passthrough();
   }
@@ -220,7 +228,8 @@ export class VehicleAnimator {
     this.pin(view);
     if (this.enabled) {
       this.renderView(view, performance.now(), true);
-      this.schedule();
+      // preempt any slow fleet timer when a tracked vehicle is added
+      this.schedule(kind === "tracked");
     } else {
       this.writeRaw(view);
     }
@@ -276,7 +285,7 @@ export class VehicleAnimator {
       this.epoch += 1;
       this.demandShapes();
       this.fullPass();
-      this.schedule();
+      this.schedule(true);
     } else {
       this.cancel();
       // jump to the raw fixes while transitions are still off, then hand the
@@ -295,7 +304,7 @@ export class VehicleAnimator {
     this.recomputeView();
     if (this.enabled) {
       this.fullPass();
-      this.schedule();
+      this.schedule(true);
     }
   }
 
@@ -315,9 +324,9 @@ export class VehicleAnimator {
     return Math.min(MAX_FLEET_INTERVAL, this.baseInterval * this.costFactor);
   }
 
-  private demandShapes(): void {
+  private demandShapes(preMissing?: Set<string>): void {
     if (!this.enabled || this.map.getZoom() < SHAPE_MIN_ZOOM) return;
-    const missing = new Set(this.store.missingShapes());
+    const missing = preMissing ?? new Set(this.store.missingShapes());
     if (!missing.size) return;
     const want: string[] = [];
     const sb = this.sb;
@@ -340,14 +349,20 @@ export class VehicleAnimator {
     this.timer = null;
   }
 
-  private schedule(): void {
-    if (this.disposed || !this.enabled || this.raf || this.timer || this.views.size === 0) return;
+  private schedule(preempt = false): void {
+    if (this.disposed || !this.enabled || this.views.size === 0) return;
     if (typeof document !== "undefined" && document.hidden) return;
-    if (this.trackedCount > 0 || this.fleetInterval < 100) {
+    const wantFast = this.trackedCount > 0 || this.fleetInterval < 50;
+    if (preempt && wantFast && this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (this.raf || this.timer) return;
+    if (wantFast) {
       this.raf = requestAnimationFrame(this.tick);
       return;
     }
-    // slow fleet cadence: don't spin rAF at 60 Hz for 4 Hz of work
+    // slow fleet cadence: don't spin rAF at 60/120 Hz for 4-20 Hz of work
     const wait = Math.max(0, this.lastFleet + this.fleetInterval - performance.now());
     this.timer = setTimeout(() => {
       this.timer = null;
@@ -358,9 +373,15 @@ export class VehicleAnimator {
   private readonly tick = (t: number): void => {
     this.raf = 0;
     if (this.disposed || !this.enabled || document.hidden) return;
+    const now = performance.now();
     const animatingZoom = (this.map as unknown as { _animatingZoom?: boolean })._animatingZoom === true;
-    if (!zoomGateOpen(performance.now(), this.lastZoomEvt, animatingZoom)) {
-      this.schedule();
+    if (!zoomGateOpen(now, this.lastZoomEvt, animatingZoom)) {
+      // avoid tight setTimeout(0) spin while zoom gate is closed
+      const wait = animatingZoom ? 50 : Math.max(16, 120 - (now - this.lastZoomEvt));
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        this.raf = requestAnimationFrame(this.tick);
+      }, wait);
       return;
     }
     try {
@@ -397,7 +418,7 @@ export class VehicleAnimator {
       this.lastFleet = t;
       this.costEma = 0.8 * this.costEma + 0.2 * (performance.now() - c0);
       if (this.costEma > 4) this.costFactor = Math.min(this.costFactor * 1.5, MAX_FLEET_INTERVAL / this.baseInterval);
-      else if (this.costEma < 1.5) this.costFactor = Math.max(1, this.costFactor / 1.2);
+      else if (this.costEma < 2.5) this.costFactor = Math.max(1, this.costFactor / 1.2);
     }
   }
 
@@ -405,8 +426,18 @@ export class VehicleAnimator {
   private fullPass(): void {
     if (!this.enabled || this.disposed) return;
     const t = performance.now();
-    for (const view of this.views.values()) this.renderView(view, t, false);
+    let tooltipView: View | null = null;
+    for (const view of this.views.values()) {
+      if (view.marker.getTooltip()?.isOpen()) {
+        tooltipView = view;
+        continue;
+      }
+      this.renderView(view, t, false);
+    }
+    if (tooltipView) this.renderView(tooltipView, t, false);
   }
+
+  private readonly scratchLl = L.latLng(0, 0);
 
   private renderView(view: View, t: number, force: boolean): void {
     const o = this.out;
@@ -419,16 +450,18 @@ export class VehicleAnimator {
       return;
     }
     view.outside = false;
-    const p = this.map.latLngToLayerPoint([o.lat, o.lon]);
+    this.scratchLl.lat = o.lat;
+    this.scratchLl.lng = o.lon;
+    const p = this.map.latLngToLayerPoint(this.scratchLl);
     const px = Math.round(p.x);
     const py = Math.round(p.y);
     if (force || px !== view.px || py !== view.py || view.epoch !== this.epoch) {
       view.px = px;
       view.py = py;
       view.epoch = this.epoch;
-      view.marker.setLatLng([o.lat, o.lon]);
+      view.marker.setLatLng(L.latLng(o.lat, o.lon));
     }
-    if (o.heading !== null) this.writeArrow(view, o.heading);
+    if (o.heading !== null && view.marker instanceof L.Marker) this.writeArrow(view, o.heading);
   }
 
   /** Smooth-motion off: raw fixes, CSS does the glide. */
@@ -441,7 +474,7 @@ export class VehicleAnimator {
     if (!v) return;
     const cur = view.marker.getLatLng();
     if (cur.lat !== v.lat || cur.lng !== v.lon) view.marker.setLatLng([v.lat, v.lon]);
-    if (v.bearing !== null) this.writeArrow(view, v.bearing);
+    if (v.bearing !== null && view.marker instanceof L.Marker) this.writeArrow(view, v.bearing);
   }
 
   private writeArrow(view: View, deg: number): void {
@@ -449,8 +482,8 @@ export class VehicleAnimator {
     if (!el || !el.isConnected) {
       el = view.marker.getElement()?.querySelector<HTMLElement>(".veh-arrow") ?? null;
       view.arrowEl = el;
-      // continue from the angle baked into the icon so CSS never spins the long way
-      const m = el?.style.transform.match(/rotate\((-?[\d.]+)deg\)/);
+      // continue from the angle baked into the icon so CSS never spins the long way (also accepts scientific notation)
+      const m = el?.style.transform.match(/rotate\((-?[\d.]+(?:e[+-]?\d+)?)deg\)/i);
       view.arrowDeg = m ? Number(m[1]) : null;
     }
     if (!el) return;
@@ -470,6 +503,10 @@ export class VehicleAnimator {
     this.offs = [];
     this.disposed = true;
     this.applyClass();
+    if (process.env.NODE_ENV !== "production") {
+      const w = window as unknown as { __kbAnimator?: VehicleAnimator };
+      if (w.__kbAnimator === this) delete w.__kbAnimator;
+    }
   }
 }
 

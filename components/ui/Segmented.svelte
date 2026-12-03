@@ -17,6 +17,19 @@
     lead?: Snippet<[T]>;
   } = $props();
   const at = $derived(options.findIndex((o) => o.id === value));
+
+  function onKeyDown(e: KeyboardEvent, idx: number) {
+    let next = -1;
+    if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (idx + 1) % options.length;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (idx - 1 + options.length) % options.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = options.length - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    onChange(options[next].id);
+    const parent = (e.currentTarget as HTMLElement).parentElement;
+    parent?.querySelectorAll<HTMLButtonElement>('[role="radio"]')[next]?.focus();
+  }
 </script>
 
 <!-- the thumb slides to the checked segment (StopView's tab thumb); segments are flex-1, so one segment = the thumb's width -->
@@ -30,20 +43,22 @@
       aria-hidden="true"
     ></span>
   {/if}
-  {#each options as o (o.id)}
+  {#each options as o, idx (o.id)}
     {@const on = value === o.id}
     <button
       type="button"
       role="radio"
+      tabindex={on || (at < 0 && idx === 0) ? 0 : -1}
       aria-checked={on}
       title={o.title}
       onclick={() => onChange(o.id)}
-      class="tap relative inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-full text-[12.5px] font-medium {on
+      onkeydown={(e) => onKeyDown(e, idx)}
+      class="tap relative inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-1.5 text-[12.5px] font-medium {on
         ? 'text-text'
         : 'text-text-mute hover:text-text'}"
     >
       {@render lead?.(o.id)}
-      {o.label}
+      <span class="truncate">{o.label}</span>
     </button>
   {/each}
 </div>

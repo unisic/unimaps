@@ -14,10 +14,13 @@ const KEY = "kb:announce";
 /* 10 ms of 8-bit silence */
 const SILENCE =
   "data:audio/wav;base64,UklGRnQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YVAAAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
-const GESTURES = ["pointerup", "click", "keydown"] as const;
+const GESTURES = ["click", "keydown"] as const;
+const MAX_UNLOCK_ATTEMPTS = 8;
 
 let on: boolean | null = null;
 let unlocked = false;
+let unlocking = false;
+let unlockAttempts = 0;
 let armed = false;
 const subs = new Set<() => void>();
 let audio: HTMLAudioElement | null = null;
@@ -47,23 +50,29 @@ function disarm(): void {
 
 function arm(): void {
   if (armed || unlocked || typeof Audio === "undefined") return;
+  unlockAttempts = 0;
   armed = true;
   GESTURES.forEach((t) => window.addEventListener(t, unlock, true));
 }
 
 /** One unlock attempt, to be called inside a user gesture. Never while an announcement plays: it would cut it. */
 function unlock(): void {
-  if (unlocked || typeof Audio === "undefined" || audio?.onended) return;
+  if (unlocked || unlocking || typeof Audio === "undefined" || audio?.onended) return;
+  unlocking = true;
   const a = (audio ??= new Audio());
   a.src = SILENCE;
   a.play().then(
     () => {
+      unlocking = false;
       unlocked = true;
       disarm();
       if (!a.onended) a.pause();
     },
-    // not a gesture the browser accepts, or an announcement took the element: the listeners stay for the next one
-    () => {},
+    // not a gesture the browser accepts, or an announcement took the element: retry up to MAX_UNLOCK_ATTEMPTS
+    () => {
+      unlocking = false;
+      if (++unlockAttempts >= MAX_UNLOCK_ATTEMPTS) disarm();
+    },
   );
 }
 
@@ -100,8 +109,17 @@ export function setAnnouncer(v: boolean): void {
 }
 
 async function clip(name: string, signal: AbortSignal): Promise<Blob | null> {
-  const res = await fetch(`/api/announce/${name}`, { signal });
-  return res.ok ? res.blob() : null;
+  const ac = new AbortController();
+  const stop = () => ac.abort();
+  signal.addEventListener("abort", stop, { once: true });
+  const to = setTimeout(stop, 8_000);
+  try {
+    const res = await fetch(`/api/announce/${name}`, { signal: ac.signal });
+    return res.ok ? await res.blob() : null;
+  } finally {
+    clearTimeout(to);
+    signal.removeEventListener("abort", stop);
+  }
 }
 
 /** Announces a stop: "Następny przystanek" + the name (`approaching`, said on leaving the previous stop) or the

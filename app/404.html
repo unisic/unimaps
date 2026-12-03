@@ -4,11 +4,17 @@
     <!--head-->
   </head>
   <body class="min-h-full bg-bg font-sans text-text antialiased">
-    <main class="flex min-h-dvh w-full items-center justify-center bg-bg px-4">
-      <div class="flex flex-col items-center gap-3 text-center">
+    <main class="flex min-h-dvh w-full items-center justify-center bg-bg px-4 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
+      <div class="flex max-w-xs flex-col items-center gap-3 text-center">
         <img src="/favicon.svg" alt="Unimaps" class="h-14 w-14" draggable="false" />
         <h1 class="text-xl font-semibold text-text">Nie ma takiej strony</h1>
-        <a href="/" class="text-sm text-text-mute underline underline-offset-2 hover:text-text">Wróć do mapy</a>
+        <p class="text-[13.5px] leading-relaxed text-text-mute">Sprawdź adres albo wróć na mapę komunikacji na żywo.</p>
+        <a
+          href="/"
+          class="tap mt-1 inline-flex min-h-11 items-center rounded-full bg-brand px-5 text-[14px] font-semibold text-on-brand transition-colors hover:bg-brand-hi"
+        >
+          Wróć do mapy
+        </a>
       </div>
     </main>
     <script type="module" src="./static.ts"></script>

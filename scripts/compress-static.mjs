@@ -8,7 +8,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 
 const root = process.argv[2] || "out";
-const TEXT = /\.(html|js|mjs|css|json|map|txt|svg|xml|webmanifest)$/;
+const TEXT = /\.(html|js|mjs|css|json|map|txt|svg|xml|webmanifest|ico)$/;
 
 function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((d) => {

@@ -67,12 +67,24 @@ export function zbCityOf(id: unknown): ZbSlug | null {
   return isZbSlug(p) ? p : null;
 }
 
+const firstAgencyKey = new Map<string, string>();
+const firstAgencyStyle = new Map<string, ZbAgency>();
+for (const slug of ZB_SLUGS) {
+  const all = ZB_CITIES[slug].agencies;
+  if (!all) continue;
+  const k = Object.keys(all)[0];
+  if (k) {
+    firstAgencyKey.set(slug, k);
+    firstAgencyStyle.set(slug, all[k]);
+  }
+}
+
 /** The operator of a merged city's vehicle, stop, line, trip or leg by the wire's `agency` (absent = the city's own,
  *  the first key); null for a city without `agencies` or an agency it does not list. */
 export function agencyStyle(city: string, agency?: string | null): ZbAgency | null {
   const all = isZbSlug(city) ? ZB_CITIES[city].agencies : undefined;
   if (!all) return null;
-  if (agency == null) return Object.values(all)[0] ?? null;
+  if (agency == null) return firstAgencyStyle.get(city) ?? null;
   return Object.hasOwn(all, agency) ? all[agency] : null;
 }
 
@@ -93,7 +105,7 @@ export function agencyOfCompany(city: string, company?: string | null): string |
 export function lineAgency(city: string, agency?: string | null, line?: string | null): string | undefined {
   const all = isZbSlug(city) ? ZB_CITIES[city].agencies : undefined;
   if (!all || !line) return agency ?? undefined;
-  const key = `${city}:${agency ?? Object.keys(all)[0]}:${line}`;
+  const key = `${city}:${agency ?? firstAgencyKey.get(city)}:${line}`;
   return (Object.hasOwn(lineOrgs, key) ? (lineOrgs as Record<string, string>)[key] : undefined) ?? agency ?? undefined;
 }
 

@@ -19,6 +19,7 @@
   type="button"
   onclick={onClick}
   aria-label={label}
+  title={label}
   aria-pressed={pressed}
   class="tap grid h-11 w-11 shrink-0 place-items-center rounded-full text-[18px] hover:bg-tint/8 hover:text-text md:h-9 md:w-9 {pressed
     ? 'text-primary'

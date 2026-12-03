@@ -3,10 +3,11 @@
   import { onDestroy } from "svelte";
 
   import { ArrowRightIcon } from "@/components/icon-paths";
-  import { el, KeyedLayers, ROUTE_CASING, routeLine, svgIcon } from "@/components/leafletLayers";
+  import { el, KeyedLayers, RAIL_TIES, ROUTE_CASING, routeLine, svgIcon } from "@/components/leafletLayers";
   import { walkRoute, walkRouteNow } from "@/lib/client/api";
+  import { CITY } from "@/lib/client/city";
   import { displayStopName } from "@/lib/client/format";
-  import { legPoints } from "@/lib/client/journey";
+  import { legCity, legPoints } from "@/lib/client/journey";
   import { makeJourneyLineIcon, makeJourneyPinIcon } from "@/lib/client/leafletIcons";
   import { prefersReducedMotion } from "@/lib/client/motion";
   import { pointAt, preparePolyline } from "@/lib/shared/polyline";
@@ -51,7 +52,7 @@
       : { paddingTopLeft: [24, 80], paddingBottomRight: [24, Math.round(window.innerHeight * 0.35)] };
 
     const reduce = prefersReducedMotion();
-    map.getContainer().classList.add("map-moving");
+    if (!reduce) map.getContainer().classList.add("map-moving");
     if (allPoints.length === 1) {
       map.setView(allPoints[0], 15, { animate: !reduce, duration: reduce ? 0 : 0.9 });
       return;
@@ -61,7 +62,11 @@
 
   // svelte-ignore state_referenced_locally
   const layers = new KeyedLayers(map);
-  onDestroy(() => layers.clear());
+  let alive = true;
+  onDestroy(() => {
+    alive = false;
+    layers.clear();
+  });
 
   const line = (key: string, pts: LatLng[], style: L.PolylineOptions) =>
     layers.put(
@@ -109,7 +114,9 @@
       ],
       { duration, delay, easing: EASE_OUT, fill: "backwards" },
     );
-    a.onfinish = () => e.removeAttribute("pathLength");
+    const clear = () => e.removeAttribute("pathLength");
+    a.onfinish = clear;
+    a.oncancel = clear;
   }
   function arrive(e: Element | undefined, delay: number, pop: boolean): void {
     if (!e) return;
@@ -143,15 +150,22 @@
     const endStop = lastLeg?.stops?.[lastLeg.stops.length - 1];
 
     // Route polylines per leg
+    const lineStack: L.Polyline[] = [];
     journey.legs.forEach((legItem, lIdx) => {
       const isLegSelected = selectedIdx === null || selectedIdx === lIdx;
       const color = legItem.lineColor;
       const pts = legPoints(legItem);
       if (pts.length < 2) return;
       const slot = slots[lIdx];
+      const isRail = CITY[legCity(legItem.leg)].rail === true;
       // a selected leg at an opened trip's weights, well over the other routes of the search (JourneyAltLayer)
       const casing = line(`journey-leg-${lIdx}-casing`, pts, isLegSelected ? ROUTE_CASING : { ...ROUTE_CASING, weight: 6, opacity: 0.35 });
       const route = line(`journey-leg-${lIdx}`, pts, isLegSelected ? routeLine(color) : { ...routeLine(color), weight: 3.5, opacity: 0.4 });
+      const ties = isRail
+        ? line(`journey-leg-${lIdx}-ties`, pts, isLegSelected ? RAIL_TIES : { ...RAIL_TIES, opacity: 0.35 })
+        : null;
+      if (ties) lineStack.push(ties);
+      lineStack.push(route, casing);
       if (enter) {
         sweep(casing, slot.at, slot.ms);
         sweep(route, slot.at, slot.ms);
@@ -173,7 +187,7 @@
     journey.legs.slice(1).forEach(({ leg }, i) => {
       const from = journey.legs[i].leg.stops?.at(-1);
       const to = leg.stops?.[0];
-      if (!leg.walkMins || !from?.lat || !from.lon || !to?.lat || !to.lon) return;
+      if (!leg.walkMins || from?.lat == null || from.lon == null || to?.lat == null || to.lon == null) return;
       const on = selectedIdx === null || selectedIdx === i || selectedIdx === i + 1;
       const a: LatLng = [from.lat, from.lon];
       const b: LatLng = [to.lat, to.lon];
@@ -181,17 +195,21 @@
       if (!pts) {
         pts = [a, b];
         void walkRoute(a, b).then((path) => {
-          if (path) walksLanded++;
+          if (alive && path) walksLanded++;
         });
       }
       // same dash period as the dots, so each dot gets a rim in the map's contrast colour
       const rim = line(`journey-walk-${i}-casing`, pts, { color: "#0d1013", className: "route-casing", weight: 8, opacity: on ? 0.85 : 0.35, dashArray: "1 10", lineCap: "round" });
       const dots = line(`journey-walk-${i}`, pts, { color: "#e8eaed", className: "route-walk", weight: 5, opacity: on ? 0.95 : 0.4, dashArray: "1 10", lineCap: "round" });
+      lineStack.push(dots, rim);
       if (enter) {
         arrive(rim.getElement(), slots[i + 1].at, false);
         arrive(dots.getElement(), slots[i + 1].at, false);
       }
     });
+
+    // Keep route/walk polylines beneath intermediate stop circles even when newly routed legs replace older ones
+    for (const p of lineStack) p.bringToBack();
 
     // Intermediate stops across legs
     journey.legs.forEach((legItem, lIdx) => {
@@ -200,7 +218,7 @@
       const stops = legItem.leg.stops ?? [];
       const slot = slots[lIdx];
       stops.slice(1, -1).forEach((st, sIdx) => {
-        if (!st.lat || !st.lon) return;
+        if (st.lat == null || st.lon == null) return;
         const stop = dot(
           `journey-stop-${lIdx}-${sIdx}-${st.stopId}`,
           [st.lat, st.lon],
@@ -208,9 +226,10 @@
           {
             color,
             weight: 1.5,
-            fillOpacity: isLegSelected ? 0.9 : 0.4,
-            fillColor: "#ffffff",
-            opacity: isLegSelected ? 0.9 : 0.4,
+            className: "route-stop",
+            fillOpacity: isLegSelected ? 0.95 : 0.4,
+            fillColor: "#0d1013",
+            opacity: isLegSelected ? 0.95 : 0.4,
           },
           () =>
             el(
@@ -230,7 +249,7 @@
     journey.legs.slice(0, -1).forEach((legItem, lIdx) => {
       const nextLeg = journey.legs[lIdx + 1]?.leg;
       const transStop = legItem.leg.stops?.[legItem.leg.stops.length - 1];
-      if (!transStop || !transStop.lat || !transStop.lon) return;
+      if (!transStop || transStop.lat == null || transStop.lon == null) return;
 
       const waitMins = nextLeg
         ? Math.max(1, Math.round((nextLeg.departureSecs - legItem.leg.arrivalSecs) / 60))
@@ -270,7 +289,7 @@
     });
 
     // Origin start marker
-    if (startStop && startStop.lat && startStop.lon) {
+    if (startStop && startStop.lat != null && startStop.lon != null) {
       const start = pin("journey-start", [startStop.lat, startStop.lon], makeJourneyPinIcon("start", undefined, journey.legs[0]?.lineColor), 300, () =>
         el(
           "div",
@@ -290,7 +309,7 @@
     }
 
     // Destination end marker
-    if (endStop && endStop.lat && endStop.lon) {
+    if (endStop && endStop.lat != null && endStop.lon != null) {
       const finish = pin("journey-end", [endStop.lat, endStop.lon], makeJourneyPinIcon("end", undefined, journey.legs.at(-1)?.lineColor), 300, () =>
         el(
           "div",

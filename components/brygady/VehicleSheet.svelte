@@ -45,6 +45,17 @@
   function brigadeOf(c: { lineName: string; brigade?: string }): string | null {
     return c.brigade ? `${c.lineName}/${c.brigade}` : null;
   }
+
+  /** Reject javascript: or non-HTTP(S) URLs on external source links. */
+  function safeHttpUrl(raw: string | undefined): string | null {
+    if (!raw) return null;
+    try {
+      const u = new URL(raw);
+      return u.protocol === "https:" || u.protocol === "http:" ? u.href : null;
+    } catch {
+      return null;
+    }
+  }
 </script>
 
 <script lang="ts">
@@ -52,13 +63,24 @@
 
   import { useNow } from "@/components/hooks.svelte";
   import Icon from "@/components/Icon.svelte";
-  import { ArrowRightIcon, XIcon } from "@/components/icon-paths";
+  import {
+    ArrowRightIcon,
+    BellIcon,
+    CaretDownIcon,
+    CaretLeftIcon,
+    CaretRightIcon,
+    InfoIcon,
+    MapTrifoldIcon,
+    WarningCircleIcon,
+    XIcon,
+  } from "@/components/icon-paths";
   import KsLogo from "@/components/ui/KsLogo.svelte";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import ShareLink from "@/components/ui/ShareLink.svelte";
   import { cityOfSide, isNotFound, type FleetCity, type FleetSummaryItem } from "@/lib/client/fleet";
   import { fleetWatches, forgetFleetWatch, setFleetWatch } from "@/lib/client/alerts";
   import { useVehicleDetail, useVehicleHistory } from "@/lib/client/fleet.svelte";
+  import { prefersReducedMotion } from "@/lib/client/motion";
   import { trainLabel } from "@/lib/client/rail";
   import type { PredictedNextCourse, VehicleCourseRecord } from "@/lib/shared/fleet";
   import { agencyOfCompany, agencyStyle, lineAgency, sideAgency } from "@/lib/shared/cities";
@@ -91,8 +113,6 @@
   import DelayBadge from "./DelayBadge.svelte";
   import GanttLegend from "./GanttLegend.svelte";
   import { useEpochNow } from "./hooks.svelte";
-  import { ALERT, BELL, CHEVRON_DOWN, CHEVRON_LEFT, CHEVRON_RIGHT, INFO, MAP } from "./icons";
-  import Svg from "./Svg.svelte";
   import VehicleHistory from "./VehicleHistory.svelte";
 
   /** Modal sheet: bottom sheet on phones, centred dialog from md up. Without `city` it follows from the side number. */
@@ -127,10 +147,13 @@
   const hash = $derived(rail ? "" : "#");
   /** "KŚ 40124 Rawa" of a train's course, null for a bus */
   const trainOf = (c: { tripName?: string }) => (rail && c.tripName ? trainLabel(c.tripName) : null);
+  let cardTab = $state<CardTab>("dzis");
   // svelte-ignore state_referenced_locally
   const detail = useVehicleDetail(() => side, city);
+  const vehicle = $derived(detail.data?.vehicle);
+  // Defer history fetch until the user opens the Historia tab or the vehicle is actively running (for "Nietypowy przydział")
   // svelte-ignore state_referenced_locally
-  const history = useVehicleHistory(() => side, city);
+  const history = useVehicleHistory(() => (cardTab === "historia" || vehicle?.status === "active" ? side : null), city);
   let scroller: HTMLDivElement | undefined = $state();
 
   onMount(() => {
@@ -173,11 +196,12 @@
     };
   });
 
-  /* phone: pull the handle or the header down to close; a short slow pull springs back */
+  /* phone (< md): pull the handle or the header down to close; a short slow pull springs back */
   let pull = $state.raw<{ id: number; y: number; t: number } | null>(null);
   let pullY = $state(0);
   function onPullStart(e: PointerEvent) {
     if (pull || !e.isPrimary || e.pointerType === "mouse") return;
+    if (window.matchMedia("(min-width: 768px)").matches) return;
     if ((e.target as HTMLElement).closest("button,a")) return;
     pull = { id: e.pointerId, y: e.clientY, t: e.timeStamp };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -191,7 +215,6 @@
     else pullY = 0;
   }
 
-  const vehicle = $derived(detail.data?.vehicle);
   const notFound = $derived(isNotFound(detail.error));
   const rawModel = $derived(vehicle?.model ?? seed?.model);
   // MZK's stand-in for a vehicle outside its fleet table ("MZK Bielsko-Biała #262") is no model, as in the gallery (knownModels)
@@ -229,15 +252,14 @@
         : [],
   );
 
-  let cardTab = $state<CardTab>("dzis");
   async function showTab(key: CardTab) {
     cardTab = key;
     await tick();
     // the bar is sticky: a tab picked deep in another panel opens at its top, not at that panel's scroll offset
     const bar = document.getElementById(`${uid}-tab-${key}`);
-    const panel = document.getElementById(`${uid}-panel`);
-    if (!scroller || !bar || !panel) return;
-    const hidden = bar.getBoundingClientRect().bottom - panel.getBoundingClientRect().top;
+    const panelEl = document.getElementById(`${uid}-panel`);
+    if (!scroller || !bar || !panelEl) return;
+    const hidden = bar.getBoundingClientRect().bottom - panelEl.getBoundingClientRect().top;
     if (hidden > 0) scroller.scrollTop -= hidden;
   }
   function onCardTabsKey(e: KeyboardEvent) {
@@ -321,10 +343,23 @@
     return total >= UNUSUAL_MIN && onLine / total < UNUSUAL_SHARE ? { line, onLine, total, days: days.length } : null;
   });
 
+  /** Deduplicated today courses excluding the live course id (guards against race between current & completed). */
+  const pastCourses = $derived.by((): VehicleCourseRecord[] => {
+    if (!vehicle) return [];
+    const seen = new Set<string>(vehicle.currentCourse ? [vehicle.currentCourse.id] : []);
+    const out: VehicleCourseRecord[] = [];
+    for (const c of vehicle.todayCourses) {
+      if (seen.has(c.id)) continue;
+      seen.add(c.id);
+      out.push(c);
+    }
+    return out;
+  });
+
   const ganttCourses = $derived.by((): GanttCourse[] => {
     if (!vehicle) return [];
     const cur = vehicle.currentCourse;
-    const out: GanttCourse[] = vehicle.todayCourses.map((course) => ({ course, live: false }));
+    const out: GanttCourse[] = pastCourses.map((course) => ({ course, live: false }));
     if (cur) out.push({ course: cur, live: true, notStarted: cur.notStarted });
     return out;
   });
@@ -332,7 +367,7 @@
   const delayColumns = $derived.by((): DelayColumn[] => {
     if (!vehicle) return [];
     const cur = vehicle.currentCourse;
-    const measured: { c: VehicleCourseRecord; live: boolean }[] = vehicle.todayCourses
+    const measured: { c: VehicleCourseRecord; live: boolean }[] = pastCourses
       .filter((c) => c.status === "completed")
       .map((c) => ({ c, live: false }));
     if (cur && !cur.notStarted) measured.push({ c: cur, live: true });
@@ -350,7 +385,7 @@
 
   const roadLog = $derived.by((): { c: VehicleCourseRecord | FleetCurrentCourse; live: boolean }[] =>
     vehicle
-      ? [...(vehicle.currentCourse ? [{ c: vehicle.currentCourse, live: true }] : []), ...vehicle.todayCourses.map((c) => ({ c, live: false }))]
+      ? [...(vehicle.currentCourse ? [{ c: vehicle.currentCourse, live: true }] : []), ...pastCourses.map((c) => ({ c, live: false }))]
       : [],
   );
 
@@ -384,7 +419,12 @@
   // a course picked in the day chart may sit past LOG_HEAD
   function reveal(id: string) {
     open = { side, ids: new Set(expanded).add(id), all: true };
-    requestAnimationFrame(() => document.getElementById(`course-${id}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    requestAnimationFrame(() =>
+      document.getElementById(`${uid}-course-${id}`)?.scrollIntoView({
+        block: "nearest",
+        behavior: prefersReducedMotion() ? "auto" : "smooth",
+      }),
+    );
   }
 </script>
 
@@ -519,7 +559,7 @@
             }}
             class="{PILL} bg-brand text-on-brand hover:bg-brand-hi"
           >
-            <Svg icon={MAP} size={15} />
+            <Icon icon={MapTrifoldIcon} size={15} />
             Pokaż na mapie
           </a>
         </div>
@@ -550,7 +590,7 @@
           aria-pressed={on}
           class="{PILL} {on ? 'bg-primary-dim text-primary' : 'bg-surface-3 text-text hover:bg-tint/12'}"
         >
-          <Svg icon={BELL} size={15} />
+          <Icon icon={BellIcon} size={15} />
           {on ? "Powiadomię, gdy wyjedzie" : "Powiadom, gdy wyjedzie"}
         </button>
         {#if v.lastSeenAt > 0 && hasCoords && loc}
@@ -558,7 +598,7 @@
             href={mapHref(city, loc.lat, loc.lon)}
             class="{PILL} bg-surface-3 text-text hover:bg-tint/12"
           >
-            <Svg icon={MAP} size={15} />
+            <Icon icon={MapTrifoldIcon} size={15} />
             Ostatnia pozycja na mapie
           </a>
         {/if}
@@ -633,7 +673,7 @@
   {@const extra = [train, brigade ? `brygada ${brigade}` : null, km !== null && km > 0 ? fmtKm(km) : null].filter(Boolean).join(", ")}
   {@const expandable = (c.stops?.length ?? 0) > 0 || (cancelled && Boolean(c.cancelledReason))}
   <!-- a past GZM course keeps no stop list: such a row has nothing to expand -->
-  <li id="course-{c.id}" class="scroll-mt-16">
+  <li id="{uid}-course-{c.id}" class="scroll-mt-16">
     {#snippet head()}
       <!-- a phone has no room for a time column: the time leads the second line there -->
       <span class="hidden w-[5.5rem] shrink-0 text-[12.5px] text-text-mute tabular-nums sm:block">
@@ -661,7 +701,7 @@
         </span>
       {/if}
       {#if expandable}
-        <Svg icon={CHEVRON_DOWN} size={16} class="shrink-0 text-text-faint transition-transform {open ? 'rotate-180' : ''}" />
+        <Icon icon={CaretDownIcon} size={16} class="shrink-0 text-text-faint transition-transform {open ? 'rotate-180' : ''}" />
       {/if}
     {/snippet}
     {#if !expandable}
@@ -678,7 +718,7 @@
         {#if open}
           {#if cancelled && c.cancelledReason}
             <p class="mb-2 flex gap-2 rounded-lg bg-danger/10 px-3 py-2 text-[12.5px] leading-snug text-text">
-              <Svg icon={ALERT} size={14} class="mt-0.5 shrink-0 text-danger" />
+              <Icon icon={WarningCircleIcon} size={14} class="mt-0.5 shrink-0 text-danger" />
               {c.cancelledReason}
             </p>
           {/if}
@@ -807,7 +847,7 @@
           <p class="text-[13px] text-text-mute">Dziś ten pojazd jeszcze nie kursował.</p>
         {/if}
         <p class="mt-3 flex gap-2 text-[12px] leading-snug text-text-faint">
-          <Svg icon={INFO} size={14} class="mt-px shrink-0" />
+          <Icon icon={InfoIcon} size={14} class="mt-px shrink-0" />
           {rail
             ? `Numery pociągów i następny kurs pochodzą ${brand.distSource}.`
             : v.operator === "GZM"
@@ -863,6 +903,7 @@
       {/key}
     {:else}
       {@const t = v.tech}
+      {@const pageHref = safeHttpUrl(t?.page)}
       <Block title="Dane techniczne">
         {#if rail}
           <!-- the series' data from the server's lib/rail-models.json (unimaps-backend): no per-unit year, length class or equipment -->
@@ -927,18 +968,18 @@
             {@render techRow("Układ drzwi", t?.doors)}
           </dl>
         {/if}
-        {#if rail && t}
+        {#if rail && t && pageHref}
           <p class="mt-3 text-[12px] text-text-faint">
-            Dane: <a href={t.page} target="_blank" rel="noopener" class="font-medium text-primary hover:underline">{sourceName(t.page)}</a>
+            Dane: <a href={pageHref} target="_blank" rel="noopener noreferrer" class="font-medium text-primary hover:underline">{sourceName(t.page)}</a>
           </p>
-        {:else if t?.page.startsWith(MYTABOR_PAGE)}
+        {:else if t?.page.startsWith(MYTABOR_PAGE) && pageHref}
           <p class="mt-3 text-[12px] text-text-faint">
-            Dane: <a href={t.page} target="_blank" rel="noopener" class="font-medium text-primary hover:underline">mytabor.pl</a>
+            Dane: <a href={pageHref} target="_blank" rel="noopener noreferrer" class="font-medium text-primary hover:underline">mytabor.pl</a>
           </p>
-        {:else if t}
+        {:else if t && pageHref}
           <p class="mt-3 text-[12px] text-text-faint">
             Źródło danych technicznych:
-            <a href={t.page} target="_blank" rel="noopener" class="font-medium text-primary hover:underline">phototrans.eu</a>
+            <a href={pageHref} target="_blank" rel="noopener noreferrer" class="font-medium text-primary hover:underline">phototrans.eu</a>
           </p>
         {/if}
       </Block>
@@ -960,8 +1001,7 @@
   >
     <div
       role="presentation"
-      class="shrink-0 select-none"
-      style:touch-action="none"
+      class="shrink-0 select-none touch-none md:touch-auto"
       onpointerdown={onPullStart}
       onpointermove={(e) => pull?.id === e.pointerId && (pullY = Math.max(0, e.clientY - pull.y))}
       onpointerup={onPullEnd}
@@ -993,7 +1033,7 @@
             aria-label="Poprzedni pojazd na liście"
             class="grid h-11 w-9 shrink-0 place-items-center rounded-full text-text-mute transition-colors hover:bg-tint/8 hover:text-text disabled:opacity-35 disabled:hover:bg-transparent"
           >
-            <Svg icon={CHEVRON_LEFT} size={18} />
+            <Icon icon={CaretLeftIcon} size={18} />
           </button>
           <button
             type="button"
@@ -1002,7 +1042,7 @@
             aria-label="Następny pojazd na liście"
             class="grid h-11 w-9 shrink-0 place-items-center rounded-full text-text-mute transition-colors hover:bg-tint/8 hover:text-text disabled:opacity-35 disabled:hover:bg-transparent"
           >
-            <Svg icon={CHEVRON_RIGHT} size={18} />
+            <Icon icon={CaretRightIcon} size={18} />
           </button>
         {/if}
         <button
@@ -1050,7 +1090,7 @@
         <div class="flex flex-col gap-3.5 px-4 pt-4">
           {#if vehicle && detail.error && !notFound}
             <p class="flex items-center gap-2 rounded-xl bg-surface px-3 py-2 text-[12.5px] text-late">
-              <Svg icon={ALERT} size={14} />
+              <Icon icon={WarningCircleIcon} size={14} />
               Nie udało się odświeżyć, pokazujemy ostatnie dane.
             </p>
           {/if}

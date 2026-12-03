@@ -3,7 +3,7 @@
   import { onDestroy, untrack } from "svelte";
 
   import { el, KeyedLayers, RAIL_TIES, ROUTE_CASING, routeLine, routeStation, routeStop } from "@/components/leafletLayers";
-  import { getTrafficSpeed } from "@/lib/client/api";
+  import { getTrafficSpeed, isTrafficOff } from "@/lib/client/api";
   import { CITY, cityOfId } from "@/lib/client/city";
   import { lineAgency } from "@/lib/shared/cities";
   import { displayStopName, formatPlatform, isBusStation, isMzk, operatorColor, transitMode, withoutRequestTail } from "@/lib/client/format";
@@ -45,14 +45,13 @@
    * the opening snapshot; keyed by trip generation (not execId) so closing and
    * reopening the same exec starts clean instead of resurrecting an old fix */
   const gen = $derived(trip?.gen ?? -1);
-  let lastLiveHeld: { gen: number; veh: Vehicle } | null = null;
-  const lastLive = $derived.by((): Vehicle | null => {
-    if (liveVehicle) {
-      lastLiveHeld = { gen, veh: liveVehicle };
-      return liveVehicle;
-    }
-    return lastLiveHeld && lastLiveHeld.gen === gen ? lastLiveHeld.veh : null;
+  let lastLiveHeld = $state.raw<{ gen: number; veh: Vehicle } | null>(null);
+  $effect(() => {
+    if (liveVehicle) lastLiveHeld = { gen, veh: liveVehicle };
   });
+  const lastLive = $derived<Vehicle | null>(
+    liveVehicle ?? (lastLiveHeld && lastLiveHeld.gen === gen ? lastLiveHeld.veh : null),
+  );
 
   const tripOp = $derived(trip?.operator ?? lastLive?.operator ?? vehMeta?.operator);
   const isMzkTrip = $derived(isMzk(tripOp, trip?.line));
@@ -199,25 +198,39 @@
   $effect(() => {
     const anim = animator;
     const id = trackId;
-    if (!anim || id === null || sched || (mode !== "bus" && mode !== "trolleybus") || !smoothMotion.current) return;
+    if (!anim || id === null || sched || (mode !== "bus" && mode !== "trolleybus") || !smoothMotion.current || isTrafficOff()) return;
     const ctl = new AbortController();
     let last: { lat: number; lon: number; at: number } | null = null;
     let busy = false;
+    let timer: ReturnType<typeof setInterval> | null = null;
     const tick = async () => {
+      if (isTrafficOff()) {
+        if (timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+        return;
+      }
       const p = anim.displayed(id);
       const now = performance.now();
       if (busy || !p || document.hidden) return;
       if (last && now - last.at < 120_000 && segMeters(last.lat, last.lon, p.lat, p.lon) < 500) return;
       busy = true;
-      last = { lat: p.lat, lon: p.lon, at: now };
       const speed = await getTrafficSpeed(p.lat, p.lon, ctl.signal);
       busy = false;
-      if (!ctl.signal.aborted) anim.store.setTraffic(id, speed, performance.now());
+      if (isTrafficOff() && timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+      if (!ctl.signal.aborted) {
+        if (speed !== null) last = { lat: p.lat, lon: p.lon, at: now };
+        anim.store.setTraffic(id, speed, performance.now());
+      }
     };
     void tick();
-    const timer = setInterval(tick, 10_000);
+    timer = setInterval(tick, 10_000);
     return () => {
-      clearInterval(timer);
+      if (timer) clearInterval(timer);
       ctl.abort();
     };
   });
@@ -244,7 +257,7 @@
       // the CSS reduced-motion reset can't reach Leaflet's JS-driven pan: gate it here
       const reduce = prefersReducedMotion();
       // a single point makes zero-size bounds: fitBounds would compute zoom Infinity
-      map.getContainer().classList.add("map-moving");
+      if (!reduce) map.getContainer().classList.add("map-moving");
       if (pts.length === 1) {
         map.setView(pts[0], 16, { animate: !reduce, duration: reduce ? 0 : 0.9 });
         return;
@@ -255,19 +268,23 @@
 
   // svelte-ignore state_referenced_locally
   const layers = new KeyedLayers(map);
-  onDestroy(() => layers.clear());
-
+  onDestroy(() => {
+    if (declutterRaf) cancelAnimationFrame(declutterRaf);
+    layers.clear();
+  });
 
   /** below this zoom only the selected stop and the termini are named: a whole route's names would bury the basemap */
   const ALL_NAMES_ZOOM = 13;
   /** names in placement priority: 0 the selected stop, 1 the termini, 2 the rest in route order */
   let labels: { rank: number; label: L.Tooltip }[] = [];
-  /** Greedy decluttering: a name that would overlap one already shown is hidden. Pixel distances change only with the
-   *  zoom, so it runs per drawn trip and on zoomend; all reads before all writes, one forced layout per pass. */
+  let declutterRaf = 0;
+  /** Greedy decluttering: a name that would overlap one already shown (or the tracked vehicle pill) is hidden.
+   *  Deferred to rAF with all reads before all writes, avoiding synchronous layout thrashing inside effects. */
   const declutter = () => {
     const few = map.getZoom() < ALL_NAMES_ZOOM;
+    const busRect = tracked?.marker.getElement()?.getBoundingClientRect() ?? null;
     const rects = labels.map(({ rank, label }) => (few && rank > 1 ? null : (label.getElement()?.getBoundingClientRect() ?? null)));
-    const shown: DOMRect[] = [];
+    const shown: DOMRect[] = busRect && busRect.width > 0 ? [busRect] : [];
     const covered = rects.map((r) => {
       if (!r) return true;
       const hit = shown.some((o) => r.left < o.right + 2 && o.left < r.right + 2 && r.top < o.bottom && o.top < r.bottom);
@@ -276,13 +293,21 @@
     });
     labels.forEach(({ label }, i) => label.getElement()?.classList.toggle("is-covered", covered[i]));
   };
+  const scheduleDeclutter = () => {
+    if (declutterRaf) return;
+    declutterRaf = requestAnimationFrame(() => {
+      declutterRaf = 0;
+      declutter();
+    });
+  };
   $effect(() => {
-    map.on("zoomend", declutter);
+    map.on("zoomend", scheduleDeclutter);
     return () => {
-      map.off("zoomend", declutter);
+      map.off("zoomend", scheduleDeclutter);
     };
   });
 
+  let lastRouteSig = "";
   /* the route and its stops; a re-run updates the drawn layers in place (no rebuild, z-order kept) */
   $effect(() => {
     const color = lineColor;
@@ -290,35 +315,49 @@
     map.getPane(LABEL_PANE)?.style.setProperty("--route-c", color);
     const pts = routed;
     if (pts && pts.length >= 2) {
+      const routeSig = `${pts.length}:${pts[0][0]},${pts[0][1]}:${pts[pts.length - 1][0]},${pts[pts.length - 1][1]}:${color}:${rail}`;
+      const changed = routeSig !== lastRouteSig;
+      lastRouteSig = routeSig;
       const casing = layers.put(
         "casing",
         () => L.polyline(pts, ROUTE_CASING),
-        (l) => l.setLatLngs(pts),
+        (l) => {
+          if (changed) l.setLatLngs(pts);
+        },
       );
       const line = routeLine(color);
       const route = layers.put(
         "route",
         () => L.polyline(pts, line),
-        (l) => l.setLatLngs(pts).setStyle(line),
+        (l) => {
+          if (changed) l.setLatLngs(pts).setStyle(line);
+        },
       );
       const ties = rail
         ? layers.put(
             "ties",
             () => L.polyline(pts, RAIL_TIES),
-            (l) => l.setLatLngs(pts),
+            (l) => {
+              if (changed) l.setLatLngs(pts);
+            },
           )
         : null;
       // the route usually arrives after the stops: a new layer lands on top and would bury their circles
-      ties?.bringToBack();
-      route.bringToBack();
-      casing.bringToBack();
+      if (changed) {
+        ties?.bringToBack();
+        route.bringToBack();
+        casing.bringToBack();
+      }
+    } else {
+      lastRouteSig = "";
     }
     const stops = tripStops ?? [];
     const ranked: { rank: number; label: L.Tooltip }[] = [];
     stops.forEach(({ t, s, selected }, i) => {
       const center = stopAt[i];
+      // High-contrast selected stop ring: route-colored stroke around a bright amber core (readable on light & dark basemaps)
       const style: L.CircleMarkerOptions = selected
-        ? { ...routeStop("#ffd54a"), radius: 8 }
+        ? { ...routeStop(color), radius: 8, weight: 3.5, fillColor: "#facc15" }
         : rail
           ? routeStation(i === 0 || i === stops.length - 1)
           : routeStop(color);
@@ -355,6 +394,6 @@
     });
     layers.sweep();
     labels = ranked.sort((a, b) => a.rank - b.rank);
-    declutter();
+    scheduleDeclutter();
   });
 </script>

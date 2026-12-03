@@ -2,7 +2,7 @@
   import type { Snippet } from "svelte";
 
   import Icon from "@/components/Icon.svelte";
-  import { ArrowRightIcon } from "@/components/icon-paths";
+  import { ArrowRightIcon, CaretDownIcon } from "@/components/icon-paths";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import { isNotFound, type FleetCity } from "@/lib/client/fleet";
   import { useVehicleHistory } from "@/lib/client/fleet.svelte";
@@ -13,8 +13,6 @@
   import Block from "./Block.svelte";
   import { clockFromSecs, fmtDay, fmtDelayMin, fmtKm, isRailFleet, MORE_BUTTON, pluralPl, SERIES_FILL } from "./common";
   import DelayBadge from "./DelayBadge.svelte";
-  import { CHEVRON_DOWN } from "./icons";
-  import Svg from "./Svg.svelte";
 
   /** "Dzień po dniu" lists this many days, the newest, until asked for the rest: MZK keeps 28 */
   const DAYS_HEAD = 7;
@@ -89,7 +87,11 @@
 
 {#if days.length > 0}
   <dl class="grid grid-cols-2 gap-2">
-    {@render tile("Dni z kursami", String(days.length), `od ${shortDay(days[days.length - 1].date)} do ${shortDay(days[0].date)}`)}
+    {@render tile(
+      "Dni z kursami",
+      String(days.length),
+      days.length === 1 ? fmtDay(days[0].date) : `od ${shortDay(days[days.length - 1].date)} do ${shortDay(days[0].date)}`,
+    )}
     {@render tile("Kursy", String(courses), `na ${lineCounts.length} ${lineCounts.length === 1 ? "linii" : "liniach"}`)}
   </dl>
 
@@ -144,7 +146,7 @@
             <span class="w-[4.75rem] shrink-0 text-[12.5px] font-medium text-text sm:w-[5.5rem]">{fmtDay(d.date)}</span>
             <span class="min-w-0 flex-1">
               <span class="block truncate text-[13px] text-text">
-                {pluralPl(s.lines.length, "linia", "linie", "linii")} {s.lines.join(", ")}
+                {s.lines.length === 1 ? "linia" : "linie"} {s.lines.join(", ")}
               </span>
               <span class="block text-[11.5px] text-text-faint tabular-nums">
                 {[
@@ -161,7 +163,7 @@
                 {s.cancelled} {pluralPl(s.cancelled, "przerwany", "przerwane", "przerwanych")}
               </span>
             {/if}
-            <Svg icon={CHEVRON_DOWN} size={16} class="shrink-0 text-text-faint transition-transform {isOpen ? 'rotate-180' : ''}" />
+            <Icon icon={CaretDownIcon} size={16} class="shrink-0 text-text-faint transition-transform {isOpen ? 'rotate-180' : ''}" />
           </button>
           <ul id="{uid}-{d.date}" hidden={!isOpen} class="pb-2">
             {#if isOpen}

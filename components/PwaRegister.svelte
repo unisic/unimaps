@@ -30,6 +30,7 @@
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
 
     let reg: ServiceWorkerRegistration | null = null;
+    let disposed = false;
     let lastCheck = Date.now();
     const onVisibility = (): void => {
       // a standalone PWA rarely navigates, so the browser's built-in update
@@ -43,27 +44,32 @@
     };
     document.addEventListener("visibilitychange", onVisibility);
 
+    const onUpdateFound = (): void => {
+      const sw = reg?.installing;
+      if (!sw) return;
+      sw.addEventListener("statechange", () => {
+        // "installed" with an active controller = a new version is waiting;
+        // without a controller it's the very first install (nothing to swap)
+        if (!disposed && sw.state === "installed" && navigator.serviceWorker.controller) waiting = reg?.waiting ?? null;
+      });
+    };
+
     navigator.serviceWorker
       .register(`/sw.js?v=${__BUILD_ID__}`)
       .then((r) => {
+        if (disposed) return;
         reg = r;
         // an update downloaded on a previous visit is already waiting
         if (r.waiting && navigator.serviceWorker.controller) waiting = r.waiting;
-        r.addEventListener("updatefound", () => {
-          const sw = r.installing;
-          if (!sw) return;
-          sw.addEventListener("statechange", () => {
-            // "installed" with an active controller = a new version is waiting;
-            // without a controller it's the very first install (nothing to swap)
-            if (sw.state === "installed" && navigator.serviceWorker.controller) waiting = r.waiting;
-          });
-        });
+        r.addEventListener("updatefound", onUpdateFound);
       })
       .catch(() => {
         /* unsupported / blocked: the app works fine without it */
       });
 
     return () => {
+      disposed = true;
+      reg?.removeEventListener("updatefound", onUpdateFound);
       navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
       document.removeEventListener("visibilitychange", onVisibility);
     };

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { alertAction, alertUntil, fleetWatches, forgetFleetWatch, tripAlertKey, type Alert } from "../lib/client/alerts";
+import { alertAction, alertUntil, fleetWatches, forgetFleetWatch, newsPushOn, setNewsPush, tripAlertKey, type Alert } from "../lib/client/alerts";
 import type { DepartureRow } from "../lib/client/types";
 
 const NOW = 1_800_000_000;
@@ -85,6 +85,44 @@ describe("fleet watches", () => {
       assert.deepEqual([...fleetWatches("gzm")].sort(), ["123", "3_12"]);
     } finally {
       Reflect.deleteProperty(globalThis, "window");
+    }
+  });
+});
+
+describe("setNewsPush silentReannounce", () => {
+  it("preserves kb:newsPush when a silent re-announce gets a transient HTTP 500", async (t) => {
+    const store = new Map<string, string>([["kb:newsPush", "1"]]);
+    const fakeSub = { toJSON: () => ({ endpoint: "https://push.test/1" }) };
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: {
+        localStorage: {
+          getItem: (k: string) => store.get(k) ?? null,
+          setItem: (k: string, v: string) => void store.set(k, v),
+        },
+        PushManager: function PushManager() {},
+      },
+    });
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: {
+        serviceWorker: {
+          ready: Promise.resolve({
+            pushManager: { getSubscription: async () => fakeSub },
+          }),
+        },
+      },
+    });
+    t.mock.method(globalThis, "fetch", async () => new Response("err", { status: 503 }));
+    try {
+      const ok = await setNewsPush("bb", true, { silentReannounce: true });
+      assert.equal(ok, false);
+      assert.equal(newsPushOn("bb"), true, "transient 5xx during silent re-announce must not wipe user preference");
+    } finally {
+      Reflect.deleteProperty(globalThis, "window");
+      if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
+      else Reflect.deleteProperty(globalThis, "navigator");
     }
   });
 });
