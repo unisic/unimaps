@@ -1976,7 +1976,7 @@
     {/await}
   {/if}
 
-  <!-- one sheet shown at a time: city chooser over announcements over trip over journey over stop over nearby or
+  <!-- one sheet shown at a time: announcements over trip over journey over stop over nearby or
        line; closing the top one returns to whichever sheet was underneath. A covered trip or journey stays mounted
        (its alarm, wake lock and announcer live on), hidden and inert; a covered stop, nearby or line unmounts -->
   {#if journey}

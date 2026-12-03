@@ -176,28 +176,45 @@ export function cityOfId(id: string | number | null | undefined): City {
   return zbCityOf(id) ?? "bb";
 }
 
+/** A registry city that is no page and no rail network: the server still serves it, the frontend never shows it. */
+const isHidden = (v: unknown): boolean => isCity(v) && !PAGE_CITIES.includes(v) && !CITY[v].rail;
+
+/** Whether a URL names a hidden city, by ?city= or a stop/exec/trip id prefix: its link must not reach the map. */
+export function namesHiddenCity(search: string): boolean {
+  const p = new URLSearchParams(search);
+  return isHidden(p.get("city")) || ["stop", "exec", "trip"].some((k) => isHidden(cityOfId(p.get(k))));
+}
+
+/** The search without a hidden city's link (its city and every app param), other params kept; unchanged otherwise. */
+export function dropHiddenLink(search: string): string {
+  if (!namesHiddenCity(search)) return search;
+  const p = new URLSearchParams(search);
+  for (const k of ["city", ...APP_PARAMS]) p.delete(k);
+  const rest = p.toString();
+  return rest ? `?${rest}` : "";
+}
+
 /**
  * Which city a page load shows. The URL decides first: ?city=<slug> or a prefixed stop/exec/trip id names
  * that city, any other app param (an old BB deep link) means BB. Without either, the stored choice; null
  * when there is none (show the picker). A rail network (?city=ks, a ks: id, a stored "ks") is no page: it
  * is drawn over every map, so it opens on the stored city, else GZM (the network centres on Katowice).
- * A hidden city (in the registry, not in PAGE_CITIES) opens the stored page city, else the picker: never BB.
+ * A URL naming a hidden city (namesHiddenCity) opens the stored page city, else the picker, never BB, whatever else
+ * it names: MapShell drops its link (dropHiddenLink), so neither a page city nor a rail id of it is opened.
  */
 export function resolveCity(search: string, stored: string | null): City | null {
+  if (namesHiddenCity(search)) return isPageCity(stored) ? stored : null;
   const p = new URLSearchParams(search);
   const c = p.get("city");
   if (isPageCity(c)) return c;
-  let rail = isCity(c) && !!CITY[c].rail;
-  let hidden = isCity(c) && !rail;
+  let rail = isCity(c);
   for (const k of ["stop", "exec", "trip"]) {
     const id = cityOfId(p.get(k));
     if (id === "bb") continue;
-    if (PAGE_CITIES.includes(id)) return id;
-    if (CITY[id].rail) rail = true;
-    else hidden = true;
+    if (!CITY[id].rail) return id;
+    rail = true;
   }
   if (rail) return isPageCity(stored) ? stored : "gzm";
-  if (hidden) return isPageCity(stored) ? stored : null;
   if (APP_PARAMS.some((k) => p.has(k))) return "bb";
   // a stored "ks" (saved while it was a page) is no page city: GZM, but only after a BB deep link had its say;
   // a stored hidden city shows the picker, whose choice overwrites it
