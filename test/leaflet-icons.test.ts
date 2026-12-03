@@ -30,22 +30,6 @@ describe("Leaflet icon XSS hardening & rendering", () => {
     assert.ok(!railHtml.includes("<img"), "rail avoids raster img element");
   });
 
-  it("escapes stop directions, pole number, and title attributes in makeStopIcon", () => {
-    const icon = icons.makeStopIcon(
-      [Number.NaN, 1e-8, 45],
-      false,
-      "KB",
-      `1"><svg onload=alert(1)>`,
-      false,
-    );
-    const html = String(icon.options.html ?? "");
-    assert.ok(!html.includes("<svg onload="), "pole tag injection escaped");
-    assert.ok(!html.includes("NaN"), "NaN bearing skipped");
-    assert.ok(!html.includes("e-"), "tiny bearing does not emit scientific notation");
-    assert.ok(html.includes("rotate(0.0deg)"), "tiny bearing snaps to 0.0deg");
-    assert.ok(html.includes("rotate(45.0deg)"), "valid bearing kept");
-  });
-
   it("escapes color and label text in makeJourneyLineIcon and makeJourneyPinIcon", () => {
     const linePin = icons.makeJourneyLineIcon(`<b>120</b>`, `" style="background:url(x)`);
     const lineHtml = String(linePin.options.html ?? "");

@@ -50,8 +50,6 @@ const PH_PERSON_WALK_BOLD =
 const PH_ARROWS_LEFT_RIGHT_BOLD =
   "M216.49,184.49l-32,32a12,12,0,0,1-17-17L179,188H48a12,12,0,0,1,0-24H179l-11.52-11.51a12,12,0,0,1,17-17l32,32A12,12,0,0,1,216.49,184.49Zm-145-64a12,12,0,0,1,17-17L77,92H208a12,12,0,0,0,0-24H77L88.49,56.49a12,12,0,0,0-17-17l-32,32a12,12,0,0,0,0,17Z";
 
-
-const BUS_SVG = `<svg viewBox="0 0 256 256" aria-hidden="true"><path d="${PH_BUS_FILL}"/></svg>`;
 /* Phosphor has no trolleybus: its bus, scaled down, under two trolley poles */
 const MODE_SVG: Record<TransitMode, string> = {
   bus: `<svg class="veh-mode" viewBox="0 0 256 256" aria-hidden="true"><path d="${PH_BUS_FILL}"/></svg>`,
@@ -136,69 +134,6 @@ function stopOpClass(operator?: "KB" | "MZK" | "GZM" | "BOTH"): string {
   if (operator === "BOTH") return " is-both";
   if (operator === "MZK") return " is-mzk";
   return operator === "GZM" ? " is-gzm" : " is-kb";
-}
-
-/** Direction caret, cropped to the glyph so it sits flush against the stop disc. */
-const STOP_ARROW_SVG = `<svg class="stop-arrow-svg" viewBox="32 60 192 116" aria-hidden="true"><path d="${PH_CARET_UP_FILL}"/></svg>`;
-
-/** A railway station: the app's own mark (public/rail-station.svg), never an operator's logo. */
-const RAIL_STATION_HTML = `<div class="stop-mk is-rail" title="Stacja kolejowa"><img class="stop-mk-rail" src="/rail-station.svg" alt="" draggable="false"/></div>`;
-
-/**
- * Bus-stop marker, legible on both the light and the dark base map.
- * - Regular stops: an operator-coloured disc with a bus glyph and one caret
- *   per road direction, rotated about the disc centre.
- * - Bus stations (D.A.): a larger rounded square, no carets (multi-directional hub).
- * - A railway station: the bus station's sign a size up, in the map's ink with a side-view train, whatever the page.
- * - A zbiorkom pole carries its post number over the marker.
- */
-export function makeStopIcon(
-  dirs: number[] = [],
-  isStation = false,
-  operator?: "KB" | "MZK" | "GZM" | "BOTH",
-  /** the pole's post number ("02"), drawn over the marker */
-  pole = "",
-  rail = false,
-  /** a merged city's operator (the wire's `agency`): the marker takes its colour */
-  agency?: string,
-): L.DivIcon {
-  if (rail) return L.divIcon({ className: "stop-mk-icon", html: RAIL_STATION_HTML, iconSize: [34, 34], iconAnchor: [17, 17] });
-  const opClass = stopOpClass(operator);
-  const ag = operator === "GZM" ? agencyStyle(getPageCity(), agency) : null;
-  // every part of the marker drawn in var(--color-gzm) follows
-  const agStyle = ag ? ` style="--color-gzm:${escapeHtml(ag.color)}"` : "";
-  const poleTag = pole ? `<span class="stop-mk-pole">${escapeHtml(pole)}</span>` : "";
-  const stnTitle =
-    operator === "BOTH"
-      ? "Komunikacja Beskidzka / MZK"
-      : operator === "MZK"
-        ? "MZK Bielsko-Biała"
-        : operator === "GZM"
-          ? (ag?.name ?? CITY[getPageCity()].name)
-          : "Dworzec Autobusowy";
-  if (isStation) {
-    return L.divIcon({
-      className: `stop-mk-icon${opClass}`,
-      html: `<div class="stop-mk is-station${opClass}"${agStyle}><span class="stop-mk-sign stop-mk-station" title="${escapeHtml(stnTitle)}">${BUS_SVG}</span>${poleTag}</div>`,
-      iconSize: [34, 34],
-      iconAnchor: [17, 17],
-    });
-  }
-
-  const arrows = dirs
-    .filter((d) => typeof d === "number" && Number.isFinite(d))
-    .map(
-      (d) =>
-        `<span class="stop-dir" style="transform:rotate(${safeDeg(d)}deg)"><span class="stop-dir-ptr">${STOP_ARROW_SVG}</span></span>`,
-    )
-    .join("");
-
-  return L.divIcon({
-    className: `stop-mk-icon${opClass}`,
-    html: `<div class="stop-mk${opClass}"${agStyle}>${arrows}<span class="stop-mk-sign">${BUS_SVG}</span>${poleTag}</div>`,
-    iconSize: [34, 34],
-    iconAnchor: [17, 17],
-  });
 }
 
 /** `rail`: a railway station, pinged by a ring alone around its marker (a core would hide its train). */
