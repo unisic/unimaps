@@ -585,10 +585,17 @@
   /* beside the 159 px tabs a 390 px header leaves the chips 209 px: "Cały przystanek" or the three days fill them */
   const chipsOwnRow = $derived(lines.length > 1 && (tab !== "live" || poles > 1));
 
+  /* a keyboard switch moves the thumb instantly: the marker lives until the frame after the one that applied it
+     (a single rAF would run before that frame's style recalc and the thumb would still slide) */
+  let thumbInstant = $state(false);
+  let thumbRaf = 0;
   function onTabKeyDown(e: KeyboardEvent) {
     if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
       e.preventDefault();
       const next: Tab = e.key === "Home" ? "live" : e.key === "End" ? "tt" : tab === "live" ? "tt" : "live";
+      thumbInstant = true;
+      cancelAnimationFrame(thumbRaf);
+      thumbRaf = requestAnimationFrame(() => (thumbRaf = requestAnimationFrame(() => (thumbInstant = false))));
       tab = next;
       const root = (e.currentTarget as HTMLElement).parentElement;
       root?.querySelector<HTMLButtonElement>(`[data-tab="${next}"]`)?.focus();
@@ -770,7 +777,7 @@
   <button
     type="button"
     onclick={onOpen}
-    class="tap flex w-full min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
+    class="tap-row flex w-full min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
   >
     <!-- rail-board style: the status under the time, so the text column keeps the row's width -->
     <span class="flex w-[5.75rem] shrink-0 flex-col self-start tabular-nums">
@@ -843,7 +850,7 @@
   <button
     type="button"
     onclick={() => (veh ? onShowLive(veh.id, item.trip_id) : onShowStatic(item.trip_id, item.date))}
-    class="tap flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
+    class="tap-row flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
   >
     <LineBadge {line} operator={row.operator} city={stopCity} agency={row.agency} />
     <div class="min-w-0 flex-1">
@@ -932,10 +939,9 @@
         <!-- segmented tabs with sliding thumb; a tab's ::after fills the track's padding: a 40 px hit area -->
         <div class="relative grid shrink-0 grid-cols-2 rounded-full bg-tint/5 p-1" role="tablist" aria-label="Widok przystanku">
           <span
-            class="absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full bg-surface-3 transition-transform duration-300 {tab ===
-            'tt'
-              ? 'translate-x-full'
-              : 'translate-x-0'}"
+            class="absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full bg-surface-3 transition-transform {thumbInstant
+              ? 'duration-0'
+              : 'duration-200'} {tab === 'tt' ? 'translate-x-full' : 'translate-x-0'}"
             style:transition-timing-function="var(--ease-spring)"
             aria-hidden="true"
           ></span>
@@ -1056,7 +1062,7 @@
                       <button
                         type="button"
                         onclick={() => onShowLive(row.trip_execution_id || veh?.id || "", row.trip_id ?? null)}
-                        class="tap flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
+                        class="tap-row flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
                       >
                         <LineBadge {line} operator={row.operator} city={stopCity} agency={row.agency} />
                         <div class="min-w-0 flex-1">
@@ -1153,7 +1159,7 @@
                   <button
                     type="button"
                     onclick={() => onShowStatic(s.trip_id, s.date)}
-                    class="tap flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-tint/5 active:bg-tint/8"
+                    class="tap-row flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-tint/5 active:bg-tint/8"
                   >
                     <span class="w-11 shrink-0 text-[15px] font-semibold tabular-nums {past ? 'text-text-mute' : 'text-text'}">
                       {hhmm(s.planTs)}
