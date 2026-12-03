@@ -99,7 +99,13 @@ export function historyStep(s: {
 }): HistoryStep {
   const base = s.landing ? s.depth : Math.min(s.base, s.depth);
   const replace: HistoryStep = { action: s.searchChanged ? "replace" : "none", steps: 0, pushed: s.pushed, base };
-  if (s.landing || s.fromPop) return replace;
+  if (s.landing) return replace;
+  if (s.fromPop) {
+    // back closed down to the landing sheets while entries of ours remain (a sheet replaced by a deeper one, e.g.
+    // nearby by a bus's trip, pushed twice): unwind them, else the next back is swallowed and the counter drifts
+    if (s.depth <= base && s.pushed > 0) return { action: "back", steps: s.pushed, pushed: 0, base };
+    return replace;
+  }
   if (s.depth > s.prevDepth) {
     // a same-URL overlay pushes too, so back closes it
     if (!s.searchChanged && s.overlays <= s.prevOverlays) return replace;
