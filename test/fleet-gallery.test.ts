@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { DEFAULT_FILTERS, filtersFromParams, filtersToParams, hasActiveFilters, yearBin, type FleetFilters } from "@/components/brygady/fleetFilters";
+import { DEFAULT_FILTERS, filtersFromParams, filtersToParams, hasActiveFilters, NO_COMPANY, yearBin, type FleetFilters } from "@/components/brygady/fleetFilters";
 import { accentOf } from "@/components/brygady/common";
-import { byShelf, groupModels, knownModels, passFacets, passStatus, rankHits, rareModels } from "@/components/brygady/gallery";
+import { byShelf, FACET_KEY, groupModels, knownModels, passFacets, passStatus, rankHits, rareModels, startKey } from "@/components/brygady/gallery";
 import type { FleetSummaryItem } from "@/lib/shared/fleet";
 
 function veh(sideNumber: string, patch: Partial<FleetSummaryItem> = {}): FleetSummaryItem {
@@ -43,6 +43,20 @@ describe("fleet gallery", () => {
     assert.equal(hasActiveFilters({ ...DEFAULT_FILTERS, model: "" }), true, "the model-less group is a filter");
   });
 
+  it("filters the vehicles without a company, in the URL too", () => {
+    const named = veh("1", { company: "PKM Katowice" });
+    const blank = veh("2", { company: "" });
+    const none = veh("3");
+    assert.deepEqual([named, blank, none].map(FACET_KEY.company), ["PKM Katowice", NO_COMPANY, NO_COMPANY]);
+    const f: FleetFilters = { ...DEFAULT_FILTERS, company: NO_COMPANY };
+    assert.equal(hasActiveFilters(f), true, "no company is a filter, not every company");
+    assert.deepEqual([named, blank, none].map((v) => passFacets(v, f)), [false, true, true]);
+    const p = new URLSearchParams();
+    filtersToParams(f, p);
+    assert.equal(p.toString(), "przewoznik=brak");
+    assert.deepEqual(filtersFromParams(p), f);
+  });
+
   it("bins the year of production", () => {
     assert.deepEqual([1975, 1989, 1990, 2014, 2025, 2031, undefined].map(yearBin), [0, 0, 1, 2, 5, 5, 6]);
   });
@@ -78,6 +92,13 @@ describe("fleet gallery", () => {
     assert.deepEqual([...fleet].sort(byShelf).map((v) => v.sideNumber), ["3", "1", "2", "6", "7", "5", "4"]);
   });
 
+  it("orders the waiting vehicles on the service day, across midnight", () => {
+    const wait = (side: string, startTime?: string) => running(side, { notStarted: true, startTime });
+    const fleet = [wait("1", "00:05"), wait("2", "23:55"), wait("3"), wait("4", "04:30"), wait("5", "24:10"), wait("6", "02:59")];
+    assert.deepEqual([...fleet].sort(byShelf).map((v) => v.sideNumber), ["4", "2", "1", "5", "6", "3"]);
+    assert.deepEqual(["03:00", "02:59", "x"].map((t) => startKey(veh("9", { startTime: t }))), [180, 1619, Infinity]);
+  });
+
   it("groups models, the most numerous first and the model-less last", () => {
     const groups = groupModels([
       veh("9", { model: "" }),
@@ -108,6 +129,20 @@ describe("fleet gallery", () => {
     assert.equal(total, 6);
     assert.deepEqual(hits.map((v) => v.sideNumber), ["7_95", "95", "295", "9512"]);
     assert.deepEqual(rankHits(fleet, "  ", 4), { hits: [], total: 0 });
+  });
+
+  it("finds a printed number typed without Polish letters, in any case", () => {
+    const fleet = [veh("ks-224", { label: "EN57AKŚ-224" }), veh("ks-1", { label: "EN57AKŚ-2240" }), veh("ks-2", { label: "36WEa-101" })];
+    for (const q of ["EN57AKS-224", "en57aks-224", "EN57AKŚ-224"]) {
+      assert.deepEqual(rankHits(fleet, q, 4).hits.map((v) => v.sideNumber), ["ks-224", "ks-1"], q);
+    }
+    assert.deepEqual(rankHits(fleet, "36WEA", 4).hits.map((v) => v.sideNumber), ["ks-2"]);
+  });
+
+  it("ranks on the folded number too", () => {
+    // folded, "KS-224" is the end of the first number (rank 1) and only the start of the second (rank 2)
+    const fleet = [veh("a", { label: "KS-2240" }), veh("b", { label: "EN57AKŚ-224" })];
+    assert.deepEqual(rankHits(fleet, "KS-224", 4).hits.map((v) => v.sideNumber), ["b", "a"]);
   });
 });
 

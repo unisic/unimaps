@@ -3,6 +3,7 @@
   import type { IconDef } from "@/components/icon-paths";
   import type { BaseLayerId, TopBarSearchHandle } from "@/components/topbar";
   import type { GeoHit } from "@/lib/client/api";
+  import { highlightIndex } from "@/components/searchHighlight";
   import { normalizeText } from "@/lib/client/format";
   import type { FleetVehicleSummary } from "@/lib/mzk-fleet";
   import type { City } from "@/lib/client/city";
@@ -234,7 +235,8 @@
 
   let query = $state("");
   let isFocused = $state(false);
-  let hi = $state(0);
+  /** the highlighted item's key: a position would land on another item when the list reorders under it */
+  let hiKey = $state<string | null>(null);
 
   // address search (/api/geocode), one request per typing pause like ConnectionsModal; a failure
   // lists no addresses, a 404 (search off) stops asking for the page's life. Pure numbers are lines.
@@ -285,7 +287,7 @@
       },
       clear: () => {
         query = "";
-        hi = 0;
+        hiKey = null;
       },
     };
     return () => {
@@ -296,7 +298,10 @@
   // Global Ctrl/Cmd + K and '/' shortcut (outside text inputs)
   onMount(() => {
     const onKey = (e: KeyboardEvent) => {
+      // a modal (the vehicle card) covers the bar: focus must not move under it
+      const underModal = () => !!document.querySelector('[aria-modal="true"]');
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "k" || e.key === "K")) {
+        if (underModal()) return;
         e.preventDefault();
         input?.focus();
         input?.select();
@@ -307,6 +312,7 @@
       if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const el = document.activeElement as HTMLElement | null;
         if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+        if (underModal()) return;
         e.preventDefault();
         input?.focus();
         input?.select();
@@ -641,8 +647,7 @@
       return at;
     });
   });
-  // the live vehicle hits can shrink under the highlight between polls: clamp at use
-  const hiIdx = $derived(Math.min(hi, Math.max(0, flatLen - 1)));
+  const hiIdx = $derived(highlightIndex(flatItems.map(itemKey), hiKey));
 
   // Scroll active item into view
   $effect(() => {
@@ -681,7 +686,7 @@
       e.preventDefault();
       if (query) {
         query = "";
-        hi = 0;
+        hiKey = null;
       } else {
         isFocused = false;
         input?.blur();
@@ -693,10 +698,10 @@
 
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      hi = (hiIdx + 1) % flatLen;
+      hiKey = itemKey(flatItems[(hiIdx + 1) % flatLen]);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      hi = (hiIdx - 1 + flatLen) % flatLen;
+      hiKey = itemKey(flatItems[(hiIdx - 1 + flatLen) % flatLen]);
     } else if (e.key === "Enter") {
       e.preventDefault();
       const current = flatItems[hiIdx];
@@ -787,9 +792,10 @@
     value={query}
     oninput={(e) => {
       query = e.currentTarget.value;
-      hi = 0;
       isFocused = true;
       searchPrimed = true;
+      // pin the first hit now: the addresses arriving 350 ms later must not take the highlight from under Enter
+      hiKey = flatItems[0] ? itemKey(flatItems[0]) : null;
     }}
     onfocus={() => {
       isFocused = true;
@@ -804,7 +810,7 @@
       type="button"
       onclick={() => {
         query = "";
-        hi = 0;
+        hiKey = null;
         input?.focus();
       }}
       aria-label="Wyczyść wyszukiwanie"
@@ -844,15 +850,19 @@
               {#each section.items as it, j (itemKey(it))}
                 {@const itemIndex = offsets[si] + j}
                 {@const isSelected = itemIndex === hiIdx}
-                <div id={optionId(itemIndex)} role="option" aria-selected={isSelected}>
-                  <button
-                    type="button"
-                    tabindex={-1}
-                    onmouseenter={() => (hi = itemIndex)}
-                    onpointerdown={(e) => {
-                      e.preventDefault();
-                    }}
-                    onclick={() => pick(it)}
+                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
+                <!-- keys reach the options through the input's aria-activedescendant; the press keeps focus in the input -->
+                <div
+                  id={optionId(itemIndex)}
+                  role="option"
+                  aria-selected={isSelected}
+                  onmouseenter={() => (hiKey = itemKey(it))}
+                  onpointerdown={(e) => {
+                    e.preventDefault();
+                  }}
+                  onclick={() => pick(it)}
+                >
+                  <span
                     class="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-[13px] transition-[background-color,color,scale] duration-150 active:scale-[0.99] {isSelected
                       ? 'bg-tint/8 text-text'
                       : 'text-text-mute hover:bg-tint/6'}"
@@ -954,7 +964,7 @@
                       {@render glyph(it.a.icon)}
                       <span class="min-w-0 flex-1 truncate font-medium text-text">{it.a.label}</span>
                     {/if}
-                  </button>
+                  </span>
                 </div>
               {/each}
             </div>

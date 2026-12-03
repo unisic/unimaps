@@ -140,6 +140,8 @@
   const uid = $props.id();
   const titleId = `${uid}-title`;
   let panel: HTMLDivElement | undefined = $state();
+  let prevBtn: HTMLButtonElement | undefined = $state();
+  let nextBtn: HTMLButtonElement | undefined = $state();
   const city = $derived(cityProp ?? cityOfSide(side));
   const brand = $derived(FLEET_CITY[city]);
   /* a train: stations, its train number instead of a brigade, its printed number without "#" */
@@ -156,6 +158,7 @@
 
   onMount(() => {
     const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const openerSide = prevFocus?.dataset.side;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
     panel?.focus({ preventScroll: true });
@@ -189,7 +192,14 @@
       document.body.style.overflow = prevOverflow;
       // the page behind is still inert in this flush (BrigadesApp drops it after the sheet): focus a frame later
       requestAnimationFrame(() => {
-        if (prevFocus?.isConnected) prevFocus.focus({ preventScroll: true });
+        // a live refresh can re-render the opener tile elsewhere (a vehicle that changed shelf): focus its new tile
+        const el = prevFocus?.isConnected
+          ? prevFocus
+          : openerSide
+            ? document.querySelector<HTMLElement>(`[data-side="${CSS.escape(openerSide)}"]`)
+            : null;
+        // the tile left the view (a shelf it no longer sorts into, a closed search): the list's panel, not an input
+        (el ?? document.querySelector<HTMLElement>("[data-focus-fallback]"))?.focus({ preventScroll: true });
       });
     };
   });
@@ -295,15 +305,26 @@
     return fleetWatches(city);
   });
   let watchHint = $state.raw<{ side: string; text: string } | null>(null);
+  /** a request (or the permission prompt) is open: a second tap would send a second subscription */
+  let watchBusy = $state(false);
 
   async function toggleWatch() {
+    if (watchBusy) return;
+    watchBusy = true;
     const s = side;
     const on = !watched.has(s);
     watchHint = null;
-    if (on && typeof Notification !== "undefined" && Notification.permission === "default") await Notification.requestPermission();
-    const ok = await setFleetWatch(s, on, city);
+    let ok = false;
+    try {
+      if (on && typeof Notification !== "undefined" && Notification.permission === "default") await Notification.requestPermission();
+      ok = await setFleetWatch(s, on, city);
+    } finally {
+      watchBusy = false;
+    }
     watchRev++;
-    if (on && !ok)
+    // setFleetWatch keeps the stored watch when the request threw (offline): it is still on
+    if (!on && watched.has(s)) watchHint = { side: s, text: "Nie udało się anulować powiadomienia. Sprawdź połączenie i spróbuj ponownie." };
+    else if (on && !ok)
       watchHint = {
         side: s,
         text:
@@ -321,9 +342,15 @@
     }
   });
 
-  function step(to: string) {
+  async function step(to: string, from: HTMLButtonElement | undefined) {
     onStep?.(to);
     scroller?.scrollTo({ top: 0 });
+    await tick();
+    // the end of the list disables the arrow that had focus: hand focus to the other one, else to the card
+    if (from?.disabled) {
+      const other = from === prevBtn ? nextBtn : prevBtn;
+      (other && !other.disabled ? other : panel)?.focus({ preventScroll: true });
+    }
   }
 
   /** "Nietypowy przydział": the line it runs now took under UNUSUAL_SHARE of its courses on the days held */
@@ -586,7 +613,8 @@
           type="button"
           onclick={toggleWatch}
           aria-pressed={on}
-          class="{PILL} {on ? 'bg-primary-dim text-primary' : 'bg-surface-3 text-text hover:bg-tint/12'}"
+          aria-disabled={watchBusy}
+          class="{PILL} aria-disabled:opacity-60 {on ? 'bg-primary-dim text-primary' : 'bg-surface-3 text-text hover:bg-tint/12'}"
         >
           <Icon icon={BellIcon} size={15} />
           {on ? "Powiadomię, gdy wyjedzie" : "Powiadom, gdy wyjedzie"}
@@ -1025,8 +1053,9 @@
         />
         {#if onStep && (prev || next)}
           <button
+            bind:this={prevBtn}
             type="button"
-            onclick={() => prev && step(prev)}
+            onclick={() => prev && step(prev, prevBtn)}
             disabled={!prev}
             aria-label="Poprzedni pojazd na liście"
             class="grid h-11 w-9 shrink-0 place-items-center rounded-full text-text-mute transition-colors hover:bg-tint/8 hover:text-text disabled:opacity-35 disabled:hover:bg-transparent"
@@ -1034,8 +1063,9 @@
             <Icon icon={CaretLeftIcon} size={18} />
           </button>
           <button
+            bind:this={nextBtn}
             type="button"
-            onclick={() => next && step(next)}
+            onclick={() => next && step(next, nextBtn)}
             disabled={!next}
             aria-label="Następny pojazd na liście"
             class="grid h-11 w-9 shrink-0 place-items-center rounded-full text-text-mute transition-colors hover:bg-tint/8 hover:text-text disabled:opacity-35 disabled:hover:bg-transparent"
