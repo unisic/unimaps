@@ -1,6 +1,6 @@
 /**
- * The city a page load shows: "bb" (Bielsko-Biała, KB + MZK), "gzm" (Metropolia GZM) or any other zbiorkom
- * city of lib/shared/cities.ts. Fixed for the whole page life: switching city is a full navigation, so module
+ * The city a page load shows: one of PAGE_CITIES ("bb", Bielsko-Biała, KB + MZK; "gzm", Metropolia GZM; the
+ * zbiorkom region "rybnik"). Fixed for the whole page life: switching city is a full navigation, so module
  * state keyed at load is safe. BB is the default everywhere: its fetch URLs, storage keys and links carry no
  * city marker; every other city adds `city=<slug>` and suffixes its storage keys with `:<slug>`.
  */
@@ -96,15 +96,10 @@ export const CITY: Record<City, CityConfig> = {
   },
 };
 
-/** A city a page can show: every one but a rail network, which is drawn over every page instead. */
-export const isPageCity = (v: unknown): v is City => isCity(v) && !CITY[v].rail;
-
-/** every zbiorkom city but GZM and the rail networks, by Polish name: the "Inne miasto" lists */
-export const OTHER_CITIES: readonly { id: ZbSlug; label: string }[] =
-  ZB_SLUGS.filter((s) => s !== "gzm" && !CITY[s].rail)
-    .map((id) => ({ id, label: CITY[id].name }))
-    .sort((a, b) => a.label.localeCompare(b.label, "pl"));
-
+/** The cities a page can show, in picker order: the one switch, a slug added here brings a hidden city back (the
+ *  server serves every registry city). Never a rail network: it is drawn over every page instead. */
+export const PAGE_CITIES: readonly City[] = ["bb", "gzm", "rybnik"];
+export const isPageCity = (v: unknown): v is City => (PAGE_CITIES as readonly unknown[]).includes(v);
 
 /** The networks one connection search covers: a journey from any of their pages may ride all three. */
 export const REGION: readonly City[] = ["bb", "gzm", "ks"];
@@ -137,14 +132,11 @@ const reachM = (c: City): number => Math.min(40_000, 15_000 * 2 ** (12 - CITY[c]
 const reachRatio = (lat: number, lon: number, c: City): number =>
   haversineMeters(lat, lon, CITY[c].center[0], CITY[c].center[1]) / reachM(c);
 
-/** The city a position lies in: the nearest centre measured in the city's own reach (Jaworzno is closer to Oświęcim
- *  than to Katowice, and still GZM), null when no city reaches it. */
+/** The page city a position lies in: the nearest centre measured in the city's own reach, null when none reaches it. */
 export function cityAt(lat: number, lon: number): City | null {
   let best: City | null = null;
   let bestRatio = 1;
-  for (const c of Object.keys(CITY) as City[]) {
-    // a region-wide rail network would beat the city under it everywhere
-    if (CITY[c].rail) continue;
+  for (const c of PAGE_CITIES) {
     const r = reachRatio(lat, lon, c);
     if (r <= bestRatio) [best, bestRatio] = [c, r];
   }
@@ -184,16 +176,38 @@ export function cityOfId(id: string | number | null | undefined): City {
   return zbCityOf(id) ?? "bb";
 }
 
+/** A registry city that is no page and no rail network: the server still serves it, the frontend never shows it. */
+const isHidden = (v: unknown): boolean => isCity(v) && !PAGE_CITIES.includes(v) && !CITY[v].rail;
+
+/** Whether a URL names a hidden city, by ?city= or a stop/exec/trip id prefix: its link must not reach the map. */
+export function namesHiddenCity(search: string): boolean {
+  const p = new URLSearchParams(search);
+  return isHidden(p.get("city")) || ["stop", "exec", "trip"].some((k) => isHidden(cityOfId(p.get(k))));
+}
+
+/** The search without a hidden city's link (its city and every app param), other params kept; unchanged otherwise. */
+export function dropHiddenLink(search: string): string {
+  if (!namesHiddenCity(search)) return search;
+  const p = new URLSearchParams(search);
+  for (const k of ["city", ...APP_PARAMS]) p.delete(k);
+  const rest = p.toString();
+  return rest ? `?${rest}` : "";
+}
+
 /**
  * Which city a page load shows. The URL decides first: ?city=<slug> or a prefixed stop/exec/trip id names
  * that city, any other app param (an old BB deep link) means BB. Without either, the stored choice; null
  * when there is none (show the picker). A rail network (?city=ks, a ks: id, a stored "ks") is no page: it
  * is drawn over every map, so it opens on the stored city, else GZM (the network centres on Katowice).
+ * A URL naming a hidden city (namesHiddenCity) opens the stored page city, else the picker, never BB, whatever else
+ * it names: MapShell drops its link (dropHiddenLink), so neither a page city nor a rail id of it is opened.
  */
 export function resolveCity(search: string, stored: string | null): City | null {
+  if (namesHiddenCity(search)) return isPageCity(stored) ? stored : null;
   const p = new URLSearchParams(search);
   const c = p.get("city");
   if (isPageCity(c)) return c;
+  // no hidden city is named (checked above), so a registry city left here, by ?city= or an id, is a rail network
   let rail = isCity(c);
   for (const k of ["stop", "exec", "trip"]) {
     const id = cityOfId(p.get(k));
@@ -203,8 +217,9 @@ export function resolveCity(search: string, stored: string | null): City | null 
   }
   if (rail) return isPageCity(stored) ? stored : "gzm";
   if (APP_PARAMS.some((k) => p.has(k))) return "bb";
-  // a stored "ks" (saved while it was a page) is no page city: GZM, but only after a BB deep link had its say
-  return isPageCity(stored) ? stored : isCity(stored) ? "gzm" : null;
+  // a stored "ks" (saved while it was a page) is no page city: GZM, but only after a BB deep link had its say;
+  // a stored hidden city shows the picker, whose choice overwrites it
+  return isPageCity(stored) ? stored : isCity(stored) && CITY[stored].rail ? "gzm" : null;
 }
 
 /** A "?..." search string with the city marker; BB is returned unchanged. */

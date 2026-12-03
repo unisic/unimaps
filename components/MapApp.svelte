@@ -55,7 +55,6 @@
   import { SNAP_COVER, openSheetCover } from "@/components/sheet";
   import { BASE_LAYERS, RASTER_FALLBACK, type BaseLayerId, type BasemapStatus, type TopBarSearchHandle } from "@/components/topbar";
   import AnnouncementsSheet from "@/components/AnnouncementsSheet.svelte";
-  import CitySheet from "@/components/CitySheet.svelte";
   import ConnectionsModal from "@/components/ConnectionsModal.svelte";
   import type { ConnectionsModalProps } from "@/components/ConnectionsModal.svelte";
   import Toast from "@/components/Toast.svelte";
@@ -315,9 +314,8 @@
   let annOpen = $state(false);
   /* the trip "Utrudnienia" was opened from: its own alerts and its network */
   let annCtx = $state.raw<TripAlerts | null>(null);
-  let cityOpen = $state(false);
   /* a sheet over the trip or the journey: they stay mounted under it (alarms, wake locks), hidden and inert */
-  const tripCovered = $derived(cityOpen || (annOpen && annCtx != null));
+  const tripCovered = $derived(annOpen && annCtx != null);
   const journeyCovered = $derived(tripCovered || trip != null);
   /* "W pobliżu": the bottom of the sheet stack. A stop, trip or journey opened from it covers it
      and closing that one comes back to it; back closes it last */
@@ -493,7 +491,8 @@
     const check = () => {
       if (outageClosed || document.hidden) return;
       // a cold sweep takes up to ~45 s, longer than the live-fetch timeout
-      fetchJSON<StatusBody>("/api/status", { timeoutMs: 60_000 })
+      // history=0 keeps this poll light: no history body; an older server ignores the param
+      fetchJSON<StatusBody>("/api/status?history=0", { timeoutMs: 60_000 })
         .then((b) => {
           if (!outageClosed) outage = outageText(b, city, cityCfg.agency);
         })
@@ -1113,14 +1112,6 @@
     annOpen = false;
   }
 
-  /* "Inne miasto" sheet: the city chooser opened from the menu */
-  function openCitySheet() {
-    cityOpen = true;
-  }
-  function closeCitySheet() {
-    cityOpen = false;
-  }
-
   function closeNearby() {
     nearbyOpen = false;
     nearbyPlace = null;
@@ -1208,7 +1199,6 @@
     // sheets with no URL param of their own: back closes them via onPop
     journey: false,
     ann: false,
-    cityPick: false,
     modal: false,
     nearby: false,
     line: false,
@@ -1224,7 +1214,7 @@
     // journey replaces stop/trip as the base sheet; the announcements sheet and
     // the connections modal stack on top, each with a same-URL history entry
     const overlays =
-      (annOpen ? 1 : 0) + (cityOpen ? 1 : 0) + (connModalOpen ? 1 : 0) + (nearbyOpen ? 1 : 0) + (openLine ? 1 : 0);
+      (annOpen ? 1 : 0) + (connModalOpen ? 1 : 0) + (nearbyOpen ? 1 : 0) + (openLine ? 1 : 0);
     const depth = (tripOpen ? 2 : selectedStop || journeyOpen ? 1 : 0) + overlays;
     const stopDesig = selectedStop?.designator ?? null;
     const execId = tripExecId;
@@ -1235,7 +1225,6 @@
     st.prevOverlays = overlays;
     st.journey = journeyOpen;
     st.ann = annOpen;
-    st.cityPick = cityOpen;
     st.nearby = nearbyOpen;
     st.line = openLine != null;
     st.modal = connModalOpen;
@@ -1330,12 +1319,11 @@
       }
       return;
     }
-    // topmost first: the modal, then the city sheet, then the announcements sheet, each one level
-    if (st.modal || st.ann || st.cityPick) {
+    // topmost first: the modal, then the announcements sheet, each one level
+    if (st.modal || st.ann) {
       st.fromPop = true;
       st.pushed = Math.max(0, st.pushed - 1);
       if (st.modal) closeConnModal();
-      else if (st.cityPick) closeCitySheet();
       else closeAnnouncements();
       return;
     }
@@ -1909,7 +1897,6 @@
     onToggleStops={toggleStops}
     {baseLayer}
     onBaseLayer={setBaseLayer}
-    onOpenCity={openCitySheet}
     {stops}
     {railStops}
     {railVehicles}
@@ -1933,7 +1920,7 @@
   >
     <LocateButton status={geo.status} following={geoFollowing} onLocate={handleLocate} />
     <RouteButton onClick={openConnModal} />
-    {#if geo.status === "active" && !nearbyOpen && !openLine && !trip && !journey && !liveStop && !annOpen && !cityOpen}
+    {#if geo.status === "active" && !nearbyOpen && !openLine && !trip && !journey && !liveStop && !annOpen}
       <NearbyButton onClick={openNearby} />
     {/if}
   </div>
@@ -1996,7 +1983,7 @@
     {/await}
   {/if}
 
-  <!-- one sheet shown at a time: city chooser over announcements over trip over journey over stop over nearby or
+  <!-- one sheet shown at a time: announcements over trip over journey over stop over nearby or
        line; closing the top one returns to whichever sheet was underneath. A covered trip or journey stays mounted
        (its alarm, wake lock and announcer live on), hidden and inert; a covered stop, nearby or line unmounts -->
   {#if journey}
@@ -2080,9 +2067,7 @@
     {/if}
   {/if}
   <!-- after the covered sheets: on close their inert goes first, so the focus restore can land in them -->
-  {#if cityOpen}
-    <CitySheet {desktop} onClose={closeCitySheet} />
-  {:else if annOpen && annCtx}
+  {#if annOpen && annCtx}
     <AnnouncementsSheet {desktop} onClose={closeAnnouncements} trip={annCtx} />
   {/if}
 </div>

@@ -3,7 +3,17 @@ import { afterEach, describe, it } from "node:test";
 
 import { tripAlertKey } from "../lib/client/alerts";
 import { getTrip, HttpError, isWarming, tripWarming } from "../lib/client/api";
-import { CITY, cityAt, cityOfId, cityToOffer, cityUrl, resolveCity, withCity } from "../lib/client/city";
+import {
+  CITY,
+  cityAt,
+  cityOfId,
+  cityToOffer,
+  cityUrl,
+  dropHiddenLink,
+  namesHiddenCity,
+  resolveCity,
+  withCity,
+} from "../lib/client/city";
 import { fleetMarkers, PILL_MIN_ZOOM } from "../lib/client/fleetMarkers";
 import { arrivedSecs, BRAND_GZM, BRAND_KB, BRAND_MZK, isMzk, operatorColor } from "../lib/client/format";
 import { loadDay } from "../lib/client/timetable";
@@ -69,11 +79,74 @@ describe("city resolution", () => {
     assert.equal(resolveCity("?utm=x", "bb"), "bb");
     assert.equal(resolveCity("", null), null);
     assert.equal(resolveCity("", "krk"), null);
-    assert.equal(resolveCity("", "krakow"), "krakow");
-    assert.equal(resolveCity("?city=warsaw", "bb"), "warsaw");
-    assert.equal(resolveCity("?stop=warsaw%3Aabc", null), "warsaw");
+    assert.equal(resolveCity("", "rybnik"), "rybnik");
+    assert.equal(resolveCity("?city=rybnik", "bb"), "rybnik");
+    assert.equal(resolveCity("?stop=rybnik%3Aabc", null), "rybnik");
     assert.equal(cityUrl("/api/stops", "krakow"), "/api/stops?city=krakow");
     assert.equal(withCity("?stop=x", "krakow"), "?stop=x&city=krakow");
+  });
+
+  it("shows the picker for a stored hidden city, whatever page city it then saves", () => {
+    assert.equal(resolveCity("", "krakow"), null);
+    assert.equal(resolveCity("?utm=x", "warsaw"), null);
+    assert.equal(resolveCity("?city=gzm", "krakow"), "gzm");
+  });
+
+  it("opens ?city=<hidden> on the stored page city, else the picker, never BB", () => {
+    assert.equal(resolveCity("?city=warsaw", "gzm"), "gzm");
+    assert.equal(resolveCity("?city=warsaw", "bb"), "bb");
+    assert.equal(resolveCity("?city=warsaw", null), null);
+    assert.equal(resolveCity("?city=krakow", "warsaw"), null);
+    assert.equal(resolveCity("?city=warsaw&stop=1234", null), null);
+  });
+
+  it("opens a hidden city's deep link on the stored page city, else the picker, never BB", () => {
+    assert.equal(resolveCity("?stop=warsaw%3Aabc", "rybnik"), "rybnik");
+    assert.equal(resolveCity("?stop=warsaw%3Aabc", null), null);
+    assert.equal(resolveCity("?exec=krakow%3A1_2", null), null);
+    assert.equal(resolveCity("?trip=krakow%3Aabc", "ks"), null);
+    assert.equal(resolveCity("?trip=krakow%3Aabc&map=50.06,19.94,13", null), null);
+    // a hidden city's id beats a page city's: the whole link is dropped
+    assert.equal(resolveCity("?stop=warsaw%3Aabc&trip=gzm%3Ax", null), null);
+    assert.equal(resolveCity("?city=gzm&trip=krakow%3Aabc", "rybnik"), "rybnik");
+  });
+
+  it("puts the hidden rule before the rail rule", () => {
+    // a ks: id beside a hidden city's id: the picker, not the rail rule's GZM
+    assert.equal(resolveCity("?trip=ks%3Ax&stop=krakow%3Ay", null), null);
+    assert.equal(resolveCity("?trip=ks%3Ax&stop=krakow%3Ay", "rybnik"), "rybnik");
+    // ?city=<hidden> beside a ks: id: the same
+    assert.equal(resolveCity("?city=krakow&stop=ks%3A1", null), null);
+    assert.equal(resolveCity("?city=krakow&stop=ks%3A1", "bb"), "bb");
+  });
+
+  it("tells a URL that names a hidden city, by ?city= or an id prefix", () => {
+    assert.equal(namesHiddenCity("?map=50.06140,19.93660,13&city=krakow"), true);
+    assert.equal(namesHiddenCity("?exec=krakow%3A1_25"), true);
+    assert.equal(namesHiddenCity("?trip=krakow%3Aabc&city=gzm"), true);
+    assert.equal(namesHiddenCity("?stop=warsaw%3Aabc"), true);
+    assert.equal(namesHiddenCity("?city=ks&map=50.25,19.02,13"), false);
+    assert.equal(namesHiddenCity("?trip=ks%3Aabc&stop=ks%3A1"), false);
+    assert.equal(namesHiddenCity("?city=rybnik&trip=rybnik%3Aabc"), false);
+    assert.equal(namesHiddenCity("?stop=1234&map=49.82,19.04,15"), false);
+    assert.equal(namesHiddenCity("?city=nowhere"), false);
+    assert.equal(namesHiddenCity(""), false);
+  });
+
+  it("drops a hidden city's link from the URL, so neither its map view nor its ids reach the map", () => {
+    assert.equal(dropHiddenLink("?map=50.06140,19.93660,13&city=krakow"), "");
+    assert.equal(dropHiddenLink("?exec=krakow%3A1_25&city=gzm"), "");
+    assert.equal(dropHiddenLink("?trip=krakow%3Aabc&utm_source=x"), "?utm_source=x");
+    // a kept ?lines=1 would open BB on a reload
+    assert.equal(dropHiddenLink("?city=krakow&lines=1"), "");
+    assert.deepEqual(parseUrlState(dropHiddenLink("?map=50.06140,19.93660,13&city=krakow&lines=1")), EMPTY_URL_STATE);
+    // rail and page links stay as they are
+    assert.equal(dropHiddenLink("?city=ks&map=50.25,19.02,13"), "?city=ks&map=50.25,19.02,13");
+    assert.equal(dropHiddenLink("?trip=ks%3Aabc"), "?trip=ks%3Aabc");
+    assert.equal(dropHiddenLink("?map=50.1,18.54,13&city=rybnik"), "?map=50.1,18.54,13&city=rybnik");
+    assert.equal(dropHiddenLink("?stop=1234"), "?stop=1234");
+    assert.equal(resolveCity("?city=ks&map=50.25,19.02,13", null), "gzm");
+    assert.equal(resolveCity("?trip=ks%3Aabc", "bb"), "bb");
   });
 
   it("opens a rail network on the stored city, else GZM, and a stored rail network never beats a BB link", () => {
@@ -99,16 +172,29 @@ describe("city by location", () => {
   it("finds the city a position lies in", () => {
     assert.equal(cityAt(49.822, 19.046), "bb");
     assert.equal(cityAt(50.2615, 19.0273), "gzm");
-    assert.equal(cityAt(50.2049, 19.2749), "gzm"); // Jaworzno: Oświęcim's centre is nearer than Katowice's
+    assert.equal(cityAt(50.2049, 19.2749), "gzm"); // Jaworzno
     assert.equal(cityAt(50.2945, 18.6714), "gzm"); // Gliwice
-    assert.equal(cityAt(49.6853, 19.1924), "zywiec");
-    assert.equal(cityAt(52.2297, 21.0122), "warsaw");
+    assert.equal(cityAt(50.0447, 18.6996), "rybnik"); // Żory
     assert.equal(cityAt(55.2, 17.0), null); // the Baltic
   });
 
-  it("offers another city only outside the open one's reach", () => {
-    assert.equal(cityToOffer(50.0614, 19.9366, "bb"), "krakow");
+  it("never finds a hidden city: Warsaw and Kraków lie in no page city's reach", () => {
+    assert.equal(cityAt(52.2297, 21.0122), null);
+    assert.equal(cityAt(50.0614, 19.9366), null);
+  });
+
+  // every page city's reach is 30 km (zoom 11)
+  it("finds Bielsko-Biała in Żywiec (18.5 km from its centre) and nothing in Cieszyn (30.8 km, Rybnik 32.5 km)", () => {
+    assert.equal(cityAt(49.6853, 19.1924), "bb");
+    assert.equal(cityAt(49.7497, 18.6321), null);
+  });
+
+  it("offers another page city only outside the open one's reach, never a hidden one", () => {
+    assert.equal(cityToOffer(50.0614, 19.9366, "bb"), null); // Kraków: 69 km from BB and GZM, hidden itself
     assert.equal(cityToOffer(49.6853, 19.1924, "bb"), null); // Żywiec: KB runs there
+    assert.equal(cityToOffer(49.6853, 19.1924, "gzm"), "bb");
+    assert.equal(cityToOffer(49.7497, 18.6321, "gzm"), null); // Cieszyn
+    assert.equal(cityToOffer(50.0447, 18.6996, "bb"), "rybnik"); // Żory
     assert.equal(cityToOffer(49.822, 19.046, "bb"), null);
     assert.equal(cityToOffer(55.2, 17.0, "bb"), null);
   });
