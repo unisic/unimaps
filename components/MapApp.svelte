@@ -1768,7 +1768,17 @@
 
 </script>
 
-<div class="fixed inset-0 h-full w-full overflow-hidden bg-bg">
+<!-- never a scroller: a sheet hangs below the bottom edge, and overflow: hidden still lets focus or script scroll
+     the whole app up by it; clip (Safari 16+) wins over the class where supported, the handler covers the rest -->
+<div
+  class="fixed inset-0 h-full w-full overflow-hidden bg-bg"
+  style="overflow: clip"
+  onscroll={(e) => {
+    const el = e.currentTarget;
+    el.scrollTop = 0;
+    el.scrollLeft = 0;
+  }}
+>
   <!-- data-basemap: what is drawn on the map takes its contrast colours from the basemap, not the theme (--map-*, globals.css) -->
   <div bind:this={mapEl} data-basemap={baseLayer} class="absolute inset-0 z-0 h-full w-full"></div>
   {#if map}
