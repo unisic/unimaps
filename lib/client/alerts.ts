@@ -98,12 +98,22 @@ function mutate(next: readonly Alert[]): void {
 }
 
 function subscribe(fn: () => void): () => void {
-  if (subs.size === 0 && typeof window !== "undefined") window.addEventListener("storage", onStorage);
   subs.add(fn);
+  syncStorageListener();
   return () => {
     subs.delete(fn);
-    if (subs.size === 0 && typeof window !== "undefined") window.removeEventListener("storage", onStorage);
+    syncStorageListener();
   };
+}
+
+/* while a UI reads the list or a watcher polls: a removal in another tab must also stop this tab's notification */
+let storageOn = false;
+function syncStorageListener(): void {
+  const on = subs.size > 0 || watchers.size > 0;
+  if (on === storageOn || typeof window === "undefined") return;
+  storageOn = on;
+  if (on) window.addEventListener("storage", onStorage);
+  else window.removeEventListener("storage", onStorage);
 }
 
 function onStorage(e: StorageEvent): void {
@@ -151,6 +161,14 @@ function onBoard(designator: string, res: DeparturesResponse): void {
   if (done.size > 0) mutate(getSnapshot().filter((a) => !done.has(a.key)));
 }
 
+/* a board that keeps failing never reaches onBoard: its alerts still give up at `until` */
+function dropExpired(designator: string): void {
+  const nowTs = Date.now() / 1000;
+  const cur = getSnapshot();
+  const keep = cur.filter((a) => a.designator !== designator || nowTs <= a.until);
+  if (keep.length < cur.length) mutate(keep);
+}
+
 function syncWatchers(): void {
   const want = new Set(getSnapshot().filter(mine).map((a) => a.designator));
   for (const [d, p] of watchers) {
@@ -165,12 +183,13 @@ function syncWatchers(): void {
       load: (signal) =>
         fetchJSON<DeparturesResponse>(`/api/stop/${encodeURIComponent(d)}/departures`, { cache: "no-store", signal }),
       onOk: (res) => onBoard(d, res),
-      onFail: () => {},
+      onFail: () => dropExpired(d),
       isVisible: () => true,
     });
     watchers.set(d, p);
     p.start();
   }
+  syncStorageListener();
 }
 
 /** Resume the watchers of this city's alerts persisted by an earlier page load (call once on mount). */
