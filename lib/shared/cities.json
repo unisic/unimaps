@@ -276,8 +276,8 @@
     "color": "#e5281b"
   },
   "rybnik": {
-    "name": "Rybnik i Jastrzębie-Zdrój",
-    "agency": "KM Rybnik / MZK Jastrzębie-Zdrój",
+    "name": "Rybnik, Jastrzębie-Zdrój i Żory",
+    "agency": "KM Rybnik / MZK Jastrzębie-Zdrój / BKM Żory",
     "center": [50.04, 18.58],
     "zoom": 11,
     "color": "#205fa6",

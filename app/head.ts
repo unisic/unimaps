@@ -10,7 +10,7 @@ const THEME_SCRIPT = `(function(){var d=document.documentElement,m=matchMedia("(
 
 export const SITE_TITLE = "Unimaps: komunikacja miejska na żywo";
 export const SITE_DESCRIPTION =
-  "Autobusy, tramwaje i trolejbusy na jednej mapie: Bielsko-Biała (Komunikacja Beskidzka, MZK), Metropolia GZM, Warszawa, Kraków, Łódź, Wrocław, Poznań i ponad 40 innych miast. Pozycje na żywo, opóźnienia, rozkłady przystanków i trasy linii.";
+  "Autobusy, tramwaje i trolejbusy na jednej mapie: Bielsko-Biała (Komunikacja Beskidzka, MZK), Metropolia GZM oraz Rybnik, Jastrzębie-Zdrój i Żory. Pozycje na żywo, opóźnienia, rozkłady przystanków i trasy linii.";
 
 export const SITE_URL = "https://map.unisic.app";
 
@@ -33,7 +33,7 @@ export const PAGES: Record<string, Page> = {
   "status.html": {
     path: "/status",
     title: "Status danych na żywo | Unimaps",
-    description: "Czy pozycje pojazdów na żywo docierają teraz z każdego miasta: Bielsko-Biała, Metropolia GZM i pozostałe miasta.",
+    description: "Czy pozycje pojazdów na żywo docierają teraz z każdego regionu: Bielsko-Biała, Metropolia GZM oraz Rybnik, Jastrzębie-Zdrój i Żory.",
   },
   "404.html": { title: "Nie ma takiej strony | Unimaps", description: SITE_DESCRIPTION },
 };
