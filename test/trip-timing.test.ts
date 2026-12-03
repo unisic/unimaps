@@ -132,6 +132,56 @@ describe("clockActiveStop across midnight", () => {
   });
 });
 
+describe("clockActiveStop with the service date", () => {
+  const notStarted = { index: 0, isAtStop: true, progress: 0 };
+  const over = { index: 1, isAtStop: true, progress: 1 };
+  const half = { index: 1, isAtStop: false, progress: 0.5 };
+  const course = (a: string, b: string) => [{ departure_time: a }, { departure_time: b }];
+  const on = (service: string, today: string) => ({ service, today });
+  const today = on("2026-05-12", "2026-05-12");
+  it("today's course is read plainly, where the undated guess folds a day", () => {
+    // 19:00 opened at 01:30 from today's timetable: the guess reads it as yesterday's, over
+    assert.deepEqual(clockActiveStop(course("19:00", "20:00"), 1.5 * H, false), over);
+    assert.deepEqual(clockActiveStop(course("19:00", "20:00"), 1.5 * H, false, today), notStarted);
+    // 04:30 at 22:45: the guess reads it as tomorrow's, not started
+    assert.deepEqual(clockActiveStop(course("04:30", "05:30"), 22.75 * H, false), notStarted);
+    assert.deepEqual(clockActiveStop(course("04:30", "05:30"), 22.75 * H, false, today), over);
+    assert.deepEqual(clockActiveStop(course("10:00", "11:00"), 10.5 * H, false, today), half);
+  });
+  it("a later day's course has not started", () => {
+    const tomorrow = on("2026-05-13", "2026-05-12");
+    assert.deepEqual(clockActiveStop(course("00:10", "00:40"), 23 * H, false, tomorrow), notStarted);
+    assert.deepEqual(clockActiveStop(course("23:00", "23:30"), 23.25 * H, false, tomorrow), notStarted);
+  });
+  it("an earlier day's course is over, unless yesterday's still runs past midnight", () => {
+    const yesterday = on("2026-05-11", "2026-05-12");
+    assert.deepEqual(clockActiveStop(course("23:00", "23:30"), 23.25 * H, false, yesterday), over);
+    assert.deepEqual(clockActiveStop(course("23:50", "00:20"), 300, false, yesterday), half);
+    assert.deepEqual(clockActiveStop(course("23:50", "24:20"), 300, false, yesterday), half);
+    assert.deepEqual(clockActiveStop(course("23:50", "00:20"), H, false, yesterday), over);
+    assert.deepEqual(clockActiveStop(course("23:50", "00:20"), 300, false, on("2026-05-10", "2026-05-12")), over);
+  });
+  it("today's course across midnight has not started before its first stop", () => {
+    assert.deepEqual(clockActiveStop(course("23:50", "00:20"), 300, false, today), notStarted);
+    assert.deepEqual(clockActiveStop(course("23:50", "00:20"), 23 * H + 55 * 60, false, today), {
+      index: 1,
+      isAtStop: false,
+      progress: 1 / 6,
+    });
+  });
+  it("counts whole days across the DST changes (2026-03-29 has 23 h, 2026-10-25 has 25 h)", () => {
+    assert.deepEqual(clockActiveStop(course("23:50", "00:20"), 300, false, on("2026-03-28", "2026-03-29")), half);
+    assert.deepEqual(clockActiveStop(course("04:30", "05:30"), 22.75 * H, false, on("2026-03-30", "2026-03-29")), notStarted);
+    assert.deepEqual(clockActiveStop(course("04:30", "05:30"), 22.75 * H, false, on("2026-03-29", "2026-03-29")), over);
+    assert.deepEqual(clockActiveStop(course("23:50", "00:20"), 300, false, on("2026-10-24", "2026-10-25")), half);
+    assert.deepEqual(clockActiveStop(course("19:00", "20:00"), 1.5 * H, false, on("2026-10-25", "2026-10-25")), notStarted);
+    assert.deepEqual(clockActiveStop(course("19:00", "20:00"), 1.5 * H, false, on("2026-10-24", "2026-10-25")), over);
+  });
+  it("an unreadable date falls back to the guess", () => {
+    assert.deepEqual(clockActiveStop(course("19:00", "20:00"), 1.5 * H, false, on("12.05.2026", "2026-05-12")), over);
+  });
+});
+
 describe("tripHeaderDelay", () => {
   it("delay_src unknown: withheld, the stop's estimate does not come back", () => {
     assert.equal(tripHeaderDelay({ delay: null, delay_src: "unknown" }, 300, false, false), null);

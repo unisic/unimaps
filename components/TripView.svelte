@@ -89,6 +89,7 @@
   } from "@/lib/client/types";
   import { stopToAnnounce, type Announced } from "@/lib/shared/announce";
   import { agencyStyle, lineAgency } from "@/lib/shared/cities";
+  import { warsawDateISO } from "@/lib/shared/departures";
   import { progressFromVehicle, stopAlongFor } from "@/lib/shared/trip-progress";
 
   let {
@@ -158,6 +159,11 @@
 
   const clock = useNow();
   const now = $derived(clock.current);
+  /* the Warsaw date on the same tick as `now`, so the two never straddle midnight apart */
+  const today = $derived.by(() => {
+    void now;
+    return warsawDateISO(serverNowSec());
+  });
   const alertByKey = $derived(new Map(alerts.current.map((a) => [a.key, a])));
   /** alert key of the stop row whose 3/5/10 min picker is open */
   let alertMenu = $state<string | null>(null);
@@ -338,7 +344,7 @@
     // a cancelled course without a vehicle goes nowhere
     if (trip.canceled) return { index: 0, isAtStop: false, progress: 0 };
     // no live GPS fix: by the clock (a predicted train by its per-stop forecasts)
-    return clockActiveStop(times, now, predicted);
+    return clockActiveStop(times, now, predicted, trip.serviceDate ? { service: trip.serviceDate, today } : undefined);
   });
 
   const vti = $derived(activeStop.index);

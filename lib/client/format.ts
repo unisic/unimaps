@@ -484,11 +484,13 @@ const DAY_FOLD_MARGIN = 6 * 3600;
  * times run on past 86400 (00:05 after 23:52) and "now" is placed on the course's side of midnight
  * (±12 h around its first stop). Any other course is read on the day of "now", moved a day only when that puts
  * "now" within `DAY_FOLD_MARGIN` of the course: without the service date it cannot tell days further apart.
+ * `days` ("YYYY-MM-DD", Warsaw): the course's service day and today, so "now" is read on the course's own day.
  */
 export function clockActiveStop(
   times: Pick<TripTime, "departure_time" | "estimate">[],
   now: number,
   predicted: boolean,
+  days?: { service: string; today: string },
 ): ActiveStopResult {
   if (!times.length) return { index: 0, isAtStop: false, progress: 0 };
   let carry = 0;
@@ -504,10 +506,14 @@ export function clockActiveStop(
   }
   const first = at.find((s) => s != null) ?? null;
   const near = (t: number) => first != null && last != null && t >= first - DAY_FOLD_MARGIN && t <= last + DAY_FOLD_MARGIN;
-  // a course across midnight: "now" on its side (±12 h around its first stop); else "now" as it is, unless only a
-  // day's shift brings it near the course (a 00:10 course opened at 23:55, a 23:00 one seen at 00:10)
-  const nowU =
-    carry > 0 && first != null
+  // whole days from the service day to today: date-only ISO strings parse as UTC midnight, so DST cannot skew it
+  const shift = days ? (Date.parse(days.today) - Date.parse(days.service)) / 86_400_000 : NaN;
+  // a dated course: "now" on its service day's clock. Undated, a course across midnight: "now" on its side (±12 h
+  // around its first stop); else "now" as it is, unless only a day's shift brings it near the course (a 00:10
+  // course opened at 23:55, a 23:00 one seen at 00:10)
+  const nowU = Number.isInteger(shift)
+    ? now + shift * 86400
+    : carry > 0 && first != null
       ? first + wrapDay(now - first)
       : near(now)
         ? now
