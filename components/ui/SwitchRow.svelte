@@ -15,7 +15,7 @@
   role="switch"
   aria-checked={checked}
   aria-describedby={hint ? hintId : undefined}
-  class="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-tint/5"
+  class="tap-row flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
 >
   <span class="flex flex-col gap-0.5">
     <span class="text-text">{label}</span>

@@ -225,7 +225,7 @@
       <span class="sr-only">
         {offline ? "Brak połączenia z serwerem" : count != null ? `Pojazdy online: ${count}` : "Ładowanie liczby pojazdów"}
       </span>
-      <span class="h-1.5 w-1.5 rounded-full {offline ? 'bg-danger' : 'animate-pulse-dot bg-good'}" aria-hidden="true"
+      <span class="h-1.5 w-1.5 rounded-full {offline ? 'bg-danger' : 'bg-good'}" aria-hidden="true"
       ></span><span aria-hidden="true">{count ?? "…"}</span>
     </span>
 
@@ -324,7 +324,7 @@
       {#if isFleetCity(city)}
         <a
           href="/brygady{withCity('', city)}"
-          class="tap group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
+          class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5 active:bg-tint/8"
         >
           <Icon icon={CardsIcon} class="text-[17px] text-text-mute" />
           <span class="flex-1">Karty brygad i tabor na żywo</span>
@@ -335,7 +335,7 @@
         <button
           type="button"
           onclick={() => void promptInstall()}
-          class="tap group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text transition-colors hover:bg-tint/5"
+          class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text hover:bg-tint/5 active:bg-tint/8"
         >
           <Icon icon={DownloadSimpleIcon} class="text-[17px] text-text-mute" />
           <span class="flex-1">Zainstaluj aplikację</span>
@@ -357,7 +357,7 @@
         href="https://ko-fi.com/unisic"
         target="_blank"
         rel="noopener noreferrer"
-        class="tap group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
+        class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5 active:bg-tint/8"
       >
         <Icon icon={HeartIcon} weight="fill" class="text-[17px] text-primary" />
         <span class="flex-1">Wesprzyj nas</span>
@@ -367,7 +367,7 @@
         href="https://github.com/unisic/unimaps/issues/new"
         target="_blank"
         rel="noopener"
-        class="tap group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
+        class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5 active:bg-tint/8"
       >
         <Icon icon={BugIcon} class="text-[17px] text-text-mute" />
         <span class="flex-1">Zgłoś błąd lub pomysł</span>

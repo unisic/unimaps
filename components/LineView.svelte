@@ -197,7 +197,7 @@
   {/snippet}
 
   <div
-    class="kb-scroll h-full overflow-y-auto pb-4 animate-fade"
+    class="kb-scroll h-full overflow-y-auto pb-4"
     style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)"
   >
     {#if err && !data}
@@ -241,7 +241,7 @@
               type="button"
               onclick={() => (open = expanded ? null : i)}
               aria-expanded={expanded}
-              class="tap flex w-full items-center gap-3 rounded-xl pl-12 pr-3 text-left hover:bg-tint/5 active:bg-tint/8"
+              class="tap-row flex w-full items-center gap-3 rounded-xl pl-12 pr-3 text-left hover:bg-tint/5 active:bg-tint/8"
               style:height={`${ROW}px`}
             >
               <span class="min-w-0 flex-1">
@@ -268,7 +268,7 @@
                   b.v.delay != null && !b.v.not_started ? `, ${delayTxt(b.v.delay)}` : ""
                 }`}
                 title={b.v.side_number ? `${rail ? "" : "#"}${b.v.side_number}` : undefined}
-                class="absolute z-10 grid size-6 place-items-center rounded-full bg-(--line-c) text-[14px] text-white ring-2 ring-surface transition-[transform,filter] duration-300 after:absolute after:-inset-2 after:content-[''] hover:brightness-110 active:brightness-95"
+                class="absolute z-10 grid size-6 place-items-center rounded-full bg-(--line-c) text-[14px] text-white ring-2 ring-surface transition-[transform,filter] duration-300 after:absolute motion-reduce:transition-none after:-inset-2 after:content-[''] hover:brightness-110 active:brightness-95"
                 style:left={`${15 + b.x * 18}px`}
                 style:top="0"
                 style:transform={`translateY(${b.y - 12}px)`}

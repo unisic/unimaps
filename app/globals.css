@@ -76,11 +76,13 @@
   --animate-shimmer: shimmer 1.4s linear infinite;
   --animate-rise: rise 0.24s var(--ease-spring);
   --animate-drop: drop 0.18s var(--ease-spring);
-  --animate-fade: fade 0.18s ease-out;
+  --animate-fade: fade 0.18s var(--ease-out-soft);
   --animate-pop: pop 0.22s var(--ease-spring);
-  /* search results: a constantly-used surface gets near-zero motion:
-     quick ease-out fade-in, no movement, no exit animation */
-  --animate-palette: fade 0.12s ease-out;
+  /* a sheet that replaces another: the surface stays, its content fades in */
+  --animate-swap: fade 0.15s var(--ease-out-soft);
+  /* a phone's modal sheet comes up from its full height like the map's sheets, its scrim on the same timing */
+  --animate-sheet-in: sheet-in 0.35s var(--ease-spring);
+  --animate-scrim: fade 0.35s var(--ease-spring);
 
   /* opacity only: compositor-friendly, no colour halo */
   @keyframes pulse-dot {
@@ -104,8 +106,11 @@
     to { opacity: 1; }
   }
   @keyframes pop {
-    from { opacity: 0; transform: scale(0.85); }
+    from { opacity: 0; transform: scale(0.9); }
     to { opacity: 1; transform: scale(1); }
+  }
+  @keyframes sheet-in {
+    from { transform: translateY(100%); }
   }
 }
 
@@ -154,12 +159,21 @@ body {
 ::selection { background: color-mix(in srgb, var(--color-primary) 30%, transparent); }
 
 /* tactile press for controls: named properties only. Uses the individual
-   `scale` property so it composes with Tailwind's `translate` utilities. */
+   `scale` property so it composes with Tailwind's `translate` utilities.
+   The press lands faster than the release. */
 @utility tap {
   transition-property: scale, background-color, color, opacity;
   transition-duration: 160ms;
   transition-timing-function: var(--ease-spring);
-  &:active { scale: 0.96; }
+  &:active { scale: 0.97; transition-duration: 100ms; }
+}
+/* full-width rows: a scale would shrink a 370 px row by 11 px and pulse while the list is flicked; the
+   highlight shows on the press frame and eases out on release */
+@utility tap-row {
+  transition-property: background-color;
+  transition-duration: 160ms;
+  transition-timing-function: var(--ease-out-soft);
+  &:active { transition-duration: 0ms; }
 }
 
 /* Prevent unwanted iOS callout menus on map gestures and interactive controls without blocking long-press copy on text/links */
@@ -169,6 +183,14 @@ button,
 [role="button"],
 [role="slider"] {
   -webkit-touch-callout: none;
+}
+/* a long press on a control (a departure row is a button) selects its label instead of pressing it */
+button,
+[role="button"],
+[role="tab"],
+[role="switch"],
+[role="radio"] {
+  user-select: none;
 }
 
 /* opaque app surface — panels sit on the map, so they stay solid & readable */
@@ -210,14 +232,17 @@ button,
 .kb-scroll::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--color-text-mute) 28%, transparent); border-radius: 8px; }
 .kb-scroll::-webkit-scrollbar-track { background: transparent; }
 
-/* staggered list entrance (first rows only, subtle) */
-.stagger > * { animation: rise 0.24s var(--ease-spring) backwards; }
-.stagger > *:nth-child(1) { animation-delay: 0.02s; }
-.stagger > *:nth-child(2) { animation-delay: 0.04s; }
-.stagger > *:nth-child(3) { animation-delay: 0.06s; }
-.stagger > *:nth-child(4) { animation-delay: 0.08s; }
-.stagger > *:nth-child(5) { animation-delay: 0.1s; }
-.stagger > *:nth-child(6) { animation-delay: 0.12s; }
+/* staggered list entrance, once per list: a short rise (the sheet around it may still be moving), gaps that
+   shrink row by row, every row from the sixth on with the sixth, all landed by 300 ms */
+.stagger > * { animation: rise-row 0.2s var(--ease-out-soft) backwards; }
+.stagger > *:nth-child(2) { animation-delay: 30ms; }
+.stagger > *:nth-child(3) { animation-delay: 55ms; }
+.stagger > *:nth-child(4) { animation-delay: 75ms; }
+.stagger > *:nth-child(5) { animation-delay: 90ms; }
+.stagger > *:nth-child(n + 6) { animation-delay: 100ms; }
+@keyframes rise-row {
+  from { opacity: 0; transform: translateY(8px); }
+}
 
 /* a journey's strip (JourneySummary) draws in left to right, the way the journey goes */
 .journey-strip { animation: strip-in 0.34s var(--ease-out-soft) 0.05s backwards; }
@@ -339,7 +364,7 @@ button,
   70%, 100% { transform: scale(1.8); opacity: 0; }
 }
 
-/* selected stop: solid core + one expanding ring in the operator colour */
+/* selected stop: solid core + an expanding ring in the operator colour, three times, then the ring stays still */
 .stop-ping-marker { color: var(--color-kb); }
 .stop-ping-marker.is-mzk { color: var(--color-mzk); }
 .stop-ping-marker.is-gzm { color: var(--color-gzm); }
@@ -350,7 +375,7 @@ button,
 .stop-ping .ring {
   position: absolute; inset: 0; border-radius: 999px;
   border: 2px solid currentColor;
-  animation: stop-ring 2s var(--ease-out-soft) infinite;
+  animation: stop-ring 2s var(--ease-out-soft) 3;
 }
 .stop-ping .core {
   position: absolute; inset: 4px; border-radius: 999px;
@@ -756,12 +781,30 @@ button,
 .no-focus-ring:focus,
 .no-focus-ring:focus-visible { outline: none; }
 
+/* a user's theme switch crossfades (lib/client/theme.ts); opacity only, so it stays under reduced motion */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 200ms;
+  animation-timing-function: var(--ease-out-soft);
+}
+
+/* reduced motion: no movement; opacity and colour changes stay */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .leaflet-marker-icon.veh-marker { transition: none; }
   .veh-wrap, .stop-ping .ring, .user-loc-pulse { animation: none; }
   .veh-arrow, .veh-pill { transition: none; }
   .skeleton::after { animation: none; display: none; }
-  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+  /* entrances fade on their own timing; a list's rows together (:nth-child(n): the delays' specificity, later) */
+  .animate-rise, .animate-drop, .animate-pop, .animate-sheet-in { animation-name: fade; }
+  .stagger > *:nth-child(n) { animation-name: fade; animation-delay: 0ms; }
+  .journey-strip, .leaflet-tooltip.route-stop-label > span { animation: none; }
+  .animate-pulse-dot { animation: none; }
+  /* no press scale; transform-only transitions (tab thumbs, switch knobs, carets, rail fills) jump */
+  .tap:active { scale: none; }
+  .transition-transform { transition: none; }
+  .journey-node-pin, .journey-trans-pill { transition: none; }
+  .journey-callout { transition-property: background-color, color, border-color; }
+  .journey-callout-marker:active .journey-callout { transform: none; }
 }
 
