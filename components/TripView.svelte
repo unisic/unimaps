@@ -48,18 +48,21 @@
     computeEta,
     countdown,
     delayClass,
+    delayRule,
     delayStatus,
     delayTxt,
     detectLoopStops,
     displayStopName,
     formatPlatform,
     formatPrzezLoop,
-    hhmmFromSecs,
     isBusStation,
     isMzk,
     notStartedEta,
     operatorColor,
     secsFromHHMM,
+    stopClock,
+    stopDelay,
+    stopVisitIndex,
     wrapDay,
     transitMode,
     tripTimeMatchesStop,
@@ -243,6 +246,8 @@
      and per-stop times are a placeholder (now - scheduled start): show the schedule,
      "czeka na odjazd" and never a delay (backend/src/mzk_state.rs) */
   const notStarted = $derived(isLiveWithLoc && currentVeh?.not_started === true);
+  /* a metro train placed by the timetable (`scheduled`): its position is no fix, so neither "Na żywo" nor the alight flag */
+  const timetablePos = $derived(isLiveWithLoc && currentVeh?.scheduled === true);
 
   /* time since the app got the shown position (in the ⋮ menu), ticking each second while the menu is open. A new
      `fix_at` (MZK: every ping, even a bus standing still; KB: only a changed position, upstream has no ping time)
@@ -327,6 +332,8 @@
       }
     }
 
+    // a cancelled course without a vehicle goes nowhere
+    if (trip.canceled) return { index: 0, isAtStop: false, progress: 0 };
     // no live GPS fix: by the clock (a predicted train by its per-stop forecasts)
     return clockActiveStop(times, now, predicted);
   });
@@ -402,26 +409,33 @@
   const activeProgress = $derived(Math.max(0, Math.min(1, activeStop.progress ?? (isAtStop ? 1 : 0.5))));
   /* the vehicle on the rail in stop units: k = at stop k, k + p = between stops k and k + 1 */
   const railPos = $derived(Math.min(rawTimes.length - 1, Math.max(-0.5, isAtStop ? vti : vti - 1 + activeProgress)));
+  const rule = $derived(delayRule(currentVeh, isGzmTrip && !rail));
+  /* a KB vehicle with `delay_src` decides alone: its null delay is withheld, never replaced by upstream's estimate */
   const headerDelay = $derived(
-    notStarted ? null : (currentVeh?.delay ?? rawTimes[vti ?? -1]?.estimate?.time_diff ?? null),
+    notStarted || trip.canceled
+      ? null
+      : rule === "vehicle"
+        ? (currentVeh?.delay ?? null)
+        : (currentVeh?.delay ?? rawTimes[vti ?? -1]?.estimate?.time_diff ?? null),
   );
   const direction = $derived(trip.direction || vehMeta?.headsign);
   const loopStops = $derived(detectLoopStops(rawTimes));
   const eta = $derived(
-    loading || failed ? "" : vehWord(notStarted ? notStartedEta(trip, now) : computeEta(trip, now, vti, isAtStop, headerDelay)),
+    loading || failed || trip.canceled
+      ? ""
+      : vehWord(notStarted ? notStartedEta(trip, now) : computeEta(trip, now, vti, isAtStop, headerDelay, rule)),
   );
 
+  /* the same visit of the opened stop as the header ETA's */
   const scrollTargetIdx = $derived.by(() => {
     if (vti == null) return -1;
-    const stop = trip.stop;
-    if (stop) {
-      const tappedIdx = rawTimes.findIndex((t) => tripTimeMatchesStop(t, stop));
-      if (tappedIdx >= 0) return tappedIdx;
-    }
-    return vti;
+    const tappedIdx = trip.stop ? stopVisitIndex(rawTimes, trip.stop, vti, trip.isLive) : -1;
+    return tappedIdx >= 0 ? tappedIdx : vti;
   });
 
-  /* centre the active row on open and while the user hasn't manually scrolled away */
+  /* centre the active row on open and while the user hasn't manually scrolled away: only scrolling input counts,
+     a tap on a row, the bell or the flag does not */
+  const SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"]);
   let userScrolled = false;
   $effect(() => {
     const box = scrollEl;
@@ -429,11 +443,22 @@
     const mark = () => {
       userScrolled = true;
     };
+    const onKey = (e: KeyboardEvent) => {
+      if (SCROLL_KEYS.has(e.key)) mark();
+    };
+    // a press right of the content box is on the scrollbar
+    const onDown = (e: PointerEvent) => {
+      if (e.target === box && e.offsetX >= box.clientWidth) mark();
+    };
     box.addEventListener("wheel", mark, { passive: true });
-    box.addEventListener("touchstart", mark, { passive: true });
+    box.addEventListener("touchmove", mark, { passive: true });
+    box.addEventListener("keydown", onKey);
+    box.addEventListener("pointerdown", onDown);
     return () => {
       box.removeEventListener("wheel", mark);
-      box.removeEventListener("touchstart", mark);
+      box.removeEventListener("touchmove", mark);
+      box.removeEventListener("keydown", onKey);
+      box.removeEventListener("pointerdown", onDown);
     };
   });
   $effect(() => {
@@ -551,13 +576,9 @@
   function rowOf(t: TripTime, idx: number) {
     const passed = idx < vti;
     const planned = secsFromHHMM(t.departure_time);
-    /* passed: the recorded arrival; ahead: the live forecast. KB and MZK estimate each stop (else the bus's
-       delay); a zbiorkom estimate is just the bus's delay when the timeline was fetched, the poll's is fresher */
-    const forecast = notStarted
-      ? null
-      : isGzmTrip && !CITY[zbCity].rail
-        ? (headerDelay ?? t.estimate?.time_diff ?? null)
-        : (t.estimate?.time_diff ?? headerDelay);
+    const canceled = t.canceled === true || trip.canceled === true;
+    /* passed: the recorded arrival; ahead: the live forecast, by the same rule as the header (`delayRule`) */
+    const forecast = notStarted ? null : stopDelay(rule, t.estimate?.time_diff, headerDelay);
     const actual =
       !(isLiveWithLoc || predicted) || notStarted || planned == null
         ? null
@@ -567,8 +588,7 @@
             ? planned + forecast
             : null;
     const rowDiff = actual != null && planned != null ? wrapDay(actual - planned) : null;
-    let left = actual != null && !passed ? actual - now : Infinity;
-    if (left < -43200) left += 86400;
+    const left = actual != null && !passed ? wrapDay(actual - now) : Infinity;
     const coord = stopByIndex.get(t.index);
     const selected = !!trip.stop && tripTimeMatchesStop(t, trip.stop);
     const last = idx === rawTimes.length - 1;
@@ -584,11 +604,12 @@
       actual,
       rowDiff,
       bigDiff: rowDiff != null && Math.abs(rowDiff) > 60,
-      soon: !t.canceled && left < 3600 ? countdown(actual, now) : "",
+      clock: actual != null && planned != null && !canceled ? stopClock(planned, rowDiff) : t.departure_time,
+      soon: !canceled && left < 3600 ? countdown(actual, now) : "",
       coord,
       plat: formatPlatform(t.platform, isBusStation(t.stop_name, coord), coord?.rail),
-      canceled: t.canceled === true,
-      status: t.canceled ? (rail ? "bez postoju" : "odwołany") : passed && rowDiff != null ? delayStatus(rowDiff) : "",
+      canceled,
+      status: canceled ? (rail && !trip.canceled ? "bez postoju" : "odwołany") : passed && rowDiff != null ? delayStatus(rowDiff) : "",
       selected,
       first: idx === 0,
       last,
@@ -596,7 +617,7 @@
       al,
       canAlert,
       /* the alight flag on every stop still ahead of a live bus (the bell row keeps its bell) */
-      canAlight: isLiveWithLoc && !notStarted && !t.canceled && idx > vti && !(canAlert && ak),
+      canAlight: isLiveWithLoc && !notStarted && !timetablePos && !canceled && idx > vti && !(canAlert && ak),
       alighting: armed && alight?.idx === idx,
     };
   }
@@ -632,11 +653,15 @@
             {loading ? "Wczytywanie…" : direction ? displayStopName(direction) : `Linia ${trip.line}`}
           </h2>
           <div class="mt-1 flex items-center gap-x-2 text-[12px] text-text-mute">
-            {#if isLiveWithLoc && notStarted}
+            {#if trip.canceled}
+              <!-- the "Kurs odwołany" banner below says it all: no live, forecast or delay mark -->
+            {:else if isLiveWithLoc && notStarted}
               <span class="inline-flex shrink-0 items-center gap-1.5 font-medium text-late">
                 <span class="h-1.5 w-1.5 rounded-full bg-late" aria-hidden="true"></span>
                 Czeka na odjazd
               </span>
+            {:else if timetablePos}
+              <span class="shrink-0 text-text-faint">Z rozkładu</span>
             {:else if isLiveWithLoc}
               <span class="inline-flex shrink-0 items-center gap-1.5 font-medium text-good">
                 <span class="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-good" aria-hidden="true"></span>
@@ -871,7 +896,7 @@
                         ? 'text-text-faint'
                         : 'text-text'} {r.passed && r.rowDiff != null ? 'opacity-75' : ''}"
                   >
-                    {r.actual != null && !r.canceled ? hhmmFromSecs(r.actual) : t.departure_time}
+                    {r.clock}
                   </span>
                 </span>
 
