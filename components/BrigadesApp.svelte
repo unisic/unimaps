@@ -509,7 +509,7 @@
             {@render tabs()}
           </div>
           {#key tab}
-            <div role="tabpanel" id="panel-{tab}" aria-labelledby="tab-{tab}" class="mt-4 animate-fade">
+            <div role="tabpanel" id="panel-{tab}" aria-labelledby="tab-{tab}" tabindex="-1" class="mt-4 animate-fade outline-none">
               {#if tab === "pojazdy"}
                 <FleetList vehicles={data.vehicles} {filters} onFiltersChange={patchFilters} onOpen={openVehicle} {city} />
               {:else}

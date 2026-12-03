@@ -308,7 +308,8 @@ export async function setFleetWatch(side: string, on: boolean, city: City = "bb"
           signal: AbortSignal.timeout(10_000),
         })
       ).ok;
-    if (ok || !on) writeFleetWatch(key, on && ok);
+    // an unsubscribe the server refused (429, 5xx) keeps the watch: the server still pushes
+    if (ok || (!on && !sub)) writeFleetWatch(key, on && ok);
     return ok;
   } catch {
     return false;

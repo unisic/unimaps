@@ -138,6 +138,12 @@ describe("fleet gallery", () => {
     }
     assert.deepEqual(rankHits(fleet, "36WEA", 4).hits.map((v) => v.sideNumber), ["ks-2"]);
   });
+
+  it("ranks on the folded number too", () => {
+    // folded, "KS-224" is the end of the first number (rank 1) and only the start of the second (rank 2)
+    const fleet = [veh("a", { label: "KS-2240" }), veh("b", { label: "EN57AKŚ-224" })];
+    assert.deepEqual(rankHits(fleet, "KS-224", 4).hits.map((v) => v.sideNumber), ["b", "a"]);
+  });
 });
 
 describe("accentOf", () => {

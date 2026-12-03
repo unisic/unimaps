@@ -299,8 +299,9 @@
   onMount(() => {
     const onKey = (e: KeyboardEvent) => {
       // a modal (the vehicle card) covers the bar: focus must not move under it
-      if (document.querySelector('[aria-modal="true"], dialog:modal')) return;
+      const underModal = () => !!document.querySelector('[aria-modal="true"]');
       if ((e.ctrlKey || e.metaKey) && !e.altKey && (e.key === "k" || e.key === "K")) {
+        if (underModal()) return;
         e.preventDefault();
         input?.focus();
         input?.select();
@@ -311,6 +312,7 @@
       if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         const el = document.activeElement as HTMLElement | null;
         if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+        if (underModal()) return;
         e.preventDefault();
         input?.focus();
         input?.select();
@@ -790,10 +792,10 @@
     value={query}
     oninput={(e) => {
       query = e.currentTarget.value;
-      // pin the first hit now: the addresses arriving 350 ms later must not take the highlight from under Enter
-      hiKey = flatItems[0] ? itemKey(flatItems[0]) : null;
       isFocused = true;
       searchPrimed = true;
+      // pin the first hit now: the addresses arriving 350 ms later must not take the highlight from under Enter
+      hiKey = flatItems[0] ? itemKey(flatItems[0]) : null;
     }}
     onfocus={() => {
       isFocused = true;
