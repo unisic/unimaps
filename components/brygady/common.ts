@@ -119,7 +119,8 @@ export const MORE_BUTTON =
 /* surfaces and text buttons the gallery and the statistics tab share */
 export const LIST = "flex flex-col overflow-hidden rounded-2xl border border-hairline bg-surface";
 export const PILL = "min-h-10 rounded-full bg-surface-3 px-4 text-[13px] font-semibold text-text hover:bg-tint/12";
-export const LINK = "min-h-9 rounded-lg px-2 text-[13px] font-medium text-primary hover:bg-primary-dim";
+/** 36 px tall, the hit area 40 px (the ::after) so a row of links keeps its rhythm */
+export const LINK = "relative min-h-9 rounded-lg px-2 text-[13px] font-medium text-primary hover:bg-primary-dim after:absolute after:-inset-0.5 after:content-['']";
 
 export const SERIES_FILL = "#7a6be8";
 export const TRACK_FILL = "var(--color-surface-3)";

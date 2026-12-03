@@ -123,6 +123,8 @@
   {/snippet}
   {#if history.error && !isNotFound(history.error) && !history.data}
     <p class="text-[13px] text-text-mute">Nie udało się wczytać historii. Spróbujemy ponownie za chwilę.</p>
+  {:else if isNotFound(history.error) && !history.data}
+    <p class="text-[13px] text-text-mute">Brak zapisanych kursów z poprzednich dni.</p>
   {:else if !history.data}
     <p class="text-[13px] text-text-mute">Wczytywanie historii…</p>
   {:else if days.length === 0}

@@ -13,6 +13,7 @@
 
   const box = useElementWidth();
   let hover = $state<number | null>(null);
+  let keyboard = $state(false);
   const titleId = $props.id();
 
   const width = $derived(box.width);
@@ -69,6 +70,7 @@
     else if (e.key === "Escape") next = null;
     else return;
     e.preventDefault();
+    keyboard = true;
     hover = next;
   }
 
@@ -87,7 +89,11 @@
       aria-labelledby={titleId}
       tabindex="0"
       onkeydown={onKeyDown}
-      onblur={() => (hover = null)}
+      onfocus={() => (keyboard = true)}
+      onblur={() => {
+        keyboard = false;
+        hover = null;
+      }}
       class="block rounded-lg"
       style:touch-action="pan-y"
     >
@@ -147,7 +153,10 @@
         width={geo.innerW}
         height={geo.innerH + CD_M.b}
         fill="transparent"
-        onpointermove={(e) => pickPointer(e.clientX, e.currentTarget.ownerSVGElement ?? e.currentTarget)}
+        onpointermove={(e) => {
+          keyboard = false;
+          pickPointer(e.clientX, e.currentTarget.ownerSVGElement ?? e.currentTarget);
+        }}
         onpointerdown={(e) => pickPointer(e.clientX, e.currentTarget.ownerSVGElement ?? e.currentTarget)}
         onpointerleave={() => (hover = null)}
       />
@@ -160,6 +169,7 @@
       class="pointer-events-none absolute top-0 z-10 w-max max-w-[min(15rem,calc(100%-8px))] rounded-lg border border-hairline bg-surface-2 px-2.5 py-1.5 text-[12px] text-text shadow-[var(--shadow-float)]"
       style:right={hx > width / 2 ? `${Math.max(4, width - hx + 10)}px` : undefined}
       style:left={hx > width / 2 ? undefined : `${Math.max(4, Math.min(width - 140, hx + 10))}px`}
+      aria-live={keyboard ? "polite" : undefined}
     >
       {hc.title}
     </div>

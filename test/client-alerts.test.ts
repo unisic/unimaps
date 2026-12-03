@@ -1,7 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { alertAction, alertUntil, fleetWatches, forgetFleetWatch, newsPushOn, setNewsPush, tripAlertKey, type Alert } from "../lib/client/alerts";
+import {
+  alertAction,
+  alertUntil,
+  fleetWatches,
+  forgetFleetWatch,
+  newsPushOn,
+  setFleetWatch,
+  setNewsPush,
+  tripAlertKey,
+  type Alert,
+} from "../lib/client/alerts";
 import type { DepartureRow } from "../lib/client/types";
 
 const NOW = 1_800_000_000;
@@ -85,6 +95,52 @@ describe("fleet watches", () => {
       assert.deepEqual([...fleetWatches("gzm")].sort(), ["123", "3_12"]);
     } finally {
       Reflect.deleteProperty(globalThis, "window");
+    }
+  });
+
+  it("keep a watch whose unsubscribe the server refused", async (t) => {
+    const store = new Map([["kb:fleetWatch", JSON.stringify({ "123": Date.now() + 3_600_000 })]]);
+    const sub = { toJSON: () => ({ endpoint: "https://push.test/1" }) };
+    let subscribed: typeof sub | null = sub;
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: { localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) } },
+    });
+    const prevNav = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { serviceWorker: { getRegistration: async () => ({ pushManager: { getSubscription: async () => subscribed } }) } },
+    });
+    Object.defineProperty(globalThis, "Notification", { configurable: true, value: { permission: "granted" } });
+    let status = 503;
+    const fetchMock = t.mock.method(globalThis, "fetch", async () => new Response(null, { status }));
+    try {
+      assert.equal(await setFleetWatch("123", false, "gzm"), false);
+      assert.deepEqual([...fleetWatches("gzm")], ["123"], "a 503 on DELETE: the server still pushes, the button stays on");
+      status = 429;
+      assert.equal(await setFleetWatch("123", false, "gzm"), false);
+      assert.deepEqual([...fleetWatches("gzm")], ["123"]);
+      status = 200;
+      assert.equal(await setFleetWatch("123", false, "gzm"), true);
+      assert.deepEqual([...fleetWatches("gzm")], [], "removed once the server confirmed");
+
+      for (status of [400, 404]) {
+        store.set("kb:fleetWatch", JSON.stringify({ "123": Date.now() + 3_600_000 }));
+        assert.equal(await setFleetWatch("123", false, "gzm"), false);
+        assert.deepEqual([...fleetWatches("gzm")], [], `a ${status} on DELETE: the server holds no watch`);
+      }
+
+      store.set("kb:fleetWatch", JSON.stringify({ "123": Date.now() + 3_600_000 }));
+      subscribed = null;
+      const calls = fetchMock.mock.callCount();
+      assert.equal(await setFleetWatch("123", false, "gzm"), false);
+      assert.deepEqual([...fleetWatches("gzm")], [], "no subscription, no server watch to keep");
+      assert.equal(fetchMock.mock.callCount(), calls);
+    } finally {
+      Reflect.deleteProperty(globalThis, "window");
+      Reflect.deleteProperty(globalThis, "Notification");
+      if (prevNav) Object.defineProperty(globalThis, "navigator", prevNav);
+      else Reflect.deleteProperty(globalThis, "navigator");
     }
   });
 });

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { classifyDelay } from "@/lib/shared/fleet";
 
-  import { CANCELLED_HATCH, ganttEnd, ganttLabel, GRID, hourStep, TICK_TEXT, WAITING_HATCH, type GanttCourse } from "./charts";
+  import { AXIS_END, CANCELLED_HATCH, ganttEnd, ganttLabel, GRID, hourStep, TICK_TEXT, WAITING_HATCH, type GanttCourse } from "./charts";
   import { clockFromSecs, DELAY_FILL, SURFACE } from "./common";
   import HatchPattern from "./HatchPattern.svelte";
   import { useElementWidth } from "./hooks.svelte";
@@ -36,7 +36,7 @@
       if (e > maxEnd) maxEnd = e;
     }
     let x0 = Math.floor(minStart / 3600) * 3600;
-    let x1 = Math.min(86400 + 6 * 3600, Math.ceil(Math.max(maxEnd, nowSecs) / 3600) * 3600);
+    let x1 = Math.min(AXIS_END, Math.ceil(Math.max(maxEnd, nowSecs) / 3600) * 3600);
     if (x1 - x0 < 2 * 3600) {
       x0 = Math.max(0, x1 - 2 * 3600);
       if (x1 - x0 < 2 * 3600) x1 = x0 + 2 * 3600;
