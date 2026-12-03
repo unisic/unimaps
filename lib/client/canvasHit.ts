@@ -57,7 +57,7 @@ function getOrCreate(map: L.Map): MapCoordinator {
   let downY = 0;
   let lastPointerType = "mouse";
   let moved = false;
-  let activePointers = 0;
+  const activePointerIds = new Set<number>();
   let hoverRaf = 0;
   let hoverX = NaN;
   let hoverY = NaN;
@@ -76,8 +76,8 @@ function getOrCreate(map: L.Map): MapCoordinator {
 
   const onPointerDown = (e: PointerEvent) => {
     lastPointerType = e.pointerType || "mouse";
-    activePointers += 1;
-    if (activePointers > 1) {
+    activePointerIds.add(e.pointerId);
+    if (activePointerIds.size > 1) {
       moved = true;
       return;
     }
@@ -87,15 +87,20 @@ function getOrCreate(map: L.Map): MapCoordinator {
   };
 
   const onPointerMoveGuard = (e: PointerEvent) => {
-    if (activePointers === 1 && !moved) {
+    if (activePointerIds.size === 1 && !moved) {
       const dx = e.clientX - downX;
       const dy = e.clientY - downY;
       if (dx * dx + dy * dy > 36) moved = true;
     }
   };
 
-  const onPointerUp = () => {
-    activePointers = Math.max(0, activePointers - 1);
+  const onPointerUp = (e: PointerEvent) => {
+    activePointerIds.delete(e.pointerId);
+  };
+
+  const onWindowBlur = () => {
+    activePointerIds.clear();
+    clearHover();
   };
 
   const onDragOrZoom = () => {
@@ -149,7 +154,7 @@ function getOrCreate(map: L.Map): MapCoordinator {
   };
 
   const onMouseMove = (e: MouseEvent) => {
-    if (!fine || activePointers > 0 || shouldIgnoreTarget(e.target)) {
+    if (!fine || activePointerIds.size > 0 || shouldIgnoreTarget(e.target)) {
       if (hoverClaimed) clearHover();
       return;
     }
@@ -167,8 +172,9 @@ function getOrCreate(map: L.Map): MapCoordinator {
 
   container.addEventListener("pointerdown", onPointerDown, { passive: true, capture: true });
   container.addEventListener("pointermove", onPointerMoveGuard, { passive: true, capture: true });
-  container.addEventListener("pointerup", onPointerUp, { passive: true, capture: true });
-  container.addEventListener("pointercancel", onPointerUp, { passive: true, capture: true });
+  document.addEventListener("pointerup", onPointerUp, { passive: true, capture: true });
+  document.addEventListener("pointercancel", onPointerUp, { passive: true, capture: true });
+  window.addEventListener("blur", onWindowBlur);
   container.addEventListener("click", onClick, true);
   container.addEventListener("contextmenu", onContextMenu, true);
   if (fine) {
@@ -181,10 +187,12 @@ function getOrCreate(map: L.Map): MapCoordinator {
     layers,
     dispose: () => {
       clearHover();
+      activePointerIds.clear();
       container.removeEventListener("pointerdown", onPointerDown, true);
       container.removeEventListener("pointermove", onPointerMoveGuard, true);
-      container.removeEventListener("pointerup", onPointerUp, true);
-      container.removeEventListener("pointercancel", onPointerUp, true);
+      document.removeEventListener("pointerup", onPointerUp, true);
+      document.removeEventListener("pointercancel", onPointerUp, true);
+      window.removeEventListener("blur", onWindowBlur);
       container.removeEventListener("click", onClick, true);
       container.removeEventListener("contextmenu", onContextMenu, true);
       if (fine) {

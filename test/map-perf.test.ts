@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { detectDevicePerf } from "../lib/client/devicePerf";
-import { fleetMarkers, PILL_FORCE_ZOOM, PILL_MIN_ZOOM } from "../lib/client/fleetMarkers";
+import { fleetMarkers, PILL_FORCE_ZOOM, PILL_MIN_ZOOM, shouldUseDots } from "../lib/client/fleetMarkers";
 import { mercatorScale, projectMercator } from "../lib/client/mercator";
 import { buildSpatialGrid } from "../lib/client/spatialGrid";
 import { optimizeVectorStyle, polishLabelExpr, type VectorStyleSpec } from "../lib/client/styleOptimize";
@@ -75,7 +75,7 @@ describe("pre-commit MapLibre vector style optimizer", () => {
         type: "symbol",
         source: "openmaptiles",
         "source-layer": "poi",
-        filter: ["==", ["get", "class"], "railway"],
+        filter: ["all", ["has", "name"], ["==", ["get", "class"], "railway"]],
         layout: { "text-field": ["coalesce", ["get", "name_en"], ["get", "name"]] },
       },
       {
@@ -111,10 +111,19 @@ describe("pre-commit MapLibre vector style optimizer", () => {
 
     const transit = out.layers?.find((l) => l.id === "poi_transit");
     assert.deepEqual(transit?.layout?.["text-field"], ["coalesce", ["get", "name:pl"], ["get", "name"]]);
-    assert.equal((transit?.filter as unknown[])?.[0], "all", "expression filter combined with transit exclusion");
+    assert.equal((transit?.filter as unknown[])?.[0], "all", "expression filter with ['has','name'] receives transit exclusion");
+    assert.equal((transit?.filter as unknown[])?.length, 3);
 
     const legacy = out.layers?.find((l) => l.id === "poi_legacy");
     assert.deepEqual(legacy?.filter, ["==", "class", "shop"], "legacy filter left untouched for MapLibre validation");
+
+    // Idempotent when MapLibre re-runs transformStyle on WebGL context restore
+    const second = optimizeVectorStyle(out, { paint: { background: { "background-color": "#0a0a0e" } } });
+    assert.deepEqual(
+      second.layers?.find((l) => l.id === "poi_transit")?.filter,
+      transit?.filter,
+      "restoring an already-transformed style must not re-wrap POI filters",
+    );
   });
 
   it("prunes minor decorative layers and raises building minzoom on low-end devices", () => {
@@ -196,6 +205,11 @@ describe("adaptive fleetMarkers density fallback", () => {
   const dense = Array.from({ length: 200 }, (_, i) => ({ id: i, lat: 52.2, lon: 21.0 }));
 
   it("falls back to dots below PILL_FORCE_ZOOM when visible count exceeds maxPills, and always draws pills at PILL_FORCE_ZOOM+", () => {
+    assert.equal(shouldUseDots(PILL_MIN_ZOOM - 0.1, 1, 120), true);
+    assert.equal(shouldUseDots(PILL_MIN_ZOOM, 120, 120), false);
+    assert.equal(shouldUseDots(PILL_MIN_ZOOM, 121, 120), true);
+    assert.equal(shouldUseDots(PILL_FORCE_ZOOM, 500, 120), false);
+
     const capped = fleetMarkers(dense, PILL_MIN_ZOOM, box, 120);
     assert.equal(capped.dots, true);
     assert.equal(capped.list.length, 200);

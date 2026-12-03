@@ -73,21 +73,35 @@ const LOW_END_DROP_LAYERS = new Set([
   "road_minor_casing",
 ]);
 
-/** Legacy MapLibre filter operators that cannot be mixed inside modern `["all", ...]` expressions. */
-const LEGACY_FILTER_OPS = new Set(["==", "!=", ">", ">=", "<", "<=", "in", "!in", "has", "!has", "all", "any", "none"]);
+/** Legacy-only filter operators (not valid in MapLibre expression filters). */
+const LEGACY_ONLY_OPS = new Set(["!has", "!in", "none"]);
+/** Comparison operators whose legacy syntax uses a bare property-name string as 1st arg. */
+const COMPARE_OPS = new Set(["==", "!=", ">", ">=", "<", "<="]);
 
+/**
+ * Matches MapLibre style-spec's filter classification (`isExpressionFilter` inverted):
+ * returns true only when `filter` uses legacy filter syntax that cannot be combined inside
+ * modern expression `["all", ...]`. Valid expression clauses like `["has", "name"]` return false.
+ */
 function isLegacyFilter(filter: unknown): boolean {
   if (!Array.isArray(filter) || filter.length === 0) return false;
   const op = filter[0];
   if (typeof op !== "string") return false;
-  if (op === "all" || op === "any" || op === "none") {
+  if (LEGACY_ONLY_OPS.has(op)) return true;
+  if (op === "all" || op === "any") {
     return filter.slice(1).some((sub) => isLegacyFilter(sub));
   }
-  // In legacy filters the 2nd operand is a bare property name string (e.g. `["==", "class", "bus"]`),
-  // whereas expression filters wrap property access in `["get", "class"]` or `["geometry-type"]`.
-  if (LEGACY_FILTER_OPS.has(op) && filter.length >= 2 && typeof filter[1] === "string") {
-    if (op === "has" || op === "!has") return filter[1] !== "$type" && !Array.isArray(filter[1]);
-    return true;
+  if (op === "has") {
+    // Modern expression `["has", key]` (or `["has", key, obj]`) is valid unless referencing legacy `$type`/`$id`
+    return filter[1] === "$type" || filter[1] === "$id";
+  }
+  if (op === "in") {
+    // Legacy `["in", key, v1, v2, ...]` vs modern `["in", needle, haystack]` (length 3, haystack is array/expr/string)
+    return typeof filter[1] === "string" && (filter.length !== 3 || (!Array.isArray(filter[2]) && typeof filter[2] !== "string"));
+  }
+  if (COMPARE_OPS.has(op)) {
+    // Legacy `["==", "class", "shop"]` has bare property string on LHS and non-expression scalar on RHS
+    return typeof filter[1] === "string" && !Array.isArray(filter[2]);
   }
   return false;
 }
@@ -114,6 +128,19 @@ const NOT_TRANSIT_POI_FILTER = [
     ["all", ["==", ["get", "class"], "railway"], ["match", ["get", "subclass"], ["station", "halt"], true, false]],
   ],
 ];
+const NOT_TRANSIT_POI_KEY = JSON.stringify(NOT_TRANSIT_POI_FILTER);
+
+/** True when `filter` already enforces `NOT_TRANSIT_POI_FILTER` as itself or a required `all` conjunct. */
+function hasTransitExclusion(filter: unknown): boolean {
+  if (!Array.isArray(filter)) return false;
+  if (JSON.stringify(filter) === NOT_TRANSIT_POI_KEY) return true;
+  if (filter[0] === "all") {
+    for (let i = 1; i < filter.length; i++) {
+      if (hasTransitExclusion(filter[i])) return true;
+    }
+  }
+  return false;
+}
 
 export function optimizeVectorStyle<T extends VectorStyleSpec>(style: T, opts: OptimizeStyleOptions = {}): T {
   const { paint, pruneDetailLayers = false } = opts;
@@ -167,12 +194,12 @@ export function optimizeVectorStyle<T extends VectorStyleSpec>(style: T, opts: O
       }
     }
 
-    // Strip basemap bus/tram/train stops from POI symbol layers
+    // Strip basemap bus/tram/train stops from POI symbol layers (idempotent across style restores)
     if (orig.type === "symbol" && orig["source-layer"] === "poi") {
       if (!orig.filter) {
         ensureClone();
         layer.filter = NOT_TRANSIT_POI_FILTER;
-      } else if (!isLegacyFilter(orig.filter)) {
+      } else if (!hasTransitExclusion(orig.filter) && !isLegacyFilter(orig.filter)) {
         ensureClone();
         layer.filter = ["all", orig.filter, NOT_TRANSIT_POI_FILTER];
       }

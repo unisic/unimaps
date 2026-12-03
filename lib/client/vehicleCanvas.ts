@@ -17,7 +17,7 @@ import L from "leaflet";
 import { registerCanvasHitLayer } from "./canvasHit";
 import { CITY, cityOfId, getPageCity, type City } from "./city";
 import { getDevicePerf } from "./devicePerf";
-import { PILL_FORCE_ZOOM, PILL_MIN_ZOOM } from "./fleetMarkers";
+import { shouldUseDots } from "./fleetMarkers";
 import { delayClass, delayTxt, displayStopName, transitMode, vehColor, type TransitMode } from "./format";
 import { PH_BUS_FILL, PH_NAV_ARROW_FILL, PH_SUBWAY_FILL, PH_TRAIN_FILL, PH_TRAM_FILL } from "./leafletIcons";
 import { mercatorScale, projectMercator, type PixelPoint } from "./mercator";
@@ -71,6 +71,17 @@ interface DrawnHit {
   onClick: (v: Vehicle) => void;
 }
 
+interface ResolvedItem {
+  vehicle: Vehicle;
+  lat: number;
+  lon: number;
+  heading: number | null;
+  cx: number;
+  cy: number;
+  color: string;
+  onClick: (v: Vehicle) => void;
+}
+
 interface RawGlide {
   fromLat: number;
   fromLon: number;
@@ -79,6 +90,7 @@ interface RawGlide {
   startT: number;
   curLat: number;
   curLon: number;
+  rawBearing: number | null;
   fromDeg: number | null;
   toDeg: number | null;
   curDeg: number | null;
@@ -237,10 +249,12 @@ export class VehicleCanvasRenderer {
   private readonly buckets = new Map<symbol, Bucket>();
   private readonly sprites = new Map<string, PillSprite>();
   private readonly rawGlides = new Map<string, RawGlide>();
-  private readonly colorGroups = new Map<string, number[]>();
+  private readonly colorGroups = new Map<string, ResolvedItem[]>();
   private readonly pt: PixelPoint = { x: 0, y: 0 };
   private readonly sampleBuf: MotionSample = { lat: 0, lon: 0, heading: null, moving: false };
 
+  private resolved: ResolvedItem[] = [];
+  private resolvedCount = 0;
   private hits: DrawnHit[] = [];
   private hitCount = 0;
   private topLeft = L.point(0, 0);
@@ -257,7 +271,7 @@ export class VehicleCanvasRenderer {
   private hoverTooltip: L.Tooltip | null = null;
   private disposed = false;
 
-  private readonly unsubAnim: () => void;
+  private unsubAnim: (() => void) | null = null;
   private readonly unsubHit: () => void;
   private readonly onLogoReady: () => void;
 
@@ -311,13 +325,6 @@ export class VehicleCanvasRenderer {
     map.on("zoomanim", this.onZoomAnim);
     map.on("zoomend", this.onZoomEnd);
 
-    this.unsubAnim = this.anim.addFleetListener((t, smooth) => {
-      this.lastSampleT = t;
-      if (!smooth) this.syncRawGlides(t);
-      else this.stopGlideLoop();
-      if (!this.zooming) this.draw(t);
-    });
-
     this.unsubHit = registerCanvasHitLayer(map, {
       priority: 20,
       hitTest: (cx, cy, touch) => this.findHit(cx, cy, touch) !== null,
@@ -332,6 +339,28 @@ export class VehicleCanvasRenderer {
     });
   }
 
+  private syncAnimSubscription(): void {
+    if (this.buckets.size > 0) {
+      if (!this.unsubAnim) {
+        this.unsubAnim = this.anim.addFleetListener((t, smooth) => {
+          this.lastSampleT = t;
+          if (!smooth) this.syncRawGlides(t);
+          else {
+            this.stopGlideLoop();
+            this.rawGlides.clear();
+          }
+          if (!this.zooming) this.draw(t);
+        });
+      }
+    } else if (this.unsubAnim) {
+      // No visible fleet buckets (e.g. a trip is open): stop fleet frame work without affecting tracked views
+      this.unsubAnim();
+      this.unsubAnim = null;
+      this.stopGlideLoop();
+      this.rawGlides.clear();
+    }
+  }
+
   /** Set or update one VehicleLayer's filtered vehicles (called independently for own fleet and rail overlay). */
   setBucket(key: symbol, vehicles: Vehicle[], onVehicleClick: (v: Vehicle) => void): void {
     if (this.disposed) return;
@@ -340,12 +369,14 @@ export class VehicleCanvasRenderer {
     } else {
       this.buckets.set(key, { vehicles, onVehicleClick });
     }
-    if (!this.anim.isSmoothEnabled()) this.syncRawGlides(performance.now());
+    this.syncAnimSubscription();
+    if (this.buckets.size > 0 && !this.anim.isSmoothEnabled()) this.syncRawGlides(performance.now());
     this.scheduleDraw();
   }
 
   removeBucket(key: symbol): void {
     if (!this.buckets.delete(key)) return;
+    this.syncAnimSubscription();
     this.scheduleDraw();
   }
 
@@ -399,9 +430,9 @@ export class VehicleCanvasRenderer {
 
   private readonly onZoom = (): void => {
     if (this.disposed) return;
-    // Frame-by-frame smooth zoom (mapGlide / pinch): redraw crisply at current zoom with last displayed positions
+    // Frame-by-frame smooth zoom (mapGlide / pinch): redraw crisply at current zoom; in raw mode use now so glides don't rewind
     this.resizeAndPosition();
-    this.draw(this.lastSampleT || performance.now());
+    this.draw(this.anim.isSmoothEnabled() ? (this.lastSampleT || performance.now()) : performance.now());
   };
 
   private readonly onZoomAnim = (e: L.ZoomAnimEvent): void => {
@@ -448,6 +479,7 @@ export class VehicleCanvasRenderer {
             startT: now - GLIDE_MS,
             curLat: v.lat,
             curLon: v.lon,
+            rawBearing: v.bearing,
             fromDeg: v.bearing,
             toDeg: v.bearing,
             curDeg: v.bearing,
@@ -456,13 +488,15 @@ export class VehicleCanvasRenderer {
         }
         const dLat = Math.abs(v.lat - prev.toLat);
         const dLon = Math.abs(v.lon - prev.toLon);
-        if (dLat > 1e-7 || dLon > 1e-7 || v.bearing !== prev.toDeg) {
+        // Compare against the last raw wire bearing (not the unwrapped angle) so 350->10 doesn't re-trigger every poll
+        if (dLat > 1e-7 || dLon > 1e-7 || v.bearing !== prev.rawBearing) {
           // Teleport (>~500 m) or reduced motion snaps immediately
           const bigJump = reduce || dLat > 0.005 || dLon > 0.008;
           prev.fromLat = bigJump ? v.lat : prev.curLat;
           prev.fromLon = bigJump ? v.lon : prev.curLon;
           prev.toLat = v.lat;
           prev.toLon = v.lon;
+          prev.rawBearing = v.bearing;
           prev.fromDeg = bigJump ? v.bearing : prev.curDeg;
           prev.toDeg = v.bearing !== null ? unwrapDeg(prev.fromDeg, v.bearing) : null;
           prev.startT = bigJump ? now - GLIDE_MS : now;
@@ -489,16 +523,18 @@ export class VehicleCanvasRenderer {
   private readonly glideTick = (now: number): void => {
     this.glideRaf = 0;
     if (this.disposed || this.anim.isSmoothEnabled() || document.hidden) return;
-    if (now - this.lastGlideDraw >= this.perf.minFleetFrameMs - 4) {
-      this.lastGlideDraw = now;
-      if (!this.zooming) this.draw(now);
-    }
     let active = false;
     for (const g of this.rawGlides.values()) {
       if (now - g.startT < GLIDE_MS) {
         active = true;
         break;
       }
+    }
+    // Always flush the final resting position when the last glide finishes, even if throttled mid-interval
+    if (!active || now - this.lastGlideDraw >= this.perf.minFleetFrameMs - 4) {
+      this.lastGlideDraw = now;
+      if (!this.zooming) this.draw(now);
+      else if (!active) this.scheduleDraw();
     }
     if (active) this.glideRaf = requestAnimationFrame(this.glideTick);
   };
@@ -682,6 +718,7 @@ export class VehicleCanvasRenderer {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, this.cssW, this.cssH);
     this.hitCount = 0;
+    this.resolvedCount = 0;
 
     if (this.buckets.size === 0) {
       this.hoverId = null;
@@ -702,95 +739,9 @@ export class VehicleCanvasRenderer {
     const originY = pixelOrigin.y + this.topLeft.y;
     const smooth = this.anim.isSmoothEnabled();
 
-    // First pass: resolve positions & cull to padded viewport
-    let visibleTotal = 0;
+    // Single pass: resolve each vehicle once, cull to padded viewport, project, and pool for rendering
     const scratch = this.sampleBuf;
     const pt = this.pt;
-
-    // Count how many vehicles sit in view so dense cities auto-switch to crisp dots below PILL_FORCE_ZOOM
-    // (like zbiorkom.live's server-side density threshold, but computed locally in O(N) float checks)
-    let useDots = zoom < PILL_MIN_ZOOM;
-    if (!useDots && zoom < PILL_FORCE_ZOOM) {
-      for (const bucket of this.buckets.values()) {
-        for (const v of bucket.vehicles) {
-          if (v.lat >= sLat && v.lat <= nLat && v.lon >= wLon && v.lon <= eLon) visibleTotal += 1;
-        }
-      }
-      if (visibleTotal > this.perf.maxPillsInView) useDots = true;
-    }
-
-    const mobile = this.map.getSize().x < 768;
-    let hoveredIdx = -1;
-    let hoveredHeading: number | null = null;
-    let hoveredSprite: PillSprite | null = null;
-    let hoveredColor = "";
-
-    if (useDots) {
-      // Batched dot mode: collect canvas coords grouped by fill color (~3–6 draw calls total)
-      for (const arr of this.colorGroups.values()) arr.length = 0;
-
-      for (const bucket of this.buckets.values()) {
-        const list = bucket.vehicles;
-        for (let i = 0; i < list.length; i++) {
-          const v = list[i];
-          const pos = this.resolvePosition(v, t, smooth, scratch);
-          if (pos.lat < sLat || pos.lat > nLat || pos.lon < wLon || pos.lon > eLon) continue;
-          projectMercator(pos.lat, pos.lon, scale, originX, originY, pt);
-          const cx = pt.x;
-          const cy = pt.y;
-          const color = vehColor(v);
-
-          const idx = this.pushHit(v, pos.lat, pos.lon, cx, cy, DOT_RADIUS, DOT_RADIUS, true, bucket.onVehicleClick);
-          if (v.id === this.hoverId) {
-            hoveredIdx = idx;
-            hoveredColor = color;
-            continue;
-          }
-          let grp = this.colorGroups.get(color);
-          if (!grp) {
-            grp = [];
-            this.colorGroups.set(color, grp);
-          }
-          grp.push(cx, cy);
-        }
-      }
-
-      // Draw all non-hovered dots grouped by color: ONE fill() + ONE stroke() per color
-      ctx.lineWidth = DOT_STROKE;
-      ctx.strokeStyle = "#ffffff";
-      for (const [color, coords] of this.colorGroups) {
-        if (coords.length === 0) continue;
-        ctx.beginPath();
-        for (let i = 0; i < coords.length; i += 2) {
-          const x = coords[i];
-          const y = coords[i + 1];
-          ctx.moveTo(x + DOT_RADIUS, y);
-          ctx.arc(x, y, DOT_RADIUS, 0, TAU);
-        }
-        ctx.fillStyle = color;
-        ctx.fill();
-        ctx.stroke();
-      }
-
-      // Hovered dot drawn last, slightly enlarged
-      if (hoveredIdx >= 0) {
-        const h = this.hits[hoveredIdx];
-        ctx.beginPath();
-        ctx.arc(h.cx, h.cy, DOT_RADIUS + 1.5, 0, TAU);
-        ctx.fillStyle = hoveredColor;
-        ctx.fill();
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = "#ffffff";
-        ctx.stroke();
-        this.syncHoverTooltip(h);
-      } else if (this.hoverId !== null) {
-        this.hoverId = null;
-        this.closeHoverTooltip();
-      }
-      return;
-    }
-
-    // Pill mode: blit cached offscreen pill sprites + rotating Path2D arrows
     for (const bucket of this.buckets.values()) {
       const list = bucket.vehicles;
       for (let i = 0; i < list.length; i++) {
@@ -798,41 +749,153 @@ export class VehicleCanvasRenderer {
         const pos = this.resolvePosition(v, t, smooth, scratch);
         if (pos.lat < sLat || pos.lat > nLat || pos.lon < wLon || pos.lon > eLon) continue;
         projectMercator(pos.lat, pos.lon, scale, originX, originY, pt);
-        const cx = Math.round(pt.x);
-        const cy = Math.round(pt.y);
-
+        const idx = this.resolvedCount++;
         const color = vehColor(v);
-        const hasHeading = pos.heading !== null || this.anim.headingKnown(v.id) || v.bearing != null;
-        const mode = transitMode(v.operator, v.vehicle_type);
-        const net = cityOfId(v.id);
-        const sprite = this.getPillSprite(v.line, color, v.operator, v.agency, mode, hasHeading, !!v.scheduled, net, mobile);
-
-        const idx = this.pushHit(v, pos.lat, pos.lon, cx, cy, sprite.pillW / 2, sprite.pillH / 2, false, bucket.onVehicleClick);
-        if (v.id === this.hoverId) {
-          hoveredIdx = idx;
-          hoveredHeading = hasHeading ? (pos.heading ?? v.bearing ?? 0) : null;
-          hoveredSprite = sprite;
-          continue;
-        }
-        ctx.drawImage(sprite.canvas, cx - sprite.anchorX, cy - sprite.anchorY, sprite.w, sprite.h);
-        if (hasHeading) {
-          this.drawArrow(ctx, cx + sprite.arrowDx, cy, sprite.arrowSize, pos.heading ?? v.bearing ?? 0);
+        if (idx < this.resolved.length) {
+          const item = this.resolved[idx];
+          item.vehicle = v;
+          item.lat = pos.lat;
+          item.lon = pos.lon;
+          item.heading = pos.heading;
+          item.cx = pt.x;
+          item.cy = pt.y;
+          item.color = color;
+          item.onClick = bucket.onVehicleClick;
+        } else {
+          this.resolved.push({
+            vehicle: v,
+            lat: pos.lat,
+            lon: pos.lon,
+            heading: pos.heading,
+            cx: pt.x,
+            cy: pt.y,
+            color,
+            onClick: bucket.onVehicleClick,
+          });
         }
       }
     }
 
-    // Draw hovered pill on top at 1.08x scale (mirrors `.veh-marker:hover .veh-pill`)
-    if (hoveredIdx >= 0 && hoveredSprite) {
-      const h = this.hits[hoveredIdx];
+    const useDots = shouldUseDots(zoom, this.resolvedCount, this.perf.maxPillsInView);
+    const mobile = this.map.getSize().x < 768;
+
+    if (useDots) {
+      // Batched dot mode: group visible resolved items by fill color (~3–6 draw calls total)
+      for (const arr of this.colorGroups.values()) arr.length = 0;
+      let hoveredItem: ResolvedItem | null = null;
+
+      for (let i = 0; i < this.resolvedCount; i++) {
+        const item = this.resolved[i];
+        if (item.vehicle.id === this.hoverId) {
+          hoveredItem = item;
+          continue;
+        }
+        let grp = this.colorGroups.get(item.color);
+        if (!grp) {
+          grp = [];
+          this.colorGroups.set(item.color, grp);
+        }
+        grp.push(item);
+      }
+
+      // Draw each color group and push hits in the EXACT paint order
+      ctx.lineWidth = DOT_STROKE;
+      ctx.strokeStyle = "#ffffff";
+      for (const [color, group] of this.colorGroups) {
+        if (group.length === 0) continue;
+        ctx.beginPath();
+        for (let i = 0; i < group.length; i++) {
+          const item = group[i];
+          ctx.moveTo(item.cx + DOT_RADIUS, item.cy);
+          ctx.arc(item.cx, item.cy, DOT_RADIUS, 0, TAU);
+          this.pushHit(item.vehicle, item.lat, item.lon, item.cx, item.cy, DOT_RADIUS, DOT_RADIUS, true, item.onClick);
+        }
+        ctx.fillStyle = color;
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Hovered dot drawn last AND recorded last so hit-test always matches top-most paint order
+      if (hoveredItem) {
+        const idx = this.pushHit(
+          hoveredItem.vehicle,
+          hoveredItem.lat,
+          hoveredItem.lon,
+          hoveredItem.cx,
+          hoveredItem.cy,
+          DOT_RADIUS,
+          DOT_RADIUS,
+          true,
+          hoveredItem.onClick,
+        );
+        ctx.beginPath();
+        ctx.arc(hoveredItem.cx, hoveredItem.cy, DOT_RADIUS + 1.5, 0, TAU);
+        ctx.fillStyle = hoveredItem.color;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#ffffff";
+        ctx.stroke();
+        this.syncHoverTooltip(this.hits[idx]);
+      } else if (this.hoverId !== null) {
+        this.hoverId = null;
+        this.closeHoverTooltip();
+      }
+      return;
+    }
+
+    // Pill mode: blit cached offscreen pill sprites + rotating Path2D arrows in exact paint order
+    let hoveredItem: ResolvedItem | null = null;
+    let hoveredSprite: PillSprite | null = null;
+    let hoveredHeading: number | null = null;
+
+    for (let i = 0; i < this.resolvedCount; i++) {
+      const item = this.resolved[i];
+      const v = item.vehicle;
+      const cx = Math.round(item.cx);
+      const cy = Math.round(item.cy);
+      const hasHeading = item.heading !== null || this.anim.headingKnown(v.id) || v.bearing != null;
+      const mode = transitMode(v.operator, v.vehicle_type);
+      const net = cityOfId(v.id);
+      const sprite = this.getPillSprite(v.line, item.color, v.operator, v.agency, mode, hasHeading, !!v.scheduled, net, mobile);
+
+      if (v.id === this.hoverId) {
+        hoveredItem = item;
+        hoveredSprite = sprite;
+        hoveredHeading = hasHeading ? (item.heading ?? v.bearing ?? 0) : null;
+        continue;
+      }
+
+      ctx.drawImage(sprite.canvas, cx - sprite.anchorX, cy - sprite.anchorY, sprite.w, sprite.h);
+      if (hasHeading) {
+        this.drawArrow(ctx, cx + sprite.arrowDx, cy, sprite.arrowSize, item.heading ?? v.bearing ?? 0);
+      }
+      this.pushHit(v, item.lat, item.lon, cx, cy, sprite.pillW / 2, sprite.pillH / 2, false, item.onClick);
+    }
+
+    // Draw hovered pill on top at 1.08x scale AND record its hit last so clicks always hit the visible top pill
+    if (hoveredItem && hoveredSprite) {
+      const cx = Math.round(hoveredItem.cx);
+      const cy = Math.round(hoveredItem.cy);
+      const idx = this.pushHit(
+        hoveredItem.vehicle,
+        hoveredItem.lat,
+        hoveredItem.lon,
+        cx,
+        cy,
+        hoveredSprite.pillW / 2,
+        hoveredSprite.pillH / 2,
+        false,
+        hoveredItem.onClick,
+      );
       ctx.save();
-      ctx.translate(h.cx, h.cy);
+      ctx.translate(cx, cy);
       ctx.scale(1.08, 1.08);
       ctx.drawImage(hoveredSprite.canvas, -hoveredSprite.anchorX, -hoveredSprite.anchorY, hoveredSprite.w, hoveredSprite.h);
       if (hoveredHeading !== null) {
         this.drawArrow(ctx, hoveredSprite.arrowDx, 0, hoveredSprite.arrowSize, hoveredHeading);
       }
       ctx.restore();
-      this.syncHoverTooltip(h);
+      this.syncHoverTooltip(this.hits[idx]);
     } else if (this.hoverId !== null) {
       this.hoverId = null;
       this.closeHoverTooltip();
@@ -900,7 +963,7 @@ export class VehicleCanvasRenderer {
     const padX = touch ? 8 : 3;
     const padY = touch ? 8 : 3;
 
-    // Reverse order: top-most drawn item (including hovered item) wins
+    // Reverse paint order: top-most painted item (including hovered item) wins
     for (let i = this.hitCount - 1; i >= 0; i--) {
       const h = this.hits[i];
       if (h.dot) {
@@ -968,7 +1031,8 @@ export class VehicleCanvasRenderer {
     if (this.dirtyRaf) cancelAnimationFrame(this.dirtyRaf);
     this.stopGlideLoop();
     this.closeHoverTooltip();
-    this.unsubAnim();
+    this.unsubAnim?.();
+    this.unsubAnim = null;
     this.unsubHit();
     logoWaiters.delete(this.onLogoReady);
     this.map.off("move", this.onMove);
@@ -980,6 +1044,7 @@ export class VehicleCanvasRenderer {
     this.canvas.remove();
     this.sprites.clear();
     this.buckets.clear();
+    this.rawGlides.clear();
     releaseVehicleAnimator(this.map);
   }
 }

@@ -519,7 +519,7 @@ export class StopsCanvasRenderer {
     const originY = pixelOrigin.y + this.topLeft.y;
     const pt = this.pt;
 
-    let hoveredIdx = -1;
+    let hovered: DrawnStop | null = null;
 
     for (let i = 0; i < inView.length; i++) {
       const s = inView[i];
@@ -527,22 +527,22 @@ export class StopsCanvasRenderer {
       const cx = Math.round(pt.x);
       const cy = Math.round(pt.y);
       const sprite = this.getSprite(s);
-      const idx = this.pushDrawn(s, cx, cy, sprite.hitR, sprite);
       if (s.id === this.hoverStopId) {
-        hoveredIdx = idx;
+        hovered = { stop: s, cx, cy, hitR: sprite.hitR, sprite };
         continue;
       }
+      this.pushDrawn(s, cx, cy, sprite.hitR, sprite);
       ctx.drawImage(sprite.canvas, cx - sprite.anchorX, cy - sprite.anchorY, sprite.w, sprite.h);
     }
 
-    if (hoveredIdx >= 0) {
-      const h = this.drawn[hoveredIdx];
+    if (hovered) {
+      this.pushDrawn(hovered.stop, hovered.cx, hovered.cy, hovered.hitR, hovered.sprite);
       ctx.save();
-      ctx.translate(h.cx, h.cy);
+      ctx.translate(hovered.cx, hovered.cy);
       ctx.scale(1.15, 1.15);
-      ctx.drawImage(h.sprite.canvas, -h.sprite.anchorX, -h.sprite.anchorY, h.sprite.w, h.sprite.h);
+      ctx.drawImage(hovered.sprite.canvas, -hovered.sprite.anchorX, -hovered.sprite.anchorY, hovered.sprite.w, hovered.sprite.h);
       ctx.restore();
-      this.syncHoverTooltip(h.stop);
+      this.syncHoverTooltip(hovered.stop);
     } else if (this.hoverStopId !== null) {
       this.hoverStopId = null;
       this.closeHoverTooltip();
