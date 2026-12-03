@@ -423,10 +423,29 @@
     };
   });
 
-  function toggleMenu() {
+  function menuPos(): { top: number; right: number } | null {
     const r = menuBtn?.getBoundingClientRect();
-    menuAt = menuAt || !r ? null : { top: r.bottom + 6, right: Math.max(12, window.innerWidth - r.right) };
+    return r ? { top: r.bottom + 6, right: Math.max(12, window.innerWidth - r.right) } : null;
   }
+  function toggleMenu() {
+    menuAt = menuAt ? null : menuPos();
+  }
+  /* the menu is position: fixed, placed once from the button's rect: when the sheet settles to another
+     snap, its height transition ends or the viewport shifts (iOS), the button moves and the menu stayed
+     behind, hanging over the stop list. Follow the button every frame while it is open (one rect read). */
+  const menuOpen = $derived(menuAt != null);
+  $effect(() => {
+    if (!menuOpen) return;
+    let raf = 0;
+    const follow = () => {
+      const p = menuPos();
+      const cur = untrack(() => menuAt);
+      if (p && cur && (Math.abs(p.top - cur.top) > 0.5 || Math.abs(p.right - cur.right) > 0.5)) menuAt = p;
+      raf = requestAnimationFrame(follow);
+    };
+    raf = requestAnimationFrame(follow);
+    return () => cancelAnimationFrame(raf);
+  });
 
   const feats = $derived(currentVeh?.features);
   const locateFix = $derived(
