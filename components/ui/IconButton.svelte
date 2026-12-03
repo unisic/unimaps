@@ -15,13 +15,14 @@
   } = $props();
 </script>
 
+<!-- 40 x 44 on touch, so a header's buttons sit in one gap-free group; the 36 px size only under a mouse -->
 <button
   type="button"
   onclick={onClick}
   aria-label={label}
   title={label}
   aria-pressed={pressed}
-  class="tap grid h-11 w-11 shrink-0 place-items-center rounded-full text-[18px] hover:bg-tint/8 hover:text-text md:h-9 md:w-9 {pressed
+  class="tap grid h-11 w-10 shrink-0 place-items-center rounded-full text-[18px] hover:bg-tint/8 hover:text-text pointer-fine:md:h-9 pointer-fine:md:w-9 {pressed
     ? 'text-primary'
     : 'text-text-mute'}"
 >

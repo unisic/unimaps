@@ -4,7 +4,7 @@
   import BottomSheet from "@/components/BottomSheet.svelte";
   import type { GeoStatus } from "@/components/hooks.svelte";
   import Icon from "@/components/Icon.svelte";
-  import { CaretRightIcon, MapPinIcon, PersonSimpleWalkIcon, XIcon } from "@/components/icon-paths";
+  import { CaretRightIcon, XIcon } from "@/components/icon-paths";
   import EmptyState from "@/components/ui/EmptyState.svelte";
   import ErrorState from "@/components/ui/ErrorState.svelte";
   import IconButton from "@/components/ui/IconButton.svelte";
@@ -143,12 +143,9 @@
 <BottomSheet {desktop} {onClose} ariaLabel="Odjazdy w pobliżu">
   {#snippet header()}
     <header class="px-4 pb-3 pt-2 md:pt-4">
-      <div class="flex items-center gap-3">
-        <span class="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-tint/6 text-[18px] text-text-mute">
-          <Icon icon={place ? MapPinIcon : PersonSimpleWalkIcon} />
-        </span>
+      <div class="flex items-center gap-2">
         <div class="min-w-0 flex-1">
-          <h2 class="truncate text-[17px] font-semibold leading-tight tracking-tight text-text">
+          <h2 class="truncate text-[16px] font-semibold leading-tight tracking-tight text-text">
             {place ? place.name : "W pobliżu"}
           </h2>
           <p class="mt-0.5 truncate text-[12px] text-text-faint">
@@ -193,16 +190,14 @@
           <button
             type="button"
             onclick={() => onSelectStop(s)}
-            class="tap flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left hover:bg-tint/5 active:bg-tint/8"
+            class="tap flex min-h-11 w-full items-center gap-2 rounded-xl px-2 py-2 text-left hover:bg-tint/5 active:bg-tint/8"
           >
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-[14.5px] font-semibold text-text">
-                {displayStopName(s.name)}{#if s.symbol}<span class="ml-1.5 font-normal text-text-faint">{s.symbol}</span>{/if}
-              </p>
-              <p class="mt-0.5 text-[12px] tabular-nums text-text-faint">
-                {formatDistance(dist)}, {formatWalk(dist)}
-              </p>
-            </div>
+            <!-- one line: a long name takes the walk time's room first, never the distance's -->
+            <p class="min-w-0 flex-auto truncate text-[14.5px] font-semibold text-text">
+              {displayStopName(s.name)}{#if s.symbol}<span class="ml-1.5 font-normal text-text-faint">{s.symbol}</span>{/if}
+            </p>
+            <span class="shrink-0 text-[12px] tabular-nums text-text-faint">{formatDistance(dist)}</span>
+            <span class="min-w-0 shrink-[1000] truncate text-[12px] tabular-nums text-text-faint">{formatWalk(dist)}</span>
             <Icon icon={CaretRightIcon} class="shrink-0 text-text-faint" />
           </button>
           {#if rows === undefined}
