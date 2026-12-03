@@ -751,8 +751,9 @@
     if (!exec) return;
     let ac: AbortController | null = null;
     let lastOk = Date.now();
+    let ended = false;
     const refresh = async () => {
-      if (document.hidden || ac) return;
+      if (document.hidden || ac || ended) return;
       ac = new AbortController();
       try {
         const resp = await fetchJSON<TripExecutionResponse>(
@@ -762,6 +763,21 @@
         if (g !== tripSeq || !resp?.trip || trip?.gen !== g) return;
         lastOk = Date.now();
         const times = resp.trip.times ?? [];
+        // a zbiorkom exec id is the vehicle: past the terminus it answers the bus's next course, never this one's
+        const was = trip.rawTimes[0];
+        const first = times[0];
+        if (
+          was &&
+          ((resp.trip.line?.name || "?") !== trip.line ||
+            (resp.trip.direction || "") !== trip.direction ||
+            (first &&
+              (first.place_id !== was.place_id ||
+                first.designator !== was.designator ||
+                first.departure_time !== was.departure_time)))
+        ) {
+          ended = true;
+          return;
+        }
         const vLat = Number(resp.vehicle?.lat);
         const vLon = Number(resp.vehicle?.lon);
         const veh = resp.vehicle && Number.isFinite(vLat) && Number.isFinite(vLon) ? { lat: vLat, lon: vLon } : trip.vehicle;
