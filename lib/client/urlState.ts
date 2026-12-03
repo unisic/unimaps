@@ -71,3 +71,46 @@ export function buildSearch(s: UrlState): string {
   const out = p.toString();
   return out ? `?${out}` : "";
 }
+
+/** What the state -> URL sync does with the History API on one state change. */
+export interface HistoryStep {
+  action: "push" | "back" | "replace" | "none";
+  /** entries to go back (action "back") */
+  steps: number;
+  /** our entries above the one the page was entered with */
+  pushed: number;
+  /** the depth of the sheets that own the entry the page was entered with (a deep link's), at most the depth */
+  base: number;
+}
+
+/** The history write for one sheet depth change (a trip counts 2, a stop or a journey 1, each overlay 1).
+ *  `landing`: the first sync after a deep link was hydrated, whose sheets take the entry the page was entered with.
+ *  `searchChanged`: the rebuilt search differs from location.search. */
+export function historyStep(s: {
+  prevDepth: number;
+  depth: number;
+  pushed: number;
+  base: number;
+  overlays: number;
+  prevOverlays: number;
+  fromPop: boolean;
+  landing: boolean;
+  searchChanged: boolean;
+}): HistoryStep {
+  const base = s.landing ? s.depth : Math.min(s.base, s.depth);
+  const replace: HistoryStep = { action: s.searchChanged ? "replace" : "none", steps: 0, pushed: s.pushed, base };
+  if (s.landing || s.fromPop) return replace;
+  if (s.depth > s.prevDepth) {
+    // a same-URL overlay pushes too, so back closes it
+    if (!s.searchChanged && s.overlays <= s.prevOverlays) return replace;
+    return { action: "push", steps: 0, pushed: s.pushed + 1, base };
+  }
+  if (s.depth < s.prevDepth && s.pushed > 0) {
+    const steps = Math.min(s.pushed, s.prevDepth - s.depth);
+    // the last entry would go while a sheet above the landing one stays (a trip opened from the map is two levels
+    // on one entry, replaced by a stop): that sheet takes the entry over, so back still closes it
+    if (steps === s.pushed && s.depth > base) return replace;
+    return { action: "back", steps, pushed: s.pushed - steps, base };
+  }
+  return replace;
+}

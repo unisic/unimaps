@@ -29,7 +29,7 @@
   import { isForeignAgency } from "@/lib/shared/cities";
   import { isFleetCity } from "@/lib/client/fleet";
   import { prefetchFavoriteTimetables } from "@/lib/client/timetable";
-  import { buildSearch, parseUrlState, type UrlState } from "@/lib/client/urlState";
+  import { buildSearch, EMPTY_URL_STATE, historyStep, parseUrlState, type UrlState } from "@/lib/client/urlState";
   import { schedTripKey, vehicleTripKey } from "@/lib/shared/departures";
   import type { StatusBody } from "@/lib/shared/status";
   import { outageText } from "@/lib/client/outage";
@@ -1134,8 +1134,8 @@
       return;
     }
     const ids = [dl.stop, dl.exec, dl.trip].filter((id) => id != null);
-    // each link waits for its own network's stops: a rail-only link must not hang on a failing page-city request
-    if (ids.some((id) => cityOfId(id) !== RAIL_NET) && stops.length === 0) return;
+    // each link waits for its own network's stops, unless they failed: a rail-only link must not hang on a failing page-city request
+    if (ids.some((id) => cityOfId(id) !== RAIL_NET) && stops.length === 0 && stopsQ.error === undefined) return;
     // a station or train of the rail overlay waits for its stations, unless they failed
     const railLink = ids.some((id) => cityOfId(id) === RAIL_NET);
     if (railLink && railStops.length === 0 && railStopsQ.error === undefined) return;
@@ -1148,7 +1148,17 @@
       if (dlConsumed) return;
       dlConsumed = true;
       if (tripSeq > 0 || selectedStop != null) return;
-      if (dl.stop && !s) showToast("Nie znaleziono przystanku z linku.");
+      if (dl.stop && !s) {
+        showToast("Nie znaleziono przystanku z linku.");
+        // else every moveend rewrites the stale ids and a reload toasts again; an opened trip writes its own
+        urlState = { ...EMPTY_URL_STATE, map: urlState.map };
+        const search = withCity(buildSearch(urlState), city);
+        if (search !== window.location.search) {
+          window.history.replaceState({ kb: true }, "", search || window.location.pathname);
+        }
+      }
+      // the sheets opened below take the entry the page was entered with (historyStep)
+      urlSync.landing = s != null || dl.exec != null || dl.trip != null;
       if (s) {
         selectedStop = s;
         if (!dl.map) map?.setView([s.lat, s.lon], 16, { animate: false });
@@ -1168,6 +1178,9 @@
     fromPop: false,
     prevDepth: 0,
     prevOverlays: 0,
+    // historyStep's: the depth owning the entry the page was entered with, and the first sync after hydration
+    base: 0,
+    landing: false,
     // sheets with no URL param of their own: back closes them via onPop
     journey: false,
     ann: false,
@@ -1205,8 +1218,14 @@
     const fromPop = st.fromPop;
     st.fromPop = false;
     // a deep link not hydrated yet (waits for /api/stops) stays in the URL:
-    // urlState keeps initialUrl, so a reload or a copied link still has it
-    if (!dlConsumed) return;
+    // urlState keeps initialUrl, so a reload or a copied link still has it;
+    // a sheet the user opens first wins over it
+    if (!dlConsumed) {
+      if (depth === 0) return;
+      dlConsumed = true;
+    }
+    const landing = st.landing;
+    st.landing = false;
     const staticId = isStatic && lastReq?.kind === "static" ? String(lastReq.tripId) : null;
     const m = untrack(() => map);
     const c = m?.getCenter();
@@ -1217,22 +1236,30 @@
       map: m && c ? { lat: c.lat, lon: c.lng, zoom: m.getZoom() } : urlState.map,
     };
     const search = withCity(buildSearch(urlState), city);
-    if (depth > prev && !fromPop) {
+    const step = historyStep({
+      prevDepth: prev,
+      depth,
+      pushed: st.pushed,
+      base: st.base,
+      overlays,
+      prevOverlays,
+      fromPop,
+      landing,
+      searchChanged: search !== window.location.search,
+    });
+    st.pushed = step.pushed;
+    st.base = step.base;
+    if (step.action === "push") {
       // sheet appeared/deepened: its own history entry, so back closes it
       // (a same-URL overlay pushes too; landing on a deep link does not)
-      if (search !== window.location.search || overlays > prevOverlays) {
-        window.history.pushState({ kb: true }, "", search || window.location.pathname);
-        st.pushed++;
-      }
-    } else if (depth < prev && !fromPop && st.pushed > 0) {
+      window.history.pushState({ kb: true }, "", search || window.location.pathname);
+    } else if (step.action === "back") {
       // closed from the UI: unwind our entries; the popstate handler consumes
       // this and repairs the restored URL if it drifted
-      const steps = Math.min(st.pushed, prev - depth);
-      st.pushed -= steps;
       st.expectPop++;
-      window.history.go(-steps);
-    } else if (search !== window.location.search) {
-      // same-level change (stop to stop, filter, trip kind): replace in place
+      window.history.go(-step.steps);
+    } else if (step.action === "replace") {
+      // same-level change (stop to stop, filter, trip kind), a landing, or a sheet taking over a closed one's entry
       window.history.replaceState({ kb: true }, "", search || window.location.pathname);
     }
   });
