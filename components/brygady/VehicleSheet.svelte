@@ -148,12 +148,10 @@
   /** "KŚ 40124 Rawa" of a train's course, null for a bus */
   const trainOf = (c: { tripName?: string }) => (rail && c.tripName ? trainLabel(c.tripName) : null);
   let cardTab = $state<CardTab>("dzis");
-  // svelte-ignore state_referenced_locally
-  const detail = useVehicleDetail(() => side, city);
+  const detail = useVehicleDetail(() => side, () => city);
   const vehicle = $derived(detail.data?.vehicle);
   // Defer history fetch until the user opens the Historia tab or the vehicle is actively running (for "Nietypowy przydział")
-  // svelte-ignore state_referenced_locally
-  const history = useVehicleHistory(() => (cardTab === "historia" || vehicle?.status === "active" ? side : null), city);
+  const history = useVehicleHistory(() => (cardTab === "historia" || vehicle?.status === "active" ? side : null), () => city);
   let scroller: HTMLDivElement | undefined = $state();
 
   onMount(() => {

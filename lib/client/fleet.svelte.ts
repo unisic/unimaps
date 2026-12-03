@@ -16,6 +16,9 @@ import {
   type VehicleHistoryApiResponse,
 } from "./fleet";
 
+type CityArg = FleetCity | (() => FleetCity);
+const resolveCity = (city: CityArg): FleetCity => (typeof city === "function" ? city() : city);
+
 /**
  * The whole fleet (~150 rows, filtered on the client so typing never waits for the network).
  * The server state changes with the MZK poller every ~5 s; the poll pauses while the tab is hidden.
@@ -24,9 +27,9 @@ import {
  * ponytail: GZM is ~1 350 rows (~0.6 MB uncompressed per changed body), so it polls every 20 s;
  * a delta feed is the upgrade if that ever shows in the traffic.
  */
-export function useFleet(background: () => boolean, city: FleetCity = "bb") {
-  const fleet = swr<FleetApiResponse>(() => cityUrl("/api/fleet", city), fleetFetcher, {
-    refreshInterval: () => (background() ? 60_000 : city === "gzm" ? 20_000 : 10_000),
+export function useFleet(background: () => boolean, city: CityArg = "bb") {
+  const fleet = swr<FleetApiResponse>(() => cityUrl("/api/fleet", resolveCity(city)), fleetFetcher, {
+    refreshInterval: () => (background() ? 60_000 : resolveCity(city) === "gzm" ? 20_000 : 10_000),
     dedupingInterval: 4_000,
   });
   // the transition, not an effect cleanup: a cleanup also runs on unmount
@@ -46,10 +49,10 @@ export function useFleet(background: () => boolean, city: FleetCity = "bb") {
 const detailRefreshMs = (d: VehicleDetailApiResponse | undefined): number => (d && d.vehicle.status !== "active" ? 30_000 : 5_000);
 
 /** One vehicle's day. */
-export function useVehicleDetail(sideNumber: () => string | null, city: FleetCity = "bb") {
+export function useVehicleDetail(sideNumber: () => string | null, city: CityArg = "bb") {
   const key = () => {
     const clean = sideNumber()?.replace(/^#/, "").trim();
-    return clean ? cityUrl(`/api/fleet/${encodeURIComponent(clean)}`, city) : null;
+    return clean ? cityUrl(`/api/fleet/${encodeURIComponent(clean)}`, resolveCity(city)) : null;
   };
   return swr<VehicleDetailApiResponse>(key, fetcher, {
     refreshInterval: detailRefreshMs,
@@ -60,19 +63,18 @@ export function useVehicleDetail(sideNumber: () => string | null, city: FleetCit
 }
 
 /** Today's punctuality timeline: one slot per 5 minutes, so a minute's refresh is plenty (mostly 304). */
-export function useFleetTimeline(enabled: () => boolean, city: FleetCity = "bb") {
-  return swr<FleetTimelineResponse>(() => (enabled() ? cityUrl("/api/fleet/timeline", city) : null), fetcher, {
+export function useFleetTimeline(enabled: () => boolean, city: CityArg = "bb") {
+  return swr<FleetTimelineResponse>(() => (enabled() ? cityUrl("/api/fleet/timeline", resolveCity(city)) : null), fetcher, {
     refreshInterval: 60_000,
     dedupingInterval: 30_000,
   });
 }
 
-
 /** One vehicle's past days: changes once a day (a 304 in between), every 5 s while the server still reads its files. */
-export function useVehicleHistory(sideNumber: () => string | null, city: FleetCity = "bb") {
+export function useVehicleHistory(sideNumber: () => string | null, city: CityArg = "bb") {
   const key = () => {
     const clean = sideNumber()?.replace(/^#/, "").trim();
-    return clean ? cityUrl(`/api/fleet/${encodeURIComponent(clean)}/history`, city) : null;
+    return clean ? cityUrl(`/api/fleet/${encodeURIComponent(clean)}/history`, resolveCity(city)) : null;
   };
   return swr<VehicleHistoryApiResponse>(key, fetcher, {
     refreshInterval: (d) => (d && !d.complete ? 5_000 : 15 * 60_000),
