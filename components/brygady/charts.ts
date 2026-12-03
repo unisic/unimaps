@@ -49,6 +49,9 @@ export interface GanttCourse {
   notStarted?: boolean;
 }
 
+/** Last second a day chart's x axis reaches: a service day runs on past midnight, to 06:00 */
+export const AXIS_END = 86400 + 6 * 3600;
+
 /** End of a course on the chart axis: a course across midnight ends past 86400 (the server wraps it to 00:xx). */
 export const ganttEnd = ({ course: c }: GanttCourse) => Math.max(c.endSecs < c.startSecs ? c.endSecs + 86400 : c.endSecs, c.startSecs + 60);
 

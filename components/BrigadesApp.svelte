@@ -347,7 +347,7 @@
           type="button"
           aria-pressed={elecOn}
           onclick={() => showInGallery({ fuel: elecOn ? "all" : "electric" })}
-          class="inline-flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] tabular-nums transition-colors {elecOn
+          class="relative inline-flex min-h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12.5px] tabular-nums transition-colors after:absolute after:-inset-1 after:content-[''] {elecOn
             ? 'border-primary/50 bg-primary-dim text-text'
             : 'border-hairline bg-surface hover:border-tint/15 hover:text-text'}"
         >
@@ -498,7 +498,7 @@
               <button
                 type="button"
                 onclick={() => void fleet.mutate()}
-                class="min-h-8 rounded-lg px-2 font-semibold text-primary hover:bg-primary-dim"
+                class="relative min-h-8 rounded-lg px-2 font-semibold text-primary hover:bg-primary-dim after:absolute after:-inset-1 after:content-['']"
               >
                 Odśwież
               </button>

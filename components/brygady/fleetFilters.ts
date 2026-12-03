@@ -6,7 +6,7 @@ export type StatusFilter = "all" | "active" | "late" | "waiting" | "depot" | "ra
 
 export interface FleetFilters {
   status: StatusFilter;
-  /** "" = every company (only GZM names one) */
+  /** "" = every company (only GZM names one), NO_COMPANY = the vehicles without one */
   company: string;
   /** "none" = the vehicles whose data lacks the value */
   fuel: "all" | FleetFuelType | "none";
@@ -18,6 +18,9 @@ export interface FleetFilters {
   /** null = every model, "" = the vehicles without one */
   model: string | null;
 }
+
+/** a key no company name can be, so "no company" never reads as "every company" */
+export const NO_COMPANY = "\0none";
 
 export const DEFAULT_FILTERS: FleetFilters = { status: "all", company: "", fuel: "all", length: "all", year: -1, line: "", model: null };
 
@@ -60,6 +63,8 @@ const FUEL_SLUG: Record<FleetFilters["fuel"], string> = {
 const LENGTH_SLUG: Record<FleetFilters["length"], string> = { all: "", MINI: "mini", MIDI: "midi", MAXI: "maxi", MEGA: "przegubowy", none: "brak" };
 /** `model=` value for the vehicles without a model */
 const NO_MODEL = "nieustalony";
+/** `przewoznik=` value for the vehicles without a company */
+const NO_COMPANY_SLUG = "brak";
 /** a query value is free text until it matches the data: cap what ends up in a chip */
 const MAX_TEXT = 80;
 
@@ -72,7 +77,7 @@ export function filtersFromParams(p: URLSearchParams): FleetFilters {
   const text = (k: string) => (p.get(k) ?? "").trim().slice(0, MAX_TEXT);
   return {
     status: keyOf(STATUS_SLUG, p.get("status"), "all"),
-    company: text("przewoznik"),
+    company: text("przewoznik") === NO_COMPANY_SLUG ? NO_COMPANY : text("przewoznik"),
     fuel: keyOf(FUEL_SLUG, p.get("naped"), "all"),
     length: keyOf(LENGTH_SLUG, p.get("dlugosc"), "all"),
     year: YEAR_BINS.findIndex((b) => b.slug === p.get("rocznik")),
@@ -85,7 +90,7 @@ export function filtersFromParams(p: URLSearchParams): FleetFilters {
 export function filtersToParams(f: FleetFilters, p: URLSearchParams): void {
   const put = (k: string, v: string) => (v ? p.set(k, v) : p.delete(k));
   put("status", STATUS_SLUG[f.status]);
-  put("przewoznik", f.company);
+  put("przewoznik", f.company === NO_COMPANY ? NO_COMPANY_SLUG : f.company);
   put("naped", FUEL_SLUG[f.fuel]);
   put("dlugosc", LENGTH_SLUG[f.length]);
   put("rocznik", YEAR_BINS[f.year]?.slug ?? "");
