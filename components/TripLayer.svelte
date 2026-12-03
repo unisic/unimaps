@@ -179,12 +179,14 @@
   $effect(() => {
     const anim = animator;
     const id = trackId;
-    if (!anim || id === null || !routed || routed.length < 2 || !tripStops || !rawTimes) return;
+    // the 30 s refresh replaces both arrays: tracking them would detach the bus and re-project it on every refresh
+    const [stops, times] = untrack(() => [tripStops, rawTimes] as const);
+    if (!anim || id === null || !routed || routed.length < 2 || !stops || !times) return;
     if (liveNotStarted || (tripShapeId && tripShapeId === liveShape)) return;
     const key = `trip:${gen}`;
     // stop coords aligned with the trip's times (current_stop_sequence indexes them)
-    const byTime = new Map(tripStops.map((r) => [r.t, r.s]));
-    const refs = rawTimes.map((t): LatLng | null => {
+    const byTime = new Map(stops.map((r) => [r.t, r.s]));
+    const refs = times.map((t): LatLng | null => {
       const st = byTime.get(t);
       return st ? [st.lat, st.lon] : null;
     });
@@ -223,7 +225,8 @@
         timer = null;
       }
       if (!ctl.signal.aborted) {
-        if (speed !== null) last = { lat: p.lat, lon: p.lon, at: now };
+        // a null answer too (429, no flow data, network): asking again before 500 m or 2 min would not change it
+        last = { lat: p.lat, lon: p.lon, at: now };
         anim.store.setTraffic(id, speed, performance.now());
       }
     };
