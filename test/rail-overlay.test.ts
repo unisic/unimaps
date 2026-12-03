@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { CITY, OTHER_CITIES, resolveCity, type City } from "../lib/client/city";
+import { CITY, isPageCity, PAGE_CITIES, resolveCity, type City } from "../lib/client/city";
 import { newerClock, ownFirst, padBBox, RAIL_NET, railNewsOn, railPollOn, stopsBBox } from "../lib/client/railOverlay";
 
 /* the KS network's extent (output/gzm/ks/gtfs.zip, 2026-11-30: Zakopane to Zduńska Wola, Racibórz to Nowy Targ) */
@@ -11,7 +11,8 @@ describe("rail overlay", () => {
   it("is the one rail network, never a page of its own", () => {
     const rail = (Object.keys(CITY) as City[]).filter((c) => CITY[c].rail);
     assert.deepEqual(rail, [RAIL_NET]);
-    assert.ok(!OTHER_CITIES.some((c) => c.id === RAIL_NET));
+    assert.ok(!PAGE_CITIES.includes(RAIL_NET));
+    assert.equal(isPageCity(RAIL_NET), false);
     // ?city=ks, a ks: id or a stored "ks" open the stored city, else GZM
     assert.equal(resolveCity("?city=ks", null), "gzm");
     assert.equal(resolveCity("?city=ks", "rybnik"), "rybnik");

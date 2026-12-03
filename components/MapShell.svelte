@@ -1,13 +1,11 @@
 <script lang="ts">
   import CityCard from "@/components/city/CityCard.svelte";
-  import OtherCities from "@/components/city/OtherCities.svelte";
-  import OthersCard from "@/components/city/OthersCard.svelte";
   import ErrorState from "@/components/ui/ErrorState.svelte";
   import { vehiclesFetcher } from "@/lib/client/api";
   import { preload } from "@/lib/client/swr.svelte";
   import Icon from "@/components/Icon.svelte";
   import { GpsFixIcon } from "@/components/icon-paths";
-  import { CITY, cityAt, cityUrl, isPageCity, loadCity, resolveCity, saveCity, setPageCity, type City } from "@/lib/client/city";
+  import { CITY, cityAt, cityUrl, dropHiddenLink, isPageCity, loadCity, PAGE_CITIES, resolveCity, saveCity, setPageCity, type City } from "@/lib/client/city";
 
   /** The first vehicles request leaves with the city choice, alongside MapApp's chunk (Leaflet + MapLibre), not after
    *  it; useVehicles takes the request over. A failure is the poll's to report then. */
@@ -18,7 +16,11 @@
   /* read once per page load: switching city navigates */
   let choice = $state<City | "pick">(
     (() => {
-      const c = resolveCity(window.location.search, loadCity()) ?? "pick";
+      const { search, pathname, hash } = window.location;
+      // a hidden city's map view or ids would open on the page city: gone from the URL before MapApp reads it
+      const clean = dropHiddenLink(search);
+      if (clean !== search) window.history.replaceState(window.history.state, "", pathname + clean + hash);
+      const c = resolveCity(search, loadCity()) ?? "pick";
       if (c !== "pick") {
         setPageCity(c);
         warm(c);
@@ -29,7 +31,6 @@
       return c;
     })(),
   );
-  let others = $state(false);
 
   function choose(city: City): void {
     saveCity(city);
@@ -109,19 +110,9 @@
               : "Nie udało się ustalić lokalizacji. Wybierz miasto z listy."}
           </p>
         {/if}
-        <CityCard id="bb" big onClick={() => choose("bb")} />
-        <CityCard id="gzm" big onClick={() => choose("gzm")} />
-        {#if others}
-          <div class="flex flex-col rounded-2xl border border-hairline bg-surface p-3 animate-fade">
-            <OtherCities
-              onPick={choose}
-              autoFocus
-              listClassName="kb-scroll max-h-[min(22rem,50dvh)] overflow-y-auto"
-            />
-          </div>
-        {:else}
-          <OthersCard big onClick={() => (others = true)} />
-        {/if}
+        {#each PAGE_CITIES as c (c)}
+          <CityCard id={c} big onClick={() => choose(c)} />
+        {/each}
       </div>
     </div>
   </main>
