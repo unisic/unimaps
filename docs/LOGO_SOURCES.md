@@ -1,8 +1,10 @@
 # Operator logos
 
-Marks of the transit operators shown in the city chooser. Each is the operator's trademark used nominatively
-to label that operator's data; the licence column is what the source page states (Wikimedia Commons) or the
-plain fact that the file came from the operator's own site. Cities without a row show a monogram.
+Marks of the transit operators in public/logos, shown on the city cards (the picker and the menu's city list).
+The cards list only the page cities (`PAGE_CITIES` in lib/client/city.ts), so of this table only rybnik.svg is
+on screen today; the rest stay for the hidden cities. Each is the operator's trademark used nominatively to
+label that operator's data; the licence column is what the source page states (Wikimedia Commons) or the plain
+fact that the file came from the operator's own site. Cities without a row show a monogram.
 
 | city | file | source | licence / basis | note |
 |---|---|---|---|---|
@@ -58,7 +60,7 @@ Pill marks of the rybnik organisers (`agencies` in lib/shared/cities.json), blac
 
 | organiser | file | source | licence / basis | note |
 |---|---|---|---|---|
-| BKM | ../bkm-zory-logo.svg (3 KB) | https://www.zory.pl/typo3conf/ext/dqtemplate/Resources/Public/Images/logo-main.svg | city website, trademark (nominative use) | the flame of the Żory city logo only |
+| ZORY (BKM Żory) | ../bkm-zory-logo.svg (3 KB) | https://www.zory.pl/typo3conf/ext/dqtemplate/Resources/Public/Images/logo-main.svg | city website, trademark (nominative use) | the flame of the Żory city logo only |
 | PAWLOWICE | ../pawlowice-logo.svg (3 KB) | https://commons.wikimedia.org/wiki/File:POL_gmina_Paw%C5%82owice_COA.svg | Public domain (municipal coat of arms, per Commons) | traced with potrace |
 | SWIERKLANY | ../swierklany-logo.svg (9 KB) | https://commons.wikimedia.org/wiki/File:POL_gmina_%C5%9Awierklany_COA.svg | Public domain (municipal coat of arms, per Commons) | traced with potrace |
 

@@ -33,7 +33,7 @@ export const PAGES: Record<string, Page> = {
   "status.html": {
     path: "/status",
     title: "Status danych na żywo | Unimaps",
-    description: "Czy pozycje pojazdów na żywo docierają teraz z każdego regionu: Bielsko-Biała, Metropolia GZM oraz Rybnik, Jastrzębie-Zdrój i Żory.",
+    description: "Czy pozycje pojazdów na żywo docierają teraz i jak docierały przez ostatnie 90 dni: Bielsko-Biała, Metropolia GZM, Rybnik, Jastrzębie-Zdrój i Żory oraz Koleje Śląskie.",
   },
   "404.html": { title: "Nie ma takiej strony | Unimaps", description: SITE_DESCRIPTION },
 };
