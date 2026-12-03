@@ -782,7 +782,12 @@
           ...trip,
           ...(times.length ? { rawTimes: times, stops: resolveTripStops(times, trip.stop) } : {}),
           ...(course.adopt
-            ? { line: resp.trip.line?.name || trip.line, direction: resp.trip.direction || trip.direction }
+            ? {
+                line: resp.trip.line?.name || trip.line,
+                direction: resp.trip.direction || trip.direction,
+                // the empty-open note no longer holds over a running timeline
+                note: trip.note === NOT_STARTED || trip.note === OFF_TRIP ? null : trip.note,
+              }
             : {}),
           vehicle: veh,
           vti: resp.vehicle_trip_index ?? trip.vti,
