@@ -1,4 +1,4 @@
-import { fetchJSON, HttpError, vehiclesClock, vehiclesFetcher, vehiclesPollDelay } from "@/lib/client/api";
+import { fetchJSON, HttpError, serverNowSec, vehiclesClock, vehiclesFetcher, vehiclesPollDelay } from "@/lib/client/api";
 import { CITY, cityUrl, getPageCity, type City } from "@/lib/client/city";
 import { LIVE_FETCH_TIMEOUT_MS } from "@/lib/client/live-poll";
 import { RAIL_NET } from "@/lib/client/railOverlay";
@@ -252,11 +252,13 @@ function subscribeNow(intervalMs: number, fn: () => void): () => void {
   };
 }
 
-/** Seconds since midnight, refreshed every `intervalMs`: keeps countdowns fresh. */
+/** Seconds since midnight on the server's clock (as StopView's boards count; the device's until the first vehicles
+ *  answer), refreshed every `intervalMs`: keeps countdowns fresh. */
 export function useNow(intervalMs = 15000): { readonly current: number } {
-  let now = $state(nowSecs());
+  const serverSecs = () => nowSecs(new Date(serverNowSec() * 1000));
+  let now = $state(serverSecs());
   $effect(() => {
-    const tick = () => (now = nowSecs());
+    const tick = () => (now = serverSecs());
     tick();
     return subscribeNow(intervalMs, tick);
   });
