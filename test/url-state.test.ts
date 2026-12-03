@@ -129,9 +129,12 @@ describe("historyStep", () => {
     ]);
   });
 
-  it("a sheet opened before the deep link hydrated is a user open: it pushes", () => {
-    // MapApp skips the sync at depth 0 until hydration; the user's trip is the first step it sees
-    assert.deepEqual(run([{ depth: 2 }, { depth: 0 }]), { actions: ["push", "back1"], pushed: 0 });
+  it("a trip and its dialog replaced by a journey in one step keep exactly one entry", () => {
+    // bus tap, route dialog over the trip, a connection picked: closing the journey then leaves no orphan entry
+    assert.deepEqual(
+      run([{ depth: 2 }, { depth: 3, overlays: 1, searchChanged: false }, { depth: 1 }, { depth: 0 }]),
+      { actions: ["push", "push", "back1", "back1"], pushed: 0 },
+    );
   });
 
   it("popstate closes never push or go back", () => {

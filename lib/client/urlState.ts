@@ -108,8 +108,11 @@ export function historyStep(s: {
   if (s.depth < s.prevDepth && s.pushed > 0) {
     const steps = Math.min(s.pushed, s.prevDepth - s.depth);
     // the last entry would go while a sheet above the landing one stays (a trip opened from the map is two levels
-    // on one entry, replaced by a stop): that sheet takes the entry over, so back still closes it
-    if (steps === s.pushed && s.depth > base) return replace;
+    // on one entry, replaced by a stop): that sheet takes the lowest entry over, so back still closes it
+    if (steps === s.pushed && s.depth > base) {
+      // onPop's unwind repair rewrites the URL of the entry a back lands on
+      return steps > 1 ? { action: "back", steps: steps - 1, pushed: 1, base } : replace;
+    }
     return { action: "back", steps, pushed: s.pushed - steps, base };
   }
   return replace;
