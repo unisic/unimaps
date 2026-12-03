@@ -11,6 +11,8 @@
   import { adjustStopRoutePoint, injectDetourPoints } from "@/lib/client/detours";
   import { arrivedSecs, displayStopName, operatorColor, tripTimeMatchesStop } from "@/lib/client/format";
   import { makeJourneyPinIcon, makeStopPingIcon, makeUserLocationIcon } from "@/lib/client/leafletIcons";
+  import { hasCanvasHitAt } from "@/lib/client/canvasHit";
+  import { getDevicePerf } from "@/lib/client/devicePerf";
   import { panMotion } from "@/lib/client/motion";
   import { focusPoint, glideTo, installSmoothZoom, isCovered, isLockMove, lockOn } from "@/lib/client/mapGlide";
   import { getSmoothMotion } from "@/lib/client/smoothMotion";
@@ -1428,6 +1430,8 @@
     if (!m) return;
     const popup = L.popup({ className: "kb-popup", closeButton: false, offset: [0, -2], autoPanPadding: [16, 16] });
     const onMenu = (e: L.LeafletMouseEvent) => {
+      // Vehicle and stop canvas markers never open the map point menu (including iOS tapHold)
+      if (hasCanvasHitAt(m, e.containerPoint)) return;
       const el = document.createElement("div");
       el.className = "point-menu";
       for (const [text, end] of [["Trasa stąd", "from"], ["Trasa dotąd", "to"]] as const) {
@@ -1455,7 +1459,16 @@
   $effect(() => {
     if (!map || !raster) return;
     const fb = RASTER_FALLBACK[baseLayer];
-    const layer = L.tileLayer(fb.url, { className: fb.className, maxZoom: 19, attribution: fb.attribution }).addTo(map);
+    const perf = getDevicePerf();
+    const layer = L.tileLayer(fb.url, {
+      className: fb.className,
+      maxZoom: 19,
+      attribution: fb.attribution,
+      updateWhenIdle: perf.rasterUpdateWhenIdle,
+      updateWhenZooming: false,
+      keepBuffer: perf.rasterKeepBuffer,
+      detectRetina: false,
+    }).addTo(map);
     return () => {
       layer.remove();
     };
