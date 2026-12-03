@@ -9,12 +9,21 @@ import { CITY, getPageCity, type City } from "@/lib/client/city";
 import { agencyStyle, lineAgency } from "@/lib/shared/cities";
 import type { TransitMode } from "./format";
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function safeDeg(v: unknown): string {
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isFinite(n)) return "0";
+  // clamp near-zero values so CSS never sees scientific notation like 4.2e-7deg
+  const cleaned = Math.abs(n) < 1e-3 ? 0 : n;
+  return cleaned.toFixed(1);
 }
 
 /*
@@ -39,7 +48,7 @@ export const PH_CARET_UP_FILL =
 const PH_PERSON_WALK_BOLD =
   "M152,84a36,36,0,1,0-36-36A36,36,0,0,0,152,84Zm0-48a12,12,0,1,1-12,12A12,12,0,0,1,152,36Zm68,112a12,12,0,0,1-12,12c-37,0-55.27-18.47-70-33.3-1.71-1.72-3.36-3.4-5-5l-8.63,19.85L159,166.23a12,12,0,0,1,5,9.77v56a12,12,0,0,1-24,0V182.17l-25.37-18.12L83,236.78a12,12,0,1,1-22-9.57l50.06-115.13q-10.64.75-25,8.4a159.78,159.78,0,0,0-29.83,21.23,12,12,0,0,1-16.43-17.5c2.61-2.45,64.36-59.67,104.09-25.18,3.94,3.42,7.64,7.16,11.22,10.78C168.43,123.28,181,136,208,136A12,12,0,0,1,220,148Z";
 const PH_ARROWS_LEFT_RIGHT_BOLD =
-  "M216.49,184.49l-32,32a12,12,0,0,1-17-17L179,188H48a12,12,0,0,1,0-24H179l-11.52-11.51a12,12,0,0,1,17-17l32,32A12,12,0,0,1,216.49,184.49Zm-145-64a12,12,0,0,0,17-17L77,92H208a12,12,0,0,0,0-24H77L88.49,56.49a12,12,0,0,0-17-17l-32,32a12,12,0,0,0,0,17Z";
+  "M216.49,184.49l-32,32a12,12,0,0,1-17-17L179,188H48a12,12,0,0,1,0-24H179l-11.52-11.51a12,12,0,0,1,17-17l32,32A12,12,0,0,1,216.49,184.49Zm-145-64a12,12,0,0,1,17-17L77,92H208a12,12,0,0,0,0-24H77L88.49,56.49a12,12,0,0,0-17-17l-32,32a12,12,0,0,0,0,17Z";
 
 
 const BUS_SVG = `<svg viewBox="0 0 256 256" aria-hidden="true"><path d="${PH_BUS_FILL}"/></svg>`;
@@ -54,8 +63,16 @@ const MODE_SVG: Record<TransitMode, string> = {
     `<path class="veh-poles" d="M108 80 76 16M148 80 116 16"/></svg>`,
 };
 const ARROW_SVG = `<svg viewBox="0 0 256 256" aria-hidden="true"><path transform="rotate(45 128 128)" d="${PH_NAV_ARROW_FILL}"/></svg>`;
-/* one rail network (Koleje Śląskie): its four-bar logo (public/ks-logo.svg) as the pill's white silhouette, like .veh-bus */
-const RAIL_LOGO = `<img class="veh-rail" src="/ks-logo.svg" alt="" aria-hidden="true" draggable="false"/>`;
+/* Inline white vector silhouettes for the high-frequency bus/rail logos: eliminates per-marker CSS filter
+   passes and avoids decoding 26–72 KB base64 PNGs inside 100–400 live vehicle pills. */
+const GZM_LOGO_SVG =
+  `<svg class="veh-bus-svg" viewBox="0 0 68 40" aria-hidden="true"><path d="M39.88 19.83L59.82 0.01H67.79V39.66H39.88V19.83ZM0 39.66H19.94L39.88 19.83V0.01H27.91L0 27.76V39.66Z"/></svg>`;
+const KS_BAR =
+  "M2.6 172.3L98.4 50.7C132.8 16 165.1-1.3 210.5 0.2C220.2 0.6 243.7 2.8 243.7 2.8L241.1 2.3L145.2 123.9C110.9 158.7 78.5 175.9 33.1 174.4C23.4 174 0 171.8 0 171.8Z";
+const RAIL_LOGO_SVG =
+  `<svg class="veh-rail-svg" viewBox="0 0 694 175" aria-hidden="true">` +
+  `<path d="${KS_BAR}"/><path d="${KS_BAR}" transform="translate(150 0)"/><path d="${KS_BAR}" transform="translate(300 0)"/><path d="${KS_BAR}" transform="translate(450 0)"/>` +
+  `</svg>`;
 
 /**
  * Vehicle pill icon: the operator logo, or a tram / metro / train / trolleybus glyph for those modes.
@@ -76,11 +93,11 @@ export function makeVehicleIcon(
   /** the vehicle's network (`cityOfId(v.id)`), when it is not the page's: a rail network's pill shows its mark */
   city?: City,
 ): L.DivIcon {
-  const hasHeading = bearing != null;
-  const rail = city != null && CITY[city].rail === true;
+  const hasHeading = bearing != null && Number.isFinite(bearing);
   const arrow = hasHeading
-    ? `<span class="veh-arrow" style="transform:rotate(${bearing}deg)">${ARROW_SVG}</span>`
+    ? `<span class="veh-arrow" style="transform:rotate(${safeDeg(bearing)}deg)">${ARROW_SVG}</span>`
     : "";
+  const rail = city != null && CITY[city].rail === true;
   // the pill draws the mark as a white silhouette (13 px high, the rail operator's 8 px): only marks made for that
   // (app, MZK, GZM, a merged city's operators, the rail operator); most city logos would be a blob, so the other
   // zbiorkom cities get the bus glyph on their own colour
@@ -94,16 +111,18 @@ export function makeVehicleIcon(
           ? "/gzm-logo.svg"
           : (agencyStyle(page, lineAgency(page, agency, line))?.logo ?? null);
   const brandIcon = rail
-    ? RAIL_LOGO
-    : mode === "bus" && logo
-      ? `<img class="veh-bus" src="${logo}" alt="" aria-hidden="true" draggable="false"/>`
-      : MODE_SVG[mode];
+    ? RAIL_LOGO_SVG
+    : mode === "bus" && logo === "/gzm-logo.svg"
+      ? GZM_LOGO_SVG
+      : mode === "bus" && logo
+        ? `<img class="veh-bus" src="${escapeHtml(logo)}" alt="" aria-hidden="true" draggable="false"/>`
+        : MODE_SVG[mode];
   const opClass = operator === "GZM" ? " veh-gzm" : operator === "MZK" ? " veh-mzk" : "";
 
   return L.divIcon({
     className: `veh-marker${opClass}${scheduled ? " veh-sched" : ""}`,
     html:
-      `<div class="veh-wrap"><div class="veh-pill${hasHeading ? "" : " no-heading"}" style="background:${color}">` +
+      `<div class="veh-wrap"><div class="veh-pill${hasHeading ? "" : " no-heading"}" style="background:${escapeHtml(color)}">` +
       arrow +
       brandIcon +
       `<span class="veh-line">${escapeHtml(line || "?")}</span>` +
@@ -147,7 +166,7 @@ export function makeStopIcon(
   const opClass = stopOpClass(operator);
   const ag = operator === "GZM" ? agencyStyle(getPageCity(), agency) : null;
   // every part of the marker drawn in var(--color-gzm) follows
-  const agStyle = ag ? ` style="--color-gzm:${ag.color}"` : "";
+  const agStyle = ag ? ` style="--color-gzm:${escapeHtml(ag.color)}"` : "";
   const poleTag = pole ? `<span class="stop-mk-pole">${escapeHtml(pole)}</span>` : "";
   const stnTitle =
     operator === "BOTH"
@@ -160,16 +179,17 @@ export function makeStopIcon(
   if (isStation) {
     return L.divIcon({
       className: `stop-mk-icon${opClass}`,
-      html: `<div class="stop-mk is-station${opClass}"${agStyle}><span class="stop-mk-sign stop-mk-station" title="${stnTitle}">${BUS_SVG}</span>${poleTag}</div>`,
+      html: `<div class="stop-mk is-station${opClass}"${agStyle}><span class="stop-mk-sign stop-mk-station" title="${escapeHtml(stnTitle)}">${BUS_SVG}</span>${poleTag}</div>`,
       iconSize: [34, 34],
       iconAnchor: [17, 17],
     });
   }
 
   const arrows = dirs
+    .filter((d) => typeof d === "number" && Number.isFinite(d))
     .map(
       (d) =>
-        `<span class="stop-dir" style="transform:rotate(${d}deg)"><span class="stop-dir-ptr">${STOP_ARROW_SVG}</span></span>`,
+        `<span class="stop-dir" style="transform:rotate(${safeDeg(d)}deg)"><span class="stop-dir-ptr">${STOP_ARROW_SVG}</span></span>`,
     )
     .join("");
 
@@ -196,7 +216,7 @@ export function makeStopPingIcon(operator?: "KB" | "MZK" | "GZM" | "BOTH", agenc
   const color = ag?.color;
   return L.divIcon({
     className: `stop-ping-marker${opClass}`,
-    html: `<div class="stop-ping"${color ? ` style="color:${color}"` : ""}><span class="ring"></span><span class="core"></span></div>`,
+    html: `<div class="stop-ping"${color ? ` style="color:${escapeHtml(color)}"` : ""}><span class="ring"></span><span class="core"></span></div>`,
     iconSize: [20, 20],
     iconAnchor: [10, 10],
   });

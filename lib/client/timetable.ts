@@ -1,8 +1,9 @@
-import { cityOfId } from "@/lib/client/city";
+import { cityOfId, getPageCity } from "@/lib/client/city";
 import { fetchJSON, getTripsBatch, isWarming } from "@/lib/client/api";
 import { getFavorites } from "@/lib/client/favorites";
 import { offsetDateISO } from "@/lib/client/format";
 import { loadOffline, pruneOffline, saveOffline } from "@/lib/client/offline";
+import { RAIL_NET } from "@/lib/client/railOverlay";
 import type { TimetableDeparture, TimetableResponse, Trip } from "@/lib/client/types";
 import { warsawDateISO } from "@/lib/shared/departures";
 
@@ -103,16 +104,25 @@ export async function prefetchFavoriteTimetables(): Promise<void> {
   }
   const days = [today, offsetDateISO(today, 1)];
   const favs = getFavorites().slice(0, PREFETCH_MAX);
-  const signal = new AbortController().signal;
   let ok = true;
   for (const d of favs) {
     for (const date of days) {
-      const res = await loadDay(d, date, signal, () => {});
+      const res = await loadDay(d, date, AbortSignal.timeout(15_000), () => {});
       if (res.status !== "ok" || res.offline) ok = false;
     }
   }
   const keep = new Set(favs.flatMap((d) => days.map((date) => ttKey(d, date))));
-  await pruneOffline((key) => !key.startsWith("tt/") || keep.has(key));
+  const pageCity = getPageCity();
+  const protectedStops = new Set<string>([
+    pageCity === "bb" ? "stops" : `stops-${pageCity}`,
+    `stops-${RAIL_NET}`,
+  ]);
+  let keptOtherStops = 0;
+  await pruneOffline((key) => {
+    if (key.startsWith("tt/")) return keep.has(key);
+    if (key.startsWith("stops")) return protectedStops.has(key) || ++keptOtherStops <= 2;
+    return true;
+  });
   // a failed day retries on the next load instead of waiting for tomorrow
   if (ok) {
     try {

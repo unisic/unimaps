@@ -245,6 +245,22 @@ describe("correction", () => {
     }
     assert.ok(Math.abs(prev - stopped) < 60, `got ${prev}`);
   });
+
+  it("a ghost whose stale fix sits >400 m behind still holds and never snaps backwards", () => {
+    const m = createMotionStore();
+    m.setShape(road());
+    m.ingest([V(100, { speed: 18, fix_at: 0 })], 0, 0);
+    let maxS = 100;
+    for (let t = 0; t <= 45_000; t += 100) {
+      const p = at(m, t);
+      assert.ok(p >= maxS - 1e-6, `moved backwards by ${maxS - p} at ${t}`);
+      if (p > maxS) maxS = p;
+    }
+    // Re-ingest the exact same stale fix after 60 s: marker must remain at maxS, never jump back to 100
+    m.ingest([V(100, { speed: 18, fix_at: 0 })], 60_000, 60_000);
+    const after = at(m, 60_100);
+    assert.ok(after >= maxS - 1e-6, `ghost snapped backwards from ${maxS} to ${after}`);
+  });
 });
 
 describe("straight fallback (no road shape)", () => {

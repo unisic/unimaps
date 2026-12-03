@@ -16,9 +16,10 @@ describe("haversineMeters", () => {
 });
 
 describe("formatDistance", () => {
-  it("rounds metres to tens below 1 km, Polish comma above", () => {
+  it("rounds metres to tens below 1 km, Polish comma above, and avoids '1000 m'", () => {
     assert.equal(formatDistance(234), "230 m");
     assert.equal(formatDistance(0), "0 m");
+    assert.equal(formatDistance(996), "1,0 km");
     assert.equal(formatDistance(1000), "1,0 km");
     assert.equal(formatDistance(1400), "1,4 km");
   });
@@ -33,7 +34,7 @@ describe("nearestStops", () => {
     lon,
   });
 
-  it("orders nearest first and applies the limit", () => {
+  it("orders nearest first, applies the limit, and respects maxDistM", () => {
     const stops = [stop("far", 50.0, 19.0), stop("near", 49.81, 19.0), stop("mid", 49.9, 19.0)];
     const res = nearestStops(stops, { lat: 49.8, lon: 19.0 }, 2);
     assert.deepEqual(
@@ -41,6 +42,11 @@ describe("nearestStops", () => {
       ["near", "mid"],
     );
     assert.ok(res[0].dist < res[1].dist);
+    const bounded = nearestStops(stops, { lat: 49.8, lon: 19.0 }, 5, 5_000);
+    assert.deepEqual(
+      bounded.map((r) => r.s.id),
+      ["near"],
+    );
   });
 });
 

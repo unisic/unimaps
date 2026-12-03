@@ -22,7 +22,7 @@
     {@const w = top > 0 ? (r.value / top) * 100 : 0}
     {@const partW = r.part !== undefined && r.value > 0 ? (r.part / r.value) * 100 : 100}
     {@const color = r.color ?? SERIES_FILL}
-    <li class="flex min-h-8 items-center gap-3" title={r.title} aria-label={r.ariaLabel}>
+    <li class="flex min-h-8 items-center gap-2 sm:gap-3" title={r.title} aria-label={r.ariaLabel}>
       <span class="flex min-w-0 shrink-0 flex-col text-left text-[12.5px] text-text-mute {labelClassName}">
         {#if typeof r.label === "string"}
           <span class="truncate">{r.label}</span>
@@ -31,7 +31,7 @@
           {#if r.label.sub !== undefined}<span class="truncate text-[11.5px] text-text-faint">{r.label.sub}</span>{/if}
         {/if}
       </span>
-      <span class="relative flex h-3.5 flex-1 items-center" aria-hidden="true">
+      <span class="relative flex h-3.5 min-w-[2.5rem] flex-1 items-center" aria-hidden="true">
         <!-- stat-bar: FleetStatsView grows it once, on mount -->
         <span class="stat-bar flex h-full overflow-hidden rounded-r" style:width="{Math.max(w, r.value > 0 ? 1 : 0)}%">
           {#if r.part === undefined}
@@ -44,7 +44,7 @@
           {/if}
         </span>
       </span>
-      <span class="min-w-[4.5rem] shrink-0 text-right text-[12.5px] text-text tabular-nums">{r.valueText}</span>
+      <span class="min-w-[3.75rem] shrink-0 text-right text-[12.5px] text-text tabular-nums sm:min-w-[4.5rem]">{r.valueText}</span>
     </li>
   {/each}
 </ul>

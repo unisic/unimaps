@@ -121,7 +121,10 @@ export function buildDirection(vs: readonly LineVariant[], idxs: readonly number
   idxs.forEach((vi, n) => {
     const v = vs[vi];
     const last = v.stops.length - 1;
-    for (const t of v.times) for (let p = 0; p < last; p++) mine[n][p].times.push(t[p]);
+    for (const t of v.times) {
+      const lim = Math.min(last, t.length);
+      for (let p = 0; p < lim; p++) mine[n][p].times.push(t[p]);
+    }
   });
   for (const r of order) r.times.sort((x, y) => x - y);
   return {
@@ -176,11 +179,12 @@ export function placeVehicles(vs: readonly LineVariant[], dir: LineDirection, ve
     if (n == null) continue;
     const stops = vs[dir.variants[n]].stops;
     const rowOf = dir.rowOf[n];
+    if (!stops.length || !rowOf.length) continue;
     if (v.not_started) {
       out.push({ v, at: rowOf[0] });
       continue;
     }
-    const hint = v.next_stop_seq ?? (v.current_stop_sequence != null ? v.current_stop_sequence + 1 : 0);
+    const hint = v.next_stop_seq ?? (v.geo_seq != null ? v.geo_seq + 1 : v.current_stop_sequence != null ? v.current_stop_sequence + 1 : 0);
     let k = -1;
     stops.forEach((s, i) => {
       if (s.name === v.next_stop_name && (k < 0 || Math.abs(i - hint) < Math.abs(k - hint))) k = i;
@@ -189,7 +193,15 @@ export function placeVehicles(vs: readonly LineVariant[], dir: LineDirection, ve
     const a = stops[k - 1];
     const b = stops[k];
     let at = rowOf[k];
-    if (a && a.lat != null && a.lon != null && b.lat != null && b.lon != null && Number.isFinite(v.lat)) {
+    if (
+      a &&
+      a.lat != null &&
+      a.lon != null &&
+      b.lat != null &&
+      b.lon != null &&
+      Number.isFinite(v.lat) &&
+      Number.isFinite(v.lon)
+    ) {
       const f = along({ lat: a.lat, lon: a.lon }, { lat: b.lat, lon: b.lon }, v);
       at = rowOf[k - 1] + (rowOf[k] - rowOf[k - 1]) * f;
     }

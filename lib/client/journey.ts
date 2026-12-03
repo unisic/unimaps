@@ -16,7 +16,7 @@ export const legMode = (leg: Pick<ConnectionLeg, "tripId" | "operator" | "vehicl
 export const legPoints = (l: JourneyLegResolved): LatLng[] =>
   l.routed && l.routed.length >= 2
     ? l.routed
-    : (l.leg.stops?.flatMap((s): LatLng[] => (s.lat && s.lon ? [[s.lat, s.lon]] : [])) ?? []);
+    : (l.leg.stops?.flatMap((s): LatLng[] => (s.lat != null && s.lon != null ? [[s.lat, s.lon]] : [])) ?? []);
 
 /** One piece of a journey's strip: a ride on a leg, a walk, or a wait at a transfer stop. */
 export type JourneySegment =
@@ -68,13 +68,15 @@ const CALLOUT_AT = [0.25, 0.75, 0.375, 0.625];
  *  callouts placed before it and, among those, lies farthest from the other routes: where the routes part, and
  *  spread along the road they share. Alone, a route takes the first quarter of its longest leg. */
 export function calloutAnchors(routes: readonly (readonly LatLng[][])[]): (LatLng | null)[] {
-  // shortcut: the other routes are measured as 64 points each, not as their full road geometry; two roads
-  // closer together than the gap between those points can read as one, sample finer if callouts crowd there
-  const sparse = routes.map((legs) => {
-    const all = legs.flat();
-    const step = Math.ceil(all.length / 64) || 1;
-    return preparePolyline(all.filter((_, i) => i % step === 0 || i === all.length - 1));
-  });
+  // Keep each leg separate so disconnected transfer legs never form a phantom straight line between stops.
+  const sparse = routes.map((legs) =>
+    legs.flatMap((pts) => {
+      if (pts.length < 2) return [];
+      const step = Math.ceil(pts.length / 48) || 1;
+      const pl = preparePolyline(pts.filter((_, i) => i % step === 0 || i === pts.length - 1));
+      return pl ? [pl] : [];
+    }),
+  );
   let south = Infinity;
   let west = Infinity;
   let north = -Infinity;
@@ -103,8 +105,14 @@ export function calloutAnchors(routes: readonly (readonly LatLng[][])[]): (LatLn
         const p = pointAt(pl, pl.length * f);
         const apart = Math.min(Infinity, ...placed.map((q) => segMeters(p.lat, p.lon, q[0], q[1])));
         let own = 0;
-        sparse.forEach((o, i) => {
-          if (i !== r && o) own += near(projectOnPolyline(o, p.lat, p.lon)?.d ?? reach);
+        sparse.forEach((otherLegs, i) => {
+          if (i === r || !otherLegs.length) return;
+          let minD = reach;
+          for (const o of otherLegs) {
+            const d = projectOnPolyline(o, p.lat, p.lon)?.d;
+            if (d != null && d < minD) minD = d;
+          }
+          own += near(minD);
         });
         // clear of the other callouts first, then away from the other routes (each counts: a twin route must
         // not hide that a third one parts here)

@@ -258,13 +258,25 @@
   let journeySeq = 0;
   /* desktop search results: the hovered (else first) card's route drawn under the panel */
   let preview = $state.raw<JourneyViewState | null>(null);
-  /* an open journey's buses: the only fleet drawn under it (null = none known) */
+  /* an open journey's buses: the only fleet drawn under it (null = none known); keeps previous Set identity when unchanged */
+  let prevJourneyBuses: ReadonlySet<string> | null = null;
   const journeyBuses = $derived.by(() => {
-    if (!journey) return null;
+    if (!journey) {
+      prevJourneyBuses = null;
+      return null;
+    }
     const idx = indexVehicles(vehicles);
     const { legs, date } = journey.itinerary;
     const ids = new Set(legs.flatMap((l) => legBus(l, date, idx)?.id ?? []));
-    return ids.size ? ids : null;
+    if (!ids.size) {
+      prevJourneyBuses = null;
+      return null;
+    }
+    if (prevJourneyBuses && prevJourneyBuses.size === ids.size && [...ids].every((id) => prevJourneyBuses!.has(id))) {
+      return prevJourneyBuses;
+    }
+    prevJourneyBuses = ids;
+    return ids;
   });
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   /* the last search's results: every distinct route is drawn muted under the chosen one (desktop search panel, an
@@ -324,7 +336,9 @@
   /* generation counter: every async trip step re-checks it, so a newer open (or a close) cancels an older one */
   let tripSeq = 0;
   let lastReq: LastRequest | null = null;
-  let toast = $state<string | null>(null);
+  let toastSeq = 0;
+  let toast = $state.raw<{ id: number; text: string } | null>(null);
+  let toastPaused = $state(false);
   /* in-flight /api/trip_execution fetch, aborted when a newer trip open (or a
      close) supersedes it, so rapid re-taps don't stack pending requests; the
      gen check still guards state, this just stops the wasted network work */
@@ -420,15 +434,20 @@
   /* every marker of the stops layer: the operator filter is BB's, never the rail overlay's */
   const mapStops = $derived(railStops.length ? filteredStops.concat(railStops) : filteredStops);
 
-  function showToast(t: string) {
-    toast = t;
+  function showToast(text: string) {
+    toastPaused = false;
+    toast = { id: ++toastSeq, text };
   }
   function closeToast() {
+    toastPaused = false;
     toast = null;
   }
   $effect(() => {
-    if (!toast) return;
-    const t = setTimeout(() => (toast = null), 6000);
+    if (!toast || toastPaused) return;
+    const id = toast.id;
+    const t = setTimeout(() => {
+      if (toast?.id === id) toast = null;
+    }, 6000);
     return () => clearTimeout(t);
   });
 
@@ -518,6 +537,7 @@
     precomputedRoute?: LatLng[] | null,
     serverRoute?: { id?: string; status?: ShapeStatus; matching?: boolean } | null,
     arrived: (number | null)[] | null = null,
+    predicted = false,
   ) {
     if (gen !== tripSeq) return;
     const times = tripData?.times ?? [];
@@ -550,6 +570,7 @@
       tripName: tripData?.trip_name,
       canceled: tripData?.canceled,
       alerts: tripData?.alerts,
+      ...(predicted ? { predicted: true } : {}),
     };
     if (initialRouted || !needRoute) return;
     let road: LatLng[] | null = null;
@@ -605,14 +626,15 @@
         null,
         t.routeHint,
         t.arrived,
+        !!t.predicted,
       );
-      // buildTrip publishes the new state synchronously; `predicted` is set outside it by openTripLive
-      if (t.predicted && trip?.gen === t.gen) trip = { ...trip, predicted: true };
     });
   });
 
   async function openTripStatic(tripId: string | number, stop: Stop | null, note: string | null = null) {
     if (!tripId) return;
+    tripExecAbort?.abort();
+    tripExecAbort = null;
     lastReq = { kind: "static", tripId, stop };
     const gen = ++tripSeq;
     trip = loadingTrip(gen, false, stop, note, null, tripId);
@@ -705,8 +727,8 @@
         resp.shape,
         { id: resp.shape_id, status: resp.shape_status, matching: resp.shape_matching },
         arrivedSecs(resp),
+        resp.predicted === true,
       );
-      if (resp.predicted && trip?.gen === gen) trip = { ...trip, predicted: true };
     } catch {
       if (gen !== tripSeq) return;
       if (trip?.gen === gen) trip = { ...trip, status: "error" };
@@ -737,12 +759,18 @@
         if (g !== tripSeq || !resp?.trip || trip?.gen !== g) return;
         lastOk = Date.now();
         const times = resp.trip.times ?? [];
+        const vLat = Number(resp.vehicle?.lat);
+        const vLon = Number(resp.vehicle?.lon);
+        const veh = resp.vehicle && Number.isFinite(vLat) && Number.isFinite(vLon) ? { lat: vLat, lon: vLon } : trip.vehicle;
         trip = {
           ...trip,
           ...(times.length ? { rawTimes: times, stops: resolveTripStops(times, trip.stop) } : {}),
+          vehicle: veh,
+          vti: resp.vehicle_trip_index ?? trip.vti,
           arrived: arrivedSecs(resp) ?? trip.arrived,
           canceled: resp.trip.canceled,
           alerts: resp.trip.alerts,
+          predicted: resp.predicted ?? trip.predicted,
         };
         // the server swapped in a better road shape since the open (a GZM shape snapped to the roads)
         if (resp.shape_id && resp.shape_status === "road" && trip?.gen === g && trip.shapeId !== resp.shape_id) {
@@ -985,14 +1013,29 @@
     const next = altList.map((it) => ({ it, legs: routedNow.get(it) ?? resolveLegs(it) }));
     alts = next;
     let live = true;
+    const pending = new Map<ConnectionItinerary, JourneyLegResolved[]>();
+    let rafId = 0;
+    const flush = () => {
+      rafId = 0;
+      if (!live || pending.size === 0) return;
+      const updates = new Map(pending);
+      pending.clear();
+      alts = alts.map((a) => {
+        const r = updates.get(a.it);
+        return r ? { it: a.it, legs: r } : a;
+      });
+    };
     for (const { it, legs } of next) {
       if (legs.some((l) => l.routed)) continue;
       void routeLegs(it, legs).then((r) => {
-        if (live) alts = alts.map((a) => (a.it === it ? { it, legs: r } : a));
+        if (!live) return;
+        pending.set(it, r);
+        if (!rafId) rafId = requestAnimationFrame(flush);
       });
     }
     return () => {
       live = false;
+      if (rafId) cancelAnimationFrame(rafId);
     };
   });
 
@@ -1093,10 +1136,15 @@
     // a station or train of the rail overlay waits for its stations, unless they failed
     const railLink = ids.some((id) => cityOfId(id) === RAIL_NET);
     if (railLink && railStops.length === 0 && railStopsQ.error === undefined) return;
-    dlConsumed = true;
     const s = dl.stop ? (stopsMaps.byDesig.get(dl.stop) ?? null) : null;
-    // deferred a tick: state written here would land in the same flush as the URL sync below
+    // If stop wasn't found yet and the stop list is still partial (e.g. MZK loading), wait for the full list
+    if (dl.stop && !s && stopsQ.data?.partial) return;
+    // deferred a tick: state written here would land in the same flush as the URL sync below;
+    // set dlConsumed inside the callback so a cancelled effect re-run never drops the deep link
     const t = setTimeout(() => {
+      if (dlConsumed) return;
+      dlConsumed = true;
+      if (tripSeq > 0 || selectedStop != null) return;
       if (dl.stop && !s) showToast("Nie znaleziono przystanku z linku.");
       if (s) {
         selectedStop = s;
@@ -1279,8 +1327,8 @@
     closeTrip();
     closeJourney();
     selectedStop = null;
-    nearbyOpen = false;
-    openLine = null;
+    closeNearby();
+    closeLine();
   }
 
   function handleCloseAll() {
@@ -1309,8 +1357,8 @@
   function handleVehicleClick(v: Vehicle) {
     /* a trip without a stop under it unwinds two history levels on close (trip depth), which
        would take the nearby sheet's entry with it */
-    nearbyOpen = false;
-    openLine = null;
+    closeNearby();
+    closeLine();
     closeConnModal();
     vehMeta = v;
     if (Number.isFinite(v.lat) && Number.isFinite(v.lon)) zoomToVehicle(v, false);
@@ -1418,6 +1466,15 @@
       cancelAnimationFrame(raf);
       if (moveEndTimer) clearTimeout(moveEndTimer);
       if (urlTimer) clearTimeout(urlTimer);
+      if (previewTimer) clearTimeout(previewTimer);
+      pingMarker?.remove();
+      pingMarker = null;
+      placeMarkerRef?.remove();
+      placeMarkerRef = null;
+      userMarker?.remove();
+      userMarker = null;
+      accuracyCircle?.remove();
+      accuracyCircle = null;
       expandAttribution();
       map = null;
       m.remove();
@@ -1428,7 +1485,13 @@
   $effect(() => {
     const m = map;
     if (!m) return;
-    const popup = L.popup({ className: "kb-popup", closeButton: false, offset: [0, -2], autoPanPadding: [16, 16] });
+    const popup = L.popup({
+      className: "kb-popup",
+      closeButton: false,
+      offset: [0, -2],
+      autoPanPaddingTopLeft: [16, 88],
+      autoPanPaddingBottomRight: [16, 24],
+    });
     const onMenu = (e: L.LeafletMouseEvent) => {
       // Vehicle and stop canvas markers never open the map point menu (including iOS tapHold)
       if (hasCanvasHitAt(m, e.containerPoint)) return;
@@ -1531,11 +1594,22 @@
       geo.stop();
       return;
     }
-    // off, or on after a drag ended following: follow, recentred by the effect below on the current or first fix
+    // off, denied (retry in case permission changed), or on after a drag ended following: follow
     wantFly = true;
     geoFollow = true;
     geo.locate();
   }
+
+  /* Surface geolocation denial or unavailability to mobile users where title tooltips are hidden */
+  let prevGeoStatus = $state(geo.status);
+  $effect(() => {
+    const s = geo.status;
+    if (s !== prevGeoStatus) {
+      prevGeoStatus = s;
+      if (s === "denied") showToast("Brak zgody na lokalizację. Włącz ją w ustawieniach przeglądarki.");
+      else if (s === "error") showToast("Nie udało się ustalić lokalizacji.");
+    }
+  });
 
   /* following pauses while a sheet that placed the map is open (stop, trip, connection, address, line) */
   const geoPanning = $derived(geoFollowing && !selectedStop && !trip && !journey && !nearbyPlace && !openLine);
@@ -1578,7 +1652,7 @@
     closeTrip();
     closeJourney();
     selectedStop = null;
-    openLine = null;
+    closeLine();
     closeConnModal();
     nearbyPlace = null;
     nearbyOpen = true;
@@ -1590,7 +1664,7 @@
     closeTrip();
     closeJourney();
     selectedStop = null;
-    openLine = null;
+    closeLine();
     closeConnModal();
     nearbyPlace = g;
     nearbyOpen = true;
@@ -1602,7 +1676,7 @@
     closeTrip();
     closeJourney();
     selectedStop = null;
-    nearbyOpen = false;
+    closeNearby();
     closeConnModal();
     lineVariant = null;
     openLineCity = lineCity;
@@ -1751,9 +1825,9 @@
     />
   {/if}
 
-  <!-- dark veil until the basemap's first paint: liberty's background layer
+  <!-- dark veil until the vector basemap's first paint: liberty's background layer
        is light, so without this a slow style/tile fetch reads as a white map -->
-  {#if basemap.status === "loading"}
+  {#if !raster && tiles.kind === "vector" && basemap.status === "loading"}
     <div class="pointer-events-none absolute inset-0 z-[500] bg-bg animate-fade" aria-hidden="true">
       <div class="skeleton absolute inset-0 rounded-none opacity-20"></div>
     </div>
@@ -1785,11 +1859,15 @@
     onShowToast={showToast}
   />
 
-  <LocateButton status={geo.status} following={geoFollowing} onLocate={handleLocate} />
-  <RouteButton onClick={openConnModal} />
-  {#if geo.status === "active" && !nearbyOpen && !openLine && !trip && !journey && !liveStop && !annOpen && !cityOpen}
-    <NearbyButton onClick={openNearby} />
-  {/if}
+  <div
+    class="pointer-events-none fixed right-3 top-[calc(4.5rem+env(safe-area-inset-top,0px))] z-[1000] flex flex-col items-end gap-2 md:bottom-[calc(102px+env(safe-area-inset-bottom,0px))] md:top-auto md:flex-col-reverse"
+  >
+    <LocateButton status={geo.status} following={geoFollowing} onLocate={handleLocate} />
+    <RouteButton onClick={openConnModal} />
+    {#if geo.status === "active" && !nearbyOpen && !openLine && !trip && !journey && !liveStop && !annOpen && !cityOpen}
+      <NearbyButton onClick={openNearby} />
+    {/if}
+  </div>
 
   <ConnectionsModal
     open={connModalOpen}
@@ -1809,7 +1887,7 @@
   />
 
   {#if toast}
-    <Toast text={toast} onClose={closeToast} />
+    <Toast text={toast.text} onClose={closeToast} onPause={(p) => (toastPaused = p)} />
   {:else if cityOffer}
     {@const offered = cityOffer}
     <Toast
@@ -1839,6 +1917,13 @@
       {#key cardSide}
         <VehicleSheet side={cardSide} city={isFleetCity(cardCity) ? cardCity : undefined} onClose={closeVehicleCard} onShowOnMap={showCardOnMap} />
       {/key}
+    {:catch}
+      <Toast
+        text="Nie udało się wczytać karty pojazdu."
+        actionLabel="Zamknij"
+        onAction={closeVehicleCard}
+        onClose={closeVehicleCard}
+      />
     {/await}
   {/if}
 
@@ -1882,7 +1967,7 @@
       />
     {/key}
   {:else if liveStop}
-    {#key liveStop.designator}
+    {#key `${liveStop.id}:${liveStop.designator}`}
       <StopView
         stop={liveStop}
         {desktop}

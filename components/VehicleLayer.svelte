@@ -90,6 +90,6 @@
     else if (operatorFilter === "kb") shown = shown.filter((v) => v.operator !== "MZK");
     else if (operatorFilter === "mzk") shown = shown.filter((v) => v.operator === "MZK" || !!CITY[cityOfId(v.id)].rail);
 
-    renderer.setBucket(bucketKey, shown, onVehicleClick);
+    renderer.setBucket(bucketKey, shown, onVehicleClick, Boolean(ln || ids));
   });
 </script>

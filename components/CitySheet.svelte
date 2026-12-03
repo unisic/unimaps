@@ -30,10 +30,11 @@
       </div>
     </header>
   {/snippet}
-  <div
-    class="kb-scroll h-full overflow-y-auto px-4 animate-fade"
-    style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)"
-  >
-    <OtherCities current={city} onPick={switchCity} />
+  <div class="flex h-full flex-col overflow-hidden px-4 animate-fade">
+    <OtherCities
+      current={city}
+      onPick={switchCity}
+      listClassName="kb-scroll min-h-0 flex-1 overflow-y-auto pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)]"
+    />
   </div>
 </BottomSheet>

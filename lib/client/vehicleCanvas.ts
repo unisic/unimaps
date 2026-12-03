@@ -40,6 +40,7 @@ const FONT_STACK = '"Geist", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-
 interface Bucket {
   vehicles: Vehicle[];
   onVehicleClick: (v: Vehicle) => void;
+  alwaysPills: boolean;
 }
 
 interface PillSprite {
@@ -362,12 +363,12 @@ export class VehicleCanvasRenderer {
   }
 
   /** Set or update one VehicleLayer's filtered vehicles (called independently for own fleet and rail overlay). */
-  setBucket(key: symbol, vehicles: Vehicle[], onVehicleClick: (v: Vehicle) => void): void {
+  setBucket(key: symbol, vehicles: Vehicle[], onVehicleClick: (v: Vehicle) => void, alwaysPills = false): void {
     if (this.disposed) return;
     if (vehicles.length === 0) {
       this.buckets.delete(key);
     } else {
-      this.buckets.set(key, { vehicles, onVehicleClick });
+      this.buckets.set(key, { vehicles, onVehicleClick, alwaysPills });
     }
     this.syncAnimSubscription();
     if (this.buckets.size > 0 && !this.anim.isSmoothEnabled()) this.syncRawGlides(performance.now());
@@ -742,7 +743,9 @@ export class VehicleCanvasRenderer {
     // Single pass: resolve each vehicle once, cull to padded viewport, project, and pool for rendering
     const scratch = this.sampleBuf;
     const pt = this.pt;
+    let alwaysPills = false;
     for (const bucket of this.buckets.values()) {
+      if (bucket.alwaysPills) alwaysPills = true;
       const list = bucket.vehicles;
       for (let i = 0; i < list.length; i++) {
         const v = list[i];
@@ -776,7 +779,7 @@ export class VehicleCanvasRenderer {
       }
     }
 
-    const useDots = shouldUseDots(zoom, this.resolvedCount, this.perf.maxPillsInView);
+    const useDots = shouldUseDots(zoom, this.resolvedCount, this.perf.maxPillsInView, alwaysPills);
     const mobile = this.map.getSize().x < 768;
 
     if (useDots) {

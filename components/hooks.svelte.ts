@@ -87,6 +87,12 @@ const NO_VEHICLES: Vehicle[] = [];
 export function useRailVehicles(on: () => boolean): { readonly vehicles: Vehicle[] } {
   let openedAt = -Infinity;
   let wasOn = false;
+  let confirmedAt = $state(-Infinity);
+  const fetchFresh = async (url: string): Promise<VehiclesResponse> => {
+    const body = await railVehiclesFetcher(url);
+    confirmedAt = performance.now();
+    return body;
+  };
   const q = swr<VehiclesResponse>(
     () => {
       const o = on();
@@ -94,14 +100,17 @@ export function useRailVehicles(on: () => boolean): { readonly vehicles: Vehicle
       wasOn = o;
       return o ? cityUrl("/api/vehicles", RAIL_NET) : null;
     },
-    railVehiclesFetcher,
+    fetchFresh,
     { refreshInterval: CITY[RAIL_NET].vehiclesRefreshMs, dedupingInterval: 1500 },
   );
   return {
     get vehicles() {
       const list = q.data?.vehicles;
-      const at = list && vehiclesClock.get(list)?.recvPerf;
-      return list && at != null && at >= openedAt ? list : NO_VEHICLES;
+      if (!list) return NO_VEHICLES;
+      const at = vehiclesClock.get(list)?.recvPerf;
+      // Accept either a body whose own timestamp is fresh (including within the 1.5 s dedupe window)
+      // or an unchanged payload re-confirmed by a fetch completed after the gate reopened.
+      return (at != null && at >= openedAt - 2000) || confirmedAt >= openedAt ? list : NO_VEHICLES;
     },
   };
 }
@@ -126,16 +135,23 @@ export function useGeolocation() {
   let status = $state<GeoStatus>("idle");
   let watchId: number | null = null;
 
+  const clearWatch = () => {
+    if (watchId != null && typeof navigator !== "undefined" && navigator.geolocation) {
+      navigator.geolocation.clearWatch(watchId);
+    }
+    watchId = null;
+  };
+
   const locate = () => {
     if (typeof navigator === "undefined" || !navigator.geolocation) {
       status = "error";
       return;
     }
-    // already watching: keep the fix, the caller re-centers on the current pos (resync status so a transient
-    // error before the first fix doesn't leave the button stuck outside the active/locating states forever)
+    // already watching cleanly: keep the fix, the caller re-centers on the current pos;
+    // after a transient error, restart the watch so a wedged geolocation stream actually retries.
     if (watchId != null) {
-      if (status === "error") status = "locating";
-      return;
+      if (status !== "error") return;
+      clearWatch();
     }
     status = "locating";
     watchId = navigator.geolocation.watchPosition(
@@ -150,14 +166,12 @@ export function useGeolocation() {
         status = "active";
       },
       (err) => {
-        // Permission denied is terminal: stop the watch. TIMEOUT and POSITION_UNAVAILABLE are transient:
-        // watchPosition can still recover on a later fix, so keep it running (and keep an existing fix "active").
+        // Permission denied is terminal: stop the watch and drop any stale fix. TIMEOUT and
+        // POSITION_UNAVAILABLE are transient: watchPosition can still recover on a later fix.
         if (err.code === err.PERMISSION_DENIED) {
           status = "denied";
-          if (watchId != null) {
-            navigator.geolocation.clearWatch(watchId);
-            watchId = null;
-          }
+          pos = null;
+          clearWatch();
           return;
         }
         if (status !== "active") status = "error";
@@ -168,16 +182,13 @@ export function useGeolocation() {
 
   /** Stop the watch and clear the fix: lets the user turn GPS off (battery). */
   const stop = () => {
-    if (watchId != null && typeof navigator !== "undefined" && navigator.geolocation) {
-      navigator.geolocation.clearWatch(watchId);
-    }
-    watchId = null;
+    clearWatch();
     status = "idle";
     pos = null;
   };
 
   $effect(() => () => {
-    if (watchId != null) navigator.geolocation.clearWatch(watchId);
+    clearWatch();
   });
 
   return {
@@ -192,18 +203,62 @@ export function useGeolocation() {
   };
 }
 
+interface NowBucket {
+  listeners: Set<() => void>;
+  id: ReturnType<typeof setInterval> | null;
+  onVis: () => void;
+}
+const nowBuckets = new Map<number, NowBucket>();
+
+function subscribeNow(intervalMs: number, fn: () => void): () => void {
+  let b = nowBuckets.get(intervalMs);
+  if (!b) {
+    const bucket: NowBucket = {
+      listeners: new Set(),
+      id: null,
+      onVis: () => {
+        if (typeof document !== "undefined" && document.hidden) {
+          if (bucket.id != null) {
+            clearInterval(bucket.id);
+            bucket.id = null;
+          }
+          return;
+        }
+        for (const cb of bucket.listeners) cb();
+        if (bucket.id == null) {
+          bucket.id = setInterval(() => {
+            for (const cb of bucket.listeners) cb();
+          }, intervalMs);
+        }
+      },
+    };
+    if (typeof document === "undefined" || !document.hidden) {
+      bucket.id = setInterval(() => {
+        for (const cb of bucket.listeners) cb();
+      }, intervalMs);
+    }
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", bucket.onVis);
+    nowBuckets.set(intervalMs, bucket);
+    b = bucket;
+  }
+  b.listeners.add(fn);
+  return () => {
+    b.listeners.delete(fn);
+    if (b.listeners.size === 0) {
+      if (b.id != null) clearInterval(b.id);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", b.onVis);
+      nowBuckets.delete(intervalMs);
+    }
+  };
+}
+
 /** Seconds since midnight, refreshed every `intervalMs`: keeps countdowns fresh. */
 export function useNow(intervalMs = 15000): { readonly current: number } {
   let now = $state(nowSecs());
   $effect(() => {
     const tick = () => (now = nowSecs());
-    const id = setInterval(tick, intervalMs);
-    // a tab coming back from the background would show a clock up to `intervalMs` old
-    document.addEventListener("visibilitychange", tick);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", tick);
-    };
+    tick();
+    return subscribeNow(intervalMs, tick);
   });
   return {
     get current() {

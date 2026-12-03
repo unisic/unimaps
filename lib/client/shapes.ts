@@ -152,6 +152,7 @@ export function requestShapes(ids: Iterable<string>): void {
 
 /** Fetch one shape now (trip views) — resolves from cache when present. */
 export async function loadShape(id: string): Promise<ClientShape | null> {
+  if (!id) return null;
   const hit = getShape(id);
   if (hit) return hit;
   const pending = inflight.get(id);
@@ -167,19 +168,32 @@ export async function loadShape(id: string): Promise<ClientShape | null> {
  * unchanged one is a bodiless 304); skips every cache. `near` ("s,w,n,e") steers a running road match there.
  */
 export async function fetchNewerShape(id: string, signal: AbortSignal, near?: string): Promise<ClientShape | null> {
-  const res = await fetch(`/api/shapes?ids=${encodeURIComponent(id)}${near ? `&near=${near}` : ""}`, {
-    cache: "no-store",
-    signal,
-    headers: { "If-None-Match": `"${id}"` },
-  });
-  if (!res.ok) return null;
-  const body = (await res.json()) as { precision?: number; shapes?: Record<string, unknown> };
-  const raw = body.shapes?.[id];
-  const cur = raw && typeof (raw as { id?: unknown }).id === "string" ? (raw as { id: string }).id : id;
-  if (cur === id) return null;
-  const s = parseShapePayload(cur, raw, typeof body.precision === "number" ? body.precision : 6);
-  if (s) remember(s);
-  return s;
+  if (!id) return null;
+  const ac = new AbortController();
+  const stop = () => ac.abort();
+  signal.addEventListener("abort", stop, { once: true });
+  const to = setTimeout(stop, 12_000);
+  try {
+    const res = await fetch(
+      `/api/shapes?ids=${encodeURIComponent(id)}${near ? `&near=${encodeURIComponent(near)}` : ""}`,
+      {
+        cache: "no-store",
+        signal: ac.signal,
+        headers: { "If-None-Match": `"${id}"` },
+      },
+    );
+    if (!res.ok) return null;
+    const body = (await res.json()) as { precision?: number; shapes?: Record<string, unknown> };
+    const raw = body.shapes?.[id];
+    const cur = raw && typeof (raw as { id?: unknown }).id === "string" ? (raw as { id: string }).id : id;
+    if (cur === id) return null;
+    const s = parseShapePayload(cur, raw, typeof body.precision === "number" ? body.precision : 6);
+    if (s) remember(s);
+    return s;
+  } finally {
+    clearTimeout(to);
+    signal.removeEventListener("abort", stop);
+  }
 }
 
 /** Like loadShape, but a newer revision of the same shape is fine too (trip views). */
@@ -187,6 +201,9 @@ export async function loadShapeLatest(id: string): Promise<ClientShape | null> {
   const exact = await loadShape(id);
   if (exact) return exact;
   const base = id.replace(/\.[0-9a-f]{6}$/, "");
-  for (const [k, v] of cache) if (k.startsWith(`${base}.`)) return v;
+  const prefix = `${base}.`;
+  for (const [k, v] of cache) {
+    if (k.startsWith(prefix) && /^[0-9a-f]{6}$/.test(k.slice(prefix.length))) return v;
+  }
   return null;
 }

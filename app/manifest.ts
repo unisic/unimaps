@@ -9,7 +9,7 @@ export default function manifest() {
     start_url: "/",
     scope: "/",
     display: "standalone",
-    display_override: ["fullscreen", "window-controls-overlay", "standalone", "minimal-ui"],
+    display_override: ["standalone", "window-controls-overlay", "minimal-ui", "fullscreen"],
     orientation: "any",
     background_color: "#0f0e15",
     theme_color: "#0f0e15",

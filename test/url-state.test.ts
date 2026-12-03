@@ -19,9 +19,14 @@ describe("parseUrlState", () => {
     assert.equal(s.trip, "42");
   });
 
-  it("rejects out-of-range zoom", () => {
+  it("rejects out-of-range zoom or invalid lat/lon bounds", () => {
     assert.equal(parseUrlState("?map=49.8,19.0,25").map, null);
     assert.equal(parseUrlState("?map=49.8,19.0,2").map, null);
+    assert.equal(parseUrlState("?map=91,19.0,13").map, null);
+    assert.equal(parseUrlState("?map=-91,19.0,13").map, null);
+    assert.equal(parseUrlState("?map=49.8,181,13").map, null);
+    assert.equal(parseUrlState("?map=NaN,19.0,13").map, null);
+    assert.equal(parseUrlState("?map=,19.0,13").map, null);
   });
 
   it("empty search -> all nulls", () => {
