@@ -38,7 +38,11 @@ export interface DevicePerfProfile {
   minFleetFrameMs: number;
   /** Above this many vehicles in view below zoom 14.5, render dots instead of overlapping pills */
   maxPillsInView: number;
-  /** LRU budget in bytes (width * height * 4) for each renderer's offscreen pill & stop sprites */
+  /**
+   * LRU budget in bytes (width * height * 4) for each renderer's offscreen pill & stop sprites. A frame may
+   * exceed it (a sprite drawn this frame is never evicted): below zoom 14.5 at most maxPillsInView distinct
+   * pills, a mobile pill at DPR 3 is ~113.5 KB, so ~30 MiB (weak ~13 MiB) until the next frame trims it.
+   */
   spriteCacheBytes: number;
   /** Raster fallback: defer tile loads until pan ends on low-end devices */
   rasterUpdateWhenIdle: boolean;

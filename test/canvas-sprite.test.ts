@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { blitOrigin, SpriteLru, spriteBox } from "../lib/client/canvasSprite";
+import { blitOrigin, snapPad, SpriteLru, spriteBox } from "../lib/client/canvasSprite";
 
 const RATIOS = [1, 1.25, 1.5, 2, 2.625, 3];
 
@@ -34,47 +34,106 @@ describe("device-pixel sprite geometry", () => {
   }
 });
 
+describe("snapPad", () => {
+  for (const r of RATIOS) {
+    it(`gives an overscan pad of whole device pixels at ratio ${r}`, () => {
+      for (const size of [412, 915, 1366, 1081]) {
+        for (const pad of [0.15, 0.2]) {
+          const p = snapPad(size, pad, r);
+          // the canvas sits at -p CSS px from the container: a whole device pixel
+          assert.ok(Math.abs(p * r - Math.round(p * r)) < 1e-9, `size ${size} pad ${pad} -> ${p}`);
+          assert.ok(Math.abs(p - size * pad) <= 0.5 / r + 1e-9);
+        }
+      }
+    });
+  }
+});
+
 describe("byte-bounded sprite LRU", () => {
   const sprite = (w: number, h: number) => ({ canvas: { width: w, height: h } });
 
-  it("evicts the least recently used entries once the summed bytes pass the bound", () => {
+  it("evicts the least recently used entries of earlier passes once the summed bytes pass the bound", () => {
     const lru = new SpriteLru<ReturnType<typeof sprite>>(3 * 100 * 100 * 4);
-    lru.set("a", sprite(100, 100));
-    lru.set("b", sprite(100, 100));
+    const a = sprite(100, 100);
+    const b = sprite(100, 100);
+    lru.beginPass();
+    lru.set("a", a);
+    lru.set("b", b);
     lru.set("c", sprite(100, 100));
     assert.equal(lru.bytes, 3 * 40_000);
     assert.equal(lru.size, 3);
 
-    assert.ok(lru.get("a")); // a is now the most recent; b is the oldest
+    lru.beginPass();
+    assert.equal(lru.get("a"), a); // a is now the most recent; b is the oldest
     lru.set("d", sprite(100, 100));
     assert.equal(lru.size, 3);
     assert.equal(lru.get("b"), undefined);
+    assert.equal(b.canvas.width * b.canvas.height, 0, "an evicted canvas releases its backing store");
     assert.ok(lru.get("a"));
     assert.ok(lru.get("c"));
     assert.ok(lru.get("d"));
     assert.equal(lru.bytes, 3 * 40_000);
 
-    // one big sprite pushes out as many old ones as it needs
+    // one big sprite pushes out as many sprites of earlier passes as it needs
+    lru.beginPass();
     lru.set("big", sprite(200, 100));
     assert.equal(lru.bytes, 40_000 + 80_000);
+    assert.equal(a.canvas.width, 0);
     assert.deepEqual(
       ["a", "c", "d", "big"].map((k) => lru.get(k) !== undefined),
       [false, false, true, true],
     );
   });
 
-  it("keeps the newest sprite even when it alone exceeds the bound, and counts a replaced key once", () => {
-    const lru = new SpriteLru<ReturnType<typeof sprite>>(1000);
-    lru.set("a", sprite(10, 10));
-    lru.set("huge", sprite(100, 100));
-    assert.equal(lru.size, 1);
-    assert.ok(lru.get("huge"));
-    assert.equal(lru.bytes, 40_000);
+  it("evicts nothing a pass used, even above the bound, and trims the leftovers at the next pass", () => {
+    const lru = new SpriteLru<ReturnType<typeof sprite>>(2 * 40_000);
+    const all = ["a", "b", "c", "d", "e"].map((k) => [k, sprite(100, 100)] as const);
+    lru.beginPass();
+    for (const [k, s] of all) lru.set(k, s);
+    assert.equal(lru.size, 5);
+    assert.equal(lru.bytes, 5 * 40_000);
+    for (const [k, s] of all) {
+      assert.equal(lru.get(k), s);
+      assert.equal(s.canvas.width, 100, `${k} kept its backing store`);
+    }
 
-    lru.set("huge", sprite(10, 10));
+    // every get above made its sprite part of this pass: a new one still evicts nothing
+    lru.set("f", sprite(100, 100));
+    assert.equal(lru.size, 6);
+
+    lru.beginPass();
+    assert.equal(lru.bytes, 2 * 40_000);
+    assert.deepEqual(
+      ["a", "b", "c", "d", "e", "f"].map((k) => lru.get(k) !== undefined),
+      [false, false, false, false, true, true],
+    );
+    assert.deepEqual(
+      all.map(([, s]) => s.canvas.width),
+      [0, 0, 0, 0, 100],
+    );
+  });
+
+  it("drops a lone sprite above the bound at the next pass, counts a replaced key once, releases on clear", () => {
+    const lru = new SpriteLru<ReturnType<typeof sprite>>(1000);
+    lru.beginPass();
+    lru.set("a", sprite(10, 10));
+    lru.beginPass();
+    const huge = sprite(100, 100);
+    lru.set("huge", huge);
+    assert.equal(lru.size, 1);
+    assert.equal(lru.get("huge"), huge);
+    assert.equal(lru.bytes, 40_000);
+    lru.beginPass();
+    assert.equal(lru.size, 0);
+    assert.equal(lru.bytes, 0);
+
+    const small = sprite(10, 10);
+    lru.set("s", sprite(10, 10));
+    lru.set("s", small);
     assert.equal(lru.bytes, 400);
     lru.clear();
     assert.equal(lru.bytes, 0);
     assert.equal(lru.size, 0);
+    assert.equal(small.canvas.width, 0);
   });
 });

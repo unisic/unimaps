@@ -28,10 +28,28 @@ export function blitOrigin(c: number, anchor: number, r: number): number {
   return Math.round(c * r) - anchor;
 }
 
-/** Least recently used map bounded by the summed backing store bytes (width * height * 4) of its canvases. */
+/** Overscan pad in CSS px that is a whole number of device px, so the canvas at -pad lands on the device grid. */
+export function snapPad(size: number, pad: number, r: number): number {
+  return Math.round(size * pad * r) / r;
+}
+
+interface Entry<T> {
+  value: T;
+  bytes: number;
+  /** last draw pass that fetched or added it */
+  pass: number;
+}
+
+/**
+ * Least recently used map bounded by the summed backing store bytes (width * height * 4) of its canvases.
+ * A sprite fetched or added in the current draw pass is never evicted during that pass, so a pass that
+ * needs more than the bound keeps it all for that frame and the next `beginPass` trims the rest.
+ * Evicted canvases are shrunk to 0 x 0: WebKit counts canvas memory per page until the store is dropped.
+ */
 export class SpriteLru<T extends { canvas: { width: number; height: number } }> {
-  private readonly map = new Map<string, T>();
+  private readonly map = new Map<string, Entry<T>>();
   private used = 0;
+  private pass = 0;
 
   constructor(private readonly maxBytes: number) {}
 
@@ -43,37 +61,46 @@ export class SpriteLru<T extends { canvas: { width: number; height: number } }> 
     return this.map.size;
   }
 
+  /** Call at the start of every draw pass. */
+  beginPass(): void {
+    this.pass++;
+    this.evict();
+  }
+
   get(key: string): T | undefined {
     const hit = this.map.get(key);
-    if (hit) {
-      this.map.delete(key);
-      this.map.set(key, hit);
-    }
-    return hit;
+    if (!hit) return undefined;
+    this.map.delete(key);
+    this.map.set(key, hit);
+    hit.pass = this.pass;
+    return hit.value;
   }
 
   set(key: string, value: T): void {
     const prev = this.map.get(key);
-    if (prev) {
-      this.used -= spriteBytes(prev);
-      this.map.delete(key);
-    }
-    this.map.set(key, value);
-    this.used += spriteBytes(value);
-    // the newest entry always stays, even alone above the bound: the caller blits it right away
-    for (const [k, v] of this.map) {
-      if (this.used <= this.maxBytes || k === key) break;
-      this.map.delete(k);
-      this.used -= spriteBytes(v);
-    }
+    if (prev) this.remove(key, prev);
+    const bytes = value.canvas.width * value.canvas.height * 4;
+    this.map.set(key, { value, bytes, pass: this.pass });
+    this.used += bytes;
+    this.evict();
   }
 
   clear(): void {
-    this.map.clear();
-    this.used = 0;
+    for (const [k, e] of this.map) this.remove(k, e);
   }
-}
 
-function spriteBytes(s: { canvas: { width: number; height: number } }): number {
-  return s.canvas.width * s.canvas.height * 4;
+  private evict(): void {
+    // entries of the current pass sit at the tail (every get and set moves its entry there)
+    for (const [k, e] of this.map) {
+      if (this.used <= this.maxBytes || e.pass === this.pass) break;
+      this.remove(k, e);
+    }
+  }
+
+  private remove(key: string, e: Entry<T>): void {
+    this.map.delete(key);
+    this.used -= e.bytes;
+    e.value.canvas.width = 0;
+    e.value.canvas.height = 0;
+  }
 }
