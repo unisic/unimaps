@@ -43,6 +43,8 @@
 <script lang="ts">
   import { untrack } from "svelte";
 
+  import { getDeviceProfile, isSoftwareWebGL } from "@/lib/client/deviceProfile";
+
   /**
    * Renders an OpenFreeMap vector style (MapLibre GL) as the Leaflet base layer:
    * the same free, keyless, crisp basemap zbiorkom.live uses. The GL canvas draws
@@ -66,28 +68,42 @@
     onStatus?: (s: BasemapStatus) => void;
   } = $props();
 
+  const LEGACY_FILTER_OPS = new Set(["==", "!=", "<", "<=", ">", ">=", "in", "!in", "has", "!has"]);
+  const isLegacyFilter = (f: unknown): boolean =>
+    Array.isArray(f) && typeof f[0] === "string" && LEGACY_FILTER_OPS.has(f[0]) && typeof f[1] === "string";
+
   $effect(() => {
     const report = onStatus;
+    const profile = getDeviceProfile();
     const opts: BridgeOptions = {
       style,
       attribution: OFM_ATTRIBUTION,
       // ---- smoothness tuning ----
       // moderate padding: keep enough margin for fluid panning without overloading initial network download
       padding: 0.08,
-      // re-centre every frame: at 32 ms a fast glide or fling outruns the padding by a frame or two
-      updateInterval: 16,
+      // 0 ms on balanced/high = re-centre every rAF (120 Hz ProMotion); 16 ms cap on low-end
+      updateInterval: profile.glUpdateInterval,
       // no cross-fade: freshly loaded tiles snap in instead of ghosting for 300ms
       fadeDuration: 0,
       /* a phone's DPR 3 canvas is 2.25x the pixels of a DPR 2 one, repainted on every pan frame: panning at 4x CPU
          throttle left the main thread 66 % idle (2026-11-13), so the cost on a phone is the GPU's fill rate */
-      pixelRatio: Math.min(window.devicePixelRatio, 2),
-      // keep lots of already-rendered tiles so zoom-out/in & back-pan are instant; a phone has no memory for 1024
-      maxTileCacheSize: window.matchMedia("(pointer: coarse)").matches ? 128 : 1024,
+      pixelRatio: profile.glPixelRatio,
+      // keep lots of already-rendered tiles so zoom-out/in & back-pan are instant; tuned to device RAM class
+      maxTileCacheSize: profile.maxTileCacheSize,
       // don't re-download still-valid tiles mid-session
       refreshExpiredTiles: false,
     };
-    const layer = L.maplibreGL(opts);
-    layer.addTo(map);
+
+    let layer: ReturnType<typeof L.maplibreGL>;
+    try {
+      layer = L.maplibreGL(opts);
+      layer.addTo(map);
+    } catch {
+      // WebGL disabled or context creation failed: fall back cleanly to raster tiles
+      untrack(() => report?.("failed"));
+      return;
+    }
+
     // filter the GL container, not the markers/routes in the other panes
     const container = layer.getContainer();
     container.style.filter = filter ?? "";
@@ -98,11 +114,28 @@
     // the caller's handler reads its own state: tracked here, it would re-create the layer
     untrack(() => report?.("loading"));
     const gl = layer.getMaplibreMap(); // _glMap exists synchronously after addTo
+    const canvas = gl.getCanvas();
+    // If running on a software WebGL rasterizer (SwiftShader/llvmpipe), cap pixelRatio to 1 to avoid stutter
+    try {
+      const ctx = (canvas.getContext("webgl2") ?? canvas.getContext("webgl")) as
+        | WebGLRenderingContext
+        | WebGL2RenderingContext
+        | null;
+      if (isSoftwareWebGL(ctx) && gl.getPixelRatio() > 1) gl.setPixelRatio(1);
+    } catch {
+      // ignore context inspection failures
+    }
+
     let settled = false;
+    let disposed = false;
+    let styleRaf = 0;
+    let ctxLostTimer = 0;
+
     const settle = (s: BasemapStatus) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
+      gl.off("render", onRender);
       report?.(s);
     };
 
@@ -144,9 +177,10 @@
               ["all", ["==", ["get", "class"], "railway"], ["match", ["get", "subclass"], ["station", "halt"], true, false]],
             ],
           ];
-          /* OpenFreeMap's filters are expressions; a legacy one cannot be combined with one, setFilter's validation
-             then rejects the pair (an error event) and the layer keeps its own filter */
-          gl.setFilter(l.id, l.filter ? (["all", l.filter, notStop] as Filter) : notStop);
+          /* OpenFreeMap's filters are expressions; a legacy one cannot be combined with one, so skip legacy filters
+             to avoid triggering a spurious MapLibre validation error event */
+          if (!l.filter) gl.setFilter(l.id, notStop);
+          else if (!isLegacyFilter(l.filter)) gl.setFilter(l.id, ["all", l.filter, notStop] as Filter);
         }
       }
     };
@@ -155,12 +189,29 @@
     let styleArrived = false;
     const onStyleData = () => {
       styleArrived = true;
-      requestAnimationFrame(checkReady);
+      styleRaf = requestAnimationFrame(checkReady);
     };
     gl.once("styledata", onStyleData);
     gl.once("load", checkReady);
     gl.on("render", onRender);
     gl.once("idle", onIdle);
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      window.clearTimeout(ctxLostTimer);
+      ctxLostTimer = window.setTimeout(() => {
+        if (!disposed) report?.("failed");
+      }, 2500);
+    };
+    const onContextRestored = () => {
+      window.clearTimeout(ctxLostTimer);
+      if (!disposed) {
+        gl.resize();
+        gl.triggerRepaint();
+      }
+    };
+    canvas.addEventListener("webglcontextlost", onContextLost);
+    canvas.addEventListener("webglcontextrestored", onContextRestored);
 
     const onErr = () => {
       if (!styleArrived) settle("failed");
@@ -182,13 +233,19 @@
     /* re-measure once layout settles (dvh on mobile): a canvas created from a
        stale container size renders a mis-sized patch until something resizes */
     const raf = requestAnimationFrame(() => {
-      if (!settled) gl.resize();
+      if (!disposed) gl.resize();
     });
 
     return () => {
       // unhook GL listeners before removeLayer: onRemove nulls the GL map
+      disposed = true;
+      settled = true;
       cancelAnimationFrame(raf);
+      if (styleRaf) cancelAnimationFrame(styleRaf);
       window.clearTimeout(timer);
+      window.clearTimeout(ctxLostTimer);
+      canvas.removeEventListener("webglcontextlost", onContextLost);
+      canvas.removeEventListener("webglcontextrestored", onContextRestored);
       gl.off("styleimagemissing", onImageMissing);
       gl.off("idle", onIdle);
       gl.off("render", onRender);

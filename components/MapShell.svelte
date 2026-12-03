@@ -45,11 +45,14 @@
     detect = "locating";
     navigator.geolocation.getCurrentPosition(
       (p) => {
+        if (choice !== "pick") return;
         const c = cityAt(p.coords.latitude, p.coords.longitude);
         if (c) choose(c);
         else detect = "none";
       },
-      () => (detect = "failed"),
+      () => {
+        if (choice === "pick") detect = "failed";
+      },
       { maximumAge: 600_000, timeout: 10_000 },
     );
   }
@@ -91,8 +94,13 @@
           disabled={detect === "locating"}
           class="tap flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-brand px-4 text-[15px] font-semibold text-on-brand hover:bg-brand-hi disabled:opacity-60"
         >
-          <Icon icon={GpsFixIcon} class="text-[18px]" />
-          {detect === "locating" ? "Szukam…" : "Znajdź moje miasto"}
+          {#if detect === "locating"}
+            <span class="h-4 w-4 animate-spin rounded-full border-2 border-on-brand/30 border-t-on-brand" aria-hidden="true"></span>
+            Szukam…
+          {:else}
+            <Icon icon={GpsFixIcon} class="text-[18px]" />
+            Znajdź moje miasto
+          {/if}
         </button>
         {#if detect === "none" || detect === "failed"}
           <p role="status" class="-mt-1 text-center text-[13px] text-text-mute">

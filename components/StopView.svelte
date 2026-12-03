@@ -318,9 +318,12 @@
   const day1 = $derived(offsetDateISO(day0, 1));
   let days = $state.raw<ReadonlyMap<string, DayLoad>>(new Map());
   const dayLoads = new Map<string, Promise<DayLoad>>();
+  const dayAborts = new Map<string, AbortController>();
   const lifeAc = new AbortController();
   onDestroy(() => {
     lifeAc.abort();
+    for (const ac of dayAborts.values()) ac.abort();
+    dayAborts.clear();
     dayLoads.clear();
   });
 
@@ -336,11 +339,14 @@
     const hit = dayLoads.get(date);
     if (hit) return hit;
     if (lifeAc.signal.aborted) return Promise.resolve({ status: "error" });
+    const ac = new AbortController();
+    dayAborts.set(date, ac);
     /* a day dropped by pickDate while in flight must not come back */
-    const current = () => !lifeAc.signal.aborted && dayLoads.get(date) === p;
-    const p: Promise<DayLoad> = loadDay(designator, date, lifeAc.signal, () => {
+    const current = () => !lifeAc.signal.aborted && !ac.signal.aborted && dayLoads.get(date) === p;
+    const p: Promise<DayLoad> = loadDay(designator, date, ac.signal, () => {
       if (current()) putDay(date, { status: "trips" });
     }).then((res) => {
+      if (dayAborts.get(date) === ac) dayAborts.delete(date);
       if (!current()) return res;
       if (res.status === "error") dayLoads.delete(date);
       putDay(date, res);
@@ -366,7 +372,14 @@
   /* keeps at most today, tomorrow and the picked day (a busy hub is ~450 rows per day) */
   function pickDate(date: string | null) {
     ttDate = date;
+    ttShowAll = false;
     const keep = new Set([day0, day1, date ?? day0]);
+    for (const [k, ac] of dayAborts) {
+      if (!keep.has(k)) {
+        ac.abort();
+        dayAborts.delete(k);
+      }
+    }
     for (const k of dayLoads.keys()) if (!keep.has(k)) dayLoads.delete(k);
     if ([...days.keys()].some((k) => !keep.has(k))) days = new Map([...days].filter(([k]) => keep.has(k)));
   }
@@ -378,6 +391,15 @@
 
   /* one line at a time, for both tabs; not remembered (a new sheet starts with every line) */
   let lineSel = $state<string | null>(null);
+  let revealSeq = 0;
+  function selectLine(next: string | null) {
+    if (lineSel === next) return;
+    lineSel = next;
+    revealSeq++;
+    earlier = REVEAL_IDLE;
+    later = REVEAL_IDLE;
+    ttShowAll = false;
+  }
   const lines = $derived.by(() => {
     const m = new Map<string, { line: string; operator?: DepartureRow["operator"]; agency?: string }>();
     const add = (row: DepartureRow) => {
@@ -402,27 +424,30 @@
   const extNow = () => extensionNow(days, [day0, day1], liveRows, skew, lineSel);
 
   async function showEarlier() {
+    const seq = revealSeq;
     const from = earlier.at;
     earlier = { at: from, busy: true, err: false, tried: true };
     const day = await ensureDay(day0);
-    if (lifeAc.signal.aborted) return;
+    if (lifeAc.signal.aborted || seq !== revealSeq) return;
     const at = day.status === "ok" ? nextEarlierHorizon(extNow().earlier, from, REVEAL_STEP) : null;
     earlier = { at: at ?? from, busy: false, err: day.status !== "ok", tried: true };
   }
 
   async function showLater() {
+    const seq = revealSeq;
     const prev = later.at;
     /* continue from what the board shows now, auto-filled rows included */
     const until = laterUntil;
     later = { at: prev, busy: true, err: false, tried: true };
     let ok = (await ensureDay(day0)).status === "ok";
+    if (lifeAc.signal.aborted || seq !== revealSeq) return;
     let next = extNow().later;
     if (ok && next.filter((s) => until == null || s.planTs > until).length < REVEAL_STEP) {
       // today's timetable runs out: continue into tomorrow's
       ok = (await ensureDay(day1)).status === "ok";
+      if (lifeAc.signal.aborted || seq !== revealSeq) return;
       next = extNow().later;
     }
-    if (lifeAc.signal.aborted) return;
     const at = nextLaterHorizon(next, until, REVEAL_STEP);
     later = { at: at ?? prev, busy: false, err: !ok && at == null, tried: true };
   }
@@ -494,7 +519,10 @@
       nowTs - fetchedTs > 90,
   );
 
-  /* "Rozkład" tab: the picked day by hour, the current hour scrolled into view for today */
+  /* "Rozkład" tab: the picked day by hour, windowed on huge hubs (>120 rows) so low-end phones don't mount 500+ rows at once */
+  const TT_WINDOW_THRESHOLD = 120;
+  const TT_WINDOW_HOURS = 5;
+  let ttShowAll = $state(false);
   const ttItems = $derived(
     tt ? schedOfDay(ttDay, tt).filter((s) => onLine(s.row, lineSel)).sort((a, b) => a.planTs - b.planTs) : null,
   );
@@ -509,19 +537,52 @@
     });
     return out;
   });
+  const ttAnchorHourIdx = $derived.by(() => {
+    if (ttDay !== day0 || !ttHours.length) return 0;
+    const nextItem = ttItems?.find((s) => s.planTs >= nowTs);
+    if (!nextItem) return ttHours.length - 1;
+    const h = hhmm(nextItem.planTs).slice(0, 2);
+    const idx = ttHours.findLastIndex((x) => x.hour === h);
+    return idx >= 0 ? idx : 0;
+  });
+  const ttWindowed = $derived(!ttShowAll && (ttItems?.length ?? 0) > TT_WINDOW_THRESHOLD && ttHours.length > TT_WINDOW_HOURS);
+  const ttVisibleHours = $derived.by(() => {
+    if (!ttWindowed) return ttHours;
+    const start = Math.max(0, Math.min(ttAnchorHourIdx, ttHours.length - TT_WINDOW_HOURS));
+    return ttHours.slice(start, start + TT_WINDOW_HOURS);
+  });
+  const ttHiddenCount = $derived(ttWindowed ? (ttItems?.length ?? 0) - ttVisibleHours.reduce((n, h) => n + h.items.length, 0) : 0);
+
   let scrollEl: HTMLDivElement | undefined = $state();
-  /* scrolls when the list first shows, the day or the line changes; never when the clock moves */
-  const ttScroll = $derived(tab === "tt" && ttItems !== null ? `${ttDay}|${lineSel}` : null);
+  /* scrolls when switching tabs, day or line; never when the clock ticks */
+  const ttScroll = $derived(tab === "tt" && ttItems !== null ? `${ttDay}|${lineSel}|${ttWindowed ? "w" : "a"}` : null);
   $effect(() => {
     const box = scrollEl;
-    if (ttScroll == null || !box) return;
+    if (!box) return;
+    if (tab === "live") {
+      box.scrollTop = 0;
+      return;
+    }
+    if (ttScroll == null) return;
     untrack(() => {
-      const nowHour = ttDay === day0 ? ttItems?.find((s) => s.planTs >= nowTs)?.planTs : undefined;
-      const nowHourLabel = nowHour == null ? null : hhmm(nowHour).slice(0, 2);
-      const i = ttHours.findLastIndex((h) => h.hour === nowHourLabel);
-      box.scrollTop = box.querySelectorAll<HTMLElement>("section")[i]?.offsetTop ?? 0;
+      if (ttWindowed) {
+        box.scrollTop = 0;
+        return;
+      }
+      const sections = box.querySelectorAll<HTMLElement>("section");
+      box.scrollTop = sections[ttAnchorHourIdx]?.offsetTop ?? 0;
     });
   });
+
+  function onTabKeyDown(e: KeyboardEvent) {
+    if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      const next: Tab = e.key === "Home" ? "live" : e.key === "End" ? "tt" : tab === "live" ? "tt" : "live";
+      tab = next;
+      const root = (e.currentTarget as HTMLElement).parentElement;
+      root?.querySelector<HTMLButtonElement>(`[data-tab="${next}"]`)?.focus();
+    }
+  }
 </script>
 
 {#snippet chevron()}
@@ -696,13 +757,13 @@
       ? 'opacity-60'
       : ''}"
   >
-    <LineBadge {line} operator={row.operator} agency={row.agency} />
+    <LineBadge {line} operator={row.operator} city={stopCity} agency={row.agency} />
     <div class="min-w-0 flex-1">
       <p class="truncate text-[13.5px] font-medium text-text">{dest ? displayStopName(dest) : `Linia ${line}`}</p>
       {#if sub || lowFloor}
-        <p class="mt-0.5 flex items-center gap-1 truncate text-[12px] tabular-nums text-text-faint">
+        <p class="mt-0.5 flex min-w-0 items-center gap-1 text-[12px] tabular-nums text-text-faint">
           {#if lowFloor}{@render lowFloorMark()}{/if}
-          {sub}
+          {#if sub}<span class="min-w-0 truncate">{sub}</span>{/if}
         </p>
       {/if}
     </div>
@@ -764,7 +825,7 @@
         <span
           class="absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full bg-surface-3 transition-transform duration-300 {tab ===
           'tt'
-            ? 'translate-x-[calc(100%+8px)]'
+            ? 'translate-x-full'
             : 'translate-x-0'}"
           style:transition-timing-function="var(--ease-spring)"
           aria-hidden="true"
@@ -773,8 +834,11 @@
           <button
             type="button"
             role="tab"
+            data-tab={key}
+            tabindex={tab === key ? 0 : -1}
             aria-selected={tab === key}
             onclick={() => (tab = key)}
+            onkeydown={onTabKeyDown}
             class="relative z-10 rounded-full py-1.5 text-[13px] font-medium transition-colors {tab === key
               ? 'text-text'
               : 'text-text-mute hover:text-text'}"
@@ -784,7 +848,10 @@
         {/each}
       </div>
       {#if lines.length > 1 || (tab === "live" && poles > 1)}
-        <div class="-mx-4 mt-2.5 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]">
+        <div
+          class="-mx-4 mt-2.5 flex gap-1.5 overflow-x-auto px-4 [scrollbar-width:none]"
+          style:touch-action="pan-x"
+        >
           {#if tab === "live" && poles > 1}
             <button type="button" aria-pressed={wholeStop} onclick={toggleWhole} class={chip(wholeStop)}>
               Cały przystanek
@@ -796,7 +863,7 @@
               <button
                 type="button"
                 aria-pressed={lineSel == null}
-                onclick={() => (lineSel = null)}
+                onclick={() => selectLine(null)}
                 class={chip(lineSel == null)}
               >
                 Wszystkie
@@ -805,7 +872,7 @@
                 <button
                   type="button"
                   aria-pressed={lineSel === k}
-                  onclick={() => (lineSel = lineSel === k ? null : k)}
+                  onclick={() => selectLine(lineSel === k ? null : k)}
                   class="{chip(lineSel === k)} tabular-nums"
                 >
                   <span class="h-2 w-2 rounded-full" style:background={operatorColor(l.operator, l.line, stopCity, l.agency)} aria-hidden="true"
@@ -825,7 +892,9 @@
           <button type="button" aria-pressed={ttDay === day1} onclick={() => pickDate(day1)} class={chip(ttDay === day1)}>
             Jutro
           </button>
-          <label class="{chip(ttDay !== day0 && ttDay !== day1)} relative overflow-hidden">
+          <label
+            class="{chip(ttDay !== day0 && ttDay !== day1)} relative overflow-hidden focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+          >
             <Icon icon={CalendarBlankIcon} />
             {ttDay !== day0 && ttDay !== day1 ? formatDayLabel(ttDay, day0) : "Inny dzień"}
             <input
@@ -840,7 +909,7 @@
                   /* no picker API: the native control still opens on tap */
                 }
               }}
-              oninput={(e) => {
+              onchange={(e) => {
                 const v = e.currentTarget.value;
                 if (v) pickDate(v === day0 ? null : v);
               }}
@@ -852,198 +921,220 @@
     </header>
   {/snippet}
 
-  {#key tab}
-    <div bind:this={scrollEl} class="kb-scroll relative h-full overflow-y-auto pb-4 animate-fade">
-      {#if tab === "live" ? liveWarn.length > 0 && !liveErr : ttWarn.length > 0}
-        {@render sourceWarning(tab === "live" ? liveWarn : ttWarn)}
-      {/if}
-      {#if tab !== "live" && ttOffline}
-        <p role="status" class="mx-4 mt-3 rounded-xl bg-tint/6 px-3 py-2 text-[12px] text-text-mute">
-          Bez sieci: zapisany rozkład.
-        </p>
-      {/if}
-      {#if tab === "live"}
-        {#if liveErr || staleEmpty}
-          <ErrorState message={liveErr === "warming" ? GZM_LOADING : undefined} onRetry={retryLive} />
-        {:else if liveLoading}
-          <SkeletonRows />
-        {:else}
-          <div style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)">
-            {#if lastOkMs > 0 && nowMs - lastOkMs > LIVE_STALE_MS}
-              <p class="mx-4 mt-2 text-[12px] text-late" role="status">
-                Dane sprzed {Math.round((nowMs - lastOkMs) / 1000)} s.
-                <button type="button" class="font-medium underline underline-offset-2" onclick={() => poll?.refreshNow()}>
-                  Odśwież
-                </button>
-              </p>
-            {/if}
-            {#if !wholeStop}
-              {#if earlierDone}
-                {#if earlier.tried}
-                  <p class="px-4 py-2.5 text-center text-[12px] text-text-faint">Brak wcześniejszych odjazdów dziś</p>
-                {/if}
-              {:else}
-                {@render moreButton("earlier", earlier.busy, earlier.err, showEarlier)}
-              {/if}
-            {/if}
-            {#if earlierShown.length > 0}
-              <ul class="px-2" aria-label="Wcześniejsze odjazdy z rozkładu">
-                {#each earlierShown as { s, veh, timing }, i (earlierKeys[i])}
-                  <li>{@render scheduleRow(s, veh, timing, true)}</li>
-                {/each}
-              </ul>
-              <div class="mx-4 my-1 border-t border-hairline" aria-hidden="true"></div>
-            {/if}
-            {#if board.length === 0}
-              {#if ttPending}
-                <SkeletonRows />
-              {:else}
-                <EmptyState text={`Brak odjazdów${lineSel ? " tej linii" : ""} w najbliższych godzinach.`} />
-              {/if}
-            {:else}
-              <ul class="{fresh ? 'stagger ' : ''}px-2">
-                {#each board as { row, veh, timing, key, sched: s } (key)}
-                  {#if s}
-                    <li>{@render scheduleRow(s, veh, timing, false)}</li>
-                  {:else}
-                    {@const line = row.line_name || row.symbol || "?"}
-                    {@const plat = formatPlatform(row.platform, isStation, stop.rail)}
-                    {@const sideNum = row.side_number || veh?.side_number}
-                    {@const vehModel = row.model || veh?.model}
-                    {@const vehDetails = sideNum ? `#${sideNum}${vehModel ? ` · ${vehModel}` : ""}` : null}
-                    {@const pole =
-                      wholeStop && row.pole
-                        ? `${cityOfId(stop.designator) === "bb" ? "kier." : "słupek"} ${row.pole}`
-                        : null}
-                    {@const sub = [pole, row.trip_name, plat, vehDetails, row.from_prev ? "z poprzedniego kursu" : null]
-                      .filter(Boolean)
-                      .join(" · ")}
-                    {@const lowFloor = !!(row.features ?? veh?.features)?.lowFloor}
-                    <!-- KB boards carry only direction_id; the server resolves it through the board's
-                         `directions` map, the live vehicle's headsign is the fallback -->
-                    {@const dest = row.direction || veh?.headsign}
-                    {@const destText = dest ? displayStopName(dest) : `Linia ${line}`}
-                    {@const ak = rowKey(row)}
-                    {@const al = alertByKey.get(ak)}
-                    <li>
-                      <div class="flex items-center">
-                        <!-- a row matched to its bus by trip carries no exec id: that bus is the exec, so the trip opens live, on it -->
-                        {#if stop.rail}
-                          {@render railRow(row, timing, false, null, () =>
-                            onShowLive(row.trip_execution_id || veh?.id || "", row.trip_id ?? null),
-                          )}
-                        {:else}
-                        <button
-                          type="button"
-                          onclick={() => onShowLive(row.trip_execution_id || veh?.id || "", row.trip_id ?? null)}
-                          class="tap flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
-                        >
-                          <LineBadge {line} operator={row.operator} agency={row.agency} />
-                          <div class="min-w-0 flex-1">
-                            <p class="truncate text-[13.5px] font-medium text-text">{destText}</p>
-                            {#if sub || lowFloor}
-                              <p class="mt-0.5 flex items-center gap-1 truncate text-[12px] tabular-nums text-text-faint">
-                                {#if lowFloor}{@render lowFloorMark()}{/if}
-                                {sub}
-                              </p>
-                            {/if}
-                          </div>
-                          {@render timeCell(timing, etaLabel(timing, nowTs, row.time ?? ""), null)}
-                          {@render chevron()}
-                        </button>
-                        {/if}
-                        <!-- set from the trip view; here only shown and cancelled -->
-                        {#if al}
-                          <button
-                            type="button"
-                            aria-label={`Wyłącz powiadomienie ${al.leadMin} min przed`}
-                            onclick={() => removeAlert(ak)}
-                            class="tap grid h-11 w-10 shrink-0 place-items-center rounded-xl text-[17px] text-primary hover:bg-tint/5"
-                          >
-                            <Icon icon={BellIcon} weight="fill" />
-                          </button>
-                        {/if}
-                      </div>
-                    </li>
-                  {/if}
-                {/each}
-              </ul>
-            {/if}
-            {#if !wholeStop}
-              {#if laterDone}
-                <p class="px-4 py-2.5 text-center text-[12px] text-text-faint">Brak dalszych odjazdów w rozkładzie</p>
-              {:else}
-                {@render moreButton("later", later.busy, later.err, showLater)}
-              {/if}
-            {/if}
-            {#if board.length > 0}
-              <p class="flex items-center justify-center gap-1 px-4 pt-1 text-[11.5px] text-text-faint">
-                <Icon icon={RssSimpleIcon} class="shrink-0 text-[0.75em]" />
-                na żywo {stop.rail ? "z prognozy przewoźnika" : "z GPS autobusu"}, pozostałe według rozkładu
-              </p>
-            {/if}
-          </div>
-        {/if}
-      {:else if ttLoad?.status === "error"}
-        <ErrorState
-          message={ttLoad.warming ? GZM_LOADING : undefined}
-          onRetry={() => {
-            putDay(ttDay, null);
-            void ensureDay(ttDay);
-          }}
-        />
-      {:else if ttItems === null}
-        <p class="px-4 pt-3 text-center text-[12px] text-text-faint" role="status">
-          {ttLoad?.status === "trips" ? "Wczytywanie tras linii…" : "Pobieranie rozkładu…"}
-        </p>
+  <div bind:this={scrollEl} class="kb-scroll relative h-full overflow-y-auto pb-4">
+    {#if tab === "live" ? liveWarn.length > 0 && !liveErr : ttWarn.length > 0}
+      {@render sourceWarning(tab === "live" ? liveWarn : ttWarn)}
+    {/if}
+    {#if tab !== "live" && ttOffline}
+      <p role="status" class="mx-4 mt-3 rounded-xl bg-tint/6 px-3 py-2 text-[12px] text-text-mute">
+        Bez sieci: zapisany rozkład.
+      </p>
+    {/if}
+    {#if tab === "live"}
+      {#if liveErr || staleEmpty}
+        <ErrorState message={liveErr === "warming" ? GZM_LOADING : undefined} onRetry={retryLive} />
+      {:else if liveLoading}
         <SkeletonRows />
-      {:else if ttItems.length === 0}
-        <EmptyState text={`Brak odjazdów${lineSel ? " tej linii" : ""} ${ttDay === day0 ? "dziś" : "w tym dniu"}.`} />
       {:else}
         <div style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)">
-          {#each ttHours as { hour, from, items } (`${hour}:${from}`)}
-            <section>
-              <h3 class="sticky top-0 z-[1] bg-surface px-4 py-1.5 text-[12px] font-semibold tabular-nums text-text-mute">
-                {hour}:00
-              </h3>
-              <ul class="px-2">
-                {#each items as s, j (ttKeys[from + j])}
-                  {@const line = s.row.line_name || "?"}
-                  {@const dir = s.row.direction}
-                  {@const plat = [
-                    stop.rail && s.row.trip_name ? trainLabel(s.row.trip_name) : s.row.trip_name,
-                    formatPlatform(s.row.platform, isStation, stop.rail),
-                  ]
+          {#if lastOkMs > 0 && nowMs - lastOkMs > LIVE_STALE_MS}
+            <p class="mx-4 mt-2 text-[12px] text-late" role="status">
+              Dane sprzed {Math.round((nowMs - lastOkMs) / 1000)} s.
+              <button type="button" class="font-medium underline underline-offset-2" onclick={() => poll?.refreshNow()}>
+                Odśwież
+              </button>
+            </p>
+          {/if}
+          {#if !wholeStop}
+            {#if earlierDone}
+              {#if earlier.tried}
+                <p class="px-4 py-2.5 text-center text-[12px] text-text-faint">Brak wcześniejszych odjazdów dziś</p>
+              {/if}
+            {:else}
+              {@render moreButton("earlier", earlier.busy, earlier.err, showEarlier)}
+            {/if}
+          {/if}
+          {#if earlierShown.length > 0}
+            <ul class="px-2" aria-label="Wcześniejsze odjazdy z rozkładu">
+              {#each earlierShown as { s, veh, timing }, i (earlierKeys[i])}
+                <li>{@render scheduleRow(s, veh, timing, true)}</li>
+              {/each}
+            </ul>
+            <div class="mx-4 my-1 border-t border-hairline" aria-hidden="true"></div>
+          {/if}
+          {#if board.length === 0}
+            {#if ttPending}
+              <SkeletonRows />
+            {:else}
+              <EmptyState text={`Brak odjazdów${lineSel ? " tej linii" : ""} w najbliższych godzinach.`} />
+            {/if}
+          {:else}
+            <ul class="{fresh ? 'stagger ' : ''}px-2">
+              {#each board as { row, veh, timing, key, sched: s } (key)}
+                {#if s}
+                  <li>{@render scheduleRow(s, veh, timing, false)}</li>
+                {:else}
+                  {@const line = row.line_name || row.symbol || "?"}
+                  {@const plat = formatPlatform(row.platform, isStation, stop.rail)}
+                  {@const sideNum = row.side_number || veh?.side_number}
+                  {@const vehModel = row.model || veh?.model}
+                  {@const vehDetails = sideNum ? `#${sideNum}${vehModel ? ` · ${vehModel}` : ""}` : null}
+                  {@const pole =
+                    wholeStop && row.pole
+                      ? `${cityOfId(stop.designator) === "bb" ? "kier." : "słupek"} ${row.pole}`
+                      : null}
+                  {@const sub = [pole, row.trip_name, plat, vehDetails, row.from_prev ? "z poprzedniego kursu" : null]
                     .filter(Boolean)
                     .join(" · ")}
-                  {@const past = ttDay === day0 && s.planTs < nowTs}
+                  {@const lowFloor = !!(row.features ?? veh?.features)?.lowFloor}
+                  <!-- KB boards carry only direction_id; the server resolves it through the board's
+                       `directions` map, the live vehicle's headsign is the fallback -->
+                  {@const dest = row.direction || veh?.headsign}
+                  {@const destText = dest ? displayStopName(dest) : `Linia ${line}`}
+                  {@const ak = rowKey(row)}
+                  {@const al = alertByKey.get(ak)}
                   <li>
-                    <button
-                      type="button"
-                      onclick={() => onShowStatic(s.trip_id)}
-                      class="tap flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-tint/5 active:bg-tint/8 {past
-                        ? 'opacity-50'
-                        : ''}"
-                    >
-                      <span class="w-11 shrink-0 text-[15px] font-semibold tabular-nums text-text">
-                        {hhmm(s.planTs)}
-                      </span>
-                      <LineBadge {line} operator={s.row.operator} city={stopCity} agency={s.row.agency} />
-                      <div class="min-w-0 flex-1">
-                        <p class="truncate text-[13.5px] font-medium text-text">
-                          {dir ? displayStopName(dir) : `Linia ${line}`}
-                        </p>
-                        {#if plat}<p class="mt-0.5 truncate text-[12px] text-text-faint">{plat}</p>{/if}
-                      </div>
-                      {@render chevron()}
-                    </button>
+                    <div class="flex items-center">
+                      <!-- a row matched to its bus by trip carries no exec id: that bus is the exec, so the trip opens live, on it -->
+                      {#if stop.rail}
+                        {@render railRow(row, timing, false, null, () =>
+                          onShowLive(row.trip_execution_id || veh?.id || "", row.trip_id ?? null),
+                        )}
+                      {:else}
+                      <button
+                        type="button"
+                        onclick={() => onShowLive(row.trip_execution_id || veh?.id || "", row.trip_id ?? null)}
+                        class="tap flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
+                      >
+                        <LineBadge {line} operator={row.operator} city={stopCity} agency={row.agency} />
+                        <div class="min-w-0 flex-1">
+                          <p class="truncate text-[13.5px] font-medium text-text">{destText}</p>
+                          {#if sub || lowFloor}
+                            <p class="mt-0.5 flex min-w-0 items-center gap-1 text-[12px] tabular-nums text-text-faint">
+                              {#if lowFloor}{@render lowFloorMark()}{/if}
+                              {#if sub}<span class="min-w-0 truncate">{sub}</span>{/if}
+                            </p>
+                          {/if}
+                        </div>
+                        {@render timeCell(timing, etaLabel(timing, nowTs, row.time ?? ""), null)}
+                        {@render chevron()}
+                      </button>
+                      {/if}
+                      <!-- set from the trip view; here only shown and cancelled -->
+                      {#if al}
+                        <button
+                          type="button"
+                          aria-label={`Wyłącz powiadomienie ${al.leadMin} min przed`}
+                          onclick={() => removeAlert(ak)}
+                          class="tap grid h-11 w-10 shrink-0 place-items-center rounded-xl text-[17px] text-primary hover:bg-tint/5"
+                        >
+                          <Icon icon={BellIcon} weight="fill" />
+                        </button>
+                      {/if}
+                    </div>
                   </li>
-                {/each}
-              </ul>
-            </section>
-          {/each}
+                {/if}
+              {/each}
+            </ul>
+          {/if}
+          {#if !wholeStop}
+            {#if laterDone}
+              <p class="px-4 py-2.5 text-center text-[12px] text-text-faint">Brak dalszych odjazdów w rozkładzie</p>
+            {:else}
+              {@render moreButton("later", later.busy, later.err, showLater)}
+            {/if}
+          {/if}
+          {#if board.length > 0}
+            <p class="flex items-center justify-center gap-1 px-4 pt-1 text-[11.5px] text-text-faint">
+              <Icon icon={RssSimpleIcon} class="shrink-0 text-[0.75em]" />
+              na żywo {stop.rail ? "z prognozy przewoźnika" : "z GPS pojazdu"}, pozostałe według rozkładu
+            </p>
+          {/if}
         </div>
       {/if}
-    </div>
-  {/key}
+    {:else if ttLoad?.status === "error"}
+      <ErrorState
+        message={ttLoad.warming ? GZM_LOADING : undefined}
+        onRetry={() => {
+          putDay(ttDay, null);
+          void ensureDay(ttDay);
+        }}
+      />
+    {:else if ttItems === null}
+      <p class="px-4 pt-3 text-center text-[12px] text-text-faint" role="status">
+        {ttLoad?.status === "trips" ? "Wczytywanie tras linii…" : "Pobieranie rozkładu…"}
+      </p>
+      <SkeletonRows />
+    {:else if ttItems.length === 0}
+      <EmptyState text={`Brak odjazdów${lineSel ? " tej linii" : ""} ${ttDay === day0 ? "dziś" : "w tym dniu"}.`} />
+    {:else}
+      <div style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)">
+        {#if ttWindowed && ttAnchorHourIdx > 0}
+          <div class="flex justify-center px-4 py-1.5">
+            <button
+              type="button"
+              onclick={() => (ttShowAll = true)}
+              class="tap inline-flex h-9 items-center gap-1.5 rounded-full px-4 text-[12.5px] font-medium text-text-mute hover:bg-tint/5 hover:text-text"
+            >
+              <Icon icon={CaretUpIcon} class="text-[12px]" />
+              Pokaż cały dzień ({ttItems.length})
+            </button>
+          </div>
+        {/if}
+        {#each ttVisibleHours as { hour, from, items } (`${hour}:${from}`)}
+          <section>
+            <h3 class="sticky top-0 z-[1] bg-surface px-4 py-1.5 text-[12px] font-semibold tabular-nums text-text-mute">
+              {hour}:00
+            </h3>
+            <ul class="px-2">
+              {#each items as s, j (ttKeys[from + j])}
+                {@const line = s.row.line_name || "?"}
+                {@const dir = s.row.direction}
+                {@const plat = [
+                  stop.rail && s.row.trip_name ? trainLabel(s.row.trip_name) : s.row.trip_name,
+                  formatPlatform(s.row.platform, isStation, stop.rail),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+                {@const past = ttDay === day0 && s.planTs < nowTs}
+                <li>
+                  <button
+                    type="button"
+                    onclick={() => onShowStatic(s.trip_id)}
+                    class="tap flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-tint/5 active:bg-tint/8 {past
+                      ? 'opacity-50'
+                      : ''}"
+                  >
+                    <span class="w-11 shrink-0 text-[15px] font-semibold tabular-nums text-text">
+                      {hhmm(s.planTs)}
+                    </span>
+                    <LineBadge {line} operator={s.row.operator} city={stopCity} agency={s.row.agency} />
+                    <div class="min-w-0 flex-1">
+                      <p class="truncate text-[13.5px] font-medium text-text">
+                        {dir ? displayStopName(dir) : `Linia ${line}`}
+                      </p>
+                      {#if plat}<p class="mt-0.5 truncate text-[12px] text-text-faint">{plat}</p>{/if}
+                    </div>
+                    {@render chevron()}
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          </section>
+        {/each}
+        {#if ttWindowed && ttHiddenCount > 0}
+          <div class="flex justify-center px-4 py-2">
+            <button
+              type="button"
+              onclick={() => (ttShowAll = true)}
+              class="tap inline-flex h-9 items-center gap-1.5 rounded-full bg-tint/6 px-4 text-[12.5px] font-medium text-text hover:bg-tint/10"
+            >
+              <Icon icon={CaretDownIcon} class="text-[12px]" />
+              Pokaż cały dzień (jeszcze {ttHiddenCount})
+            </button>
+          </div>
+        {/if}
+      </div>
+    {/if}
+  </div>
 </BottomSheet>

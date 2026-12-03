@@ -409,11 +409,14 @@ describe("24h time and Polish date formatting", () => {
     assert.ok(other.length > 0);
   });
 
-  it("formatDayFull returns full Polish description", async () => {
-    const { formatDayFull } = await import("../lib/client/format");
+  it("formatDayFull returns full Polish description and guards invalid dates", async () => {
+    const { formatDayFull, formatDayLabel, offsetDateISO } = await import("../lib/client/format");
     const full = formatDayFull("2026-09-15");
     assert.ok(full.includes("15"));
     assert.ok(full.includes("września"));
+    assert.equal(offsetDateISO("bad-date", 1), "bad-date");
+    assert.equal(formatDayLabel("bad-date", "2026-09-13"), "bad-date");
+    assert.equal(formatDayFull("bad-date"), "bad-date");
   });
 });
 

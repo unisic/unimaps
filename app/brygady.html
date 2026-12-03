@@ -4,7 +4,15 @@
     <!--head-->
   </head>
   <body class="min-h-full bg-bg font-sans text-text antialiased">
-    <div id="app"></div>
+    <div id="app">
+      <div class="flex h-dvh w-full items-center justify-center bg-bg">
+        <div class="flex flex-col items-center gap-5 animate-fade" role="status" aria-live="polite">
+          <img src="/favicon.svg" alt="Unimaps" class="h-12 w-auto" draggable="false" />
+          <div class="h-7 w-7 animate-spin rounded-full border-2 border-surface-3 border-t-brand"></div>
+          <p class="text-sm text-text-mute">Ładowanie taboru…</p>
+        </div>
+      </div>
+    </div>
     <script type="module" src="./brygady.ts"></script>
   </body>
 </html>

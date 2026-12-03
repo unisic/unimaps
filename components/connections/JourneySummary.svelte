@@ -52,11 +52,13 @@
     <span class="shrink-0 text-right leading-none">
       {#if mins != null}
         <span class="text-[11px] text-text-mute">{it.accessWalkMins ? (mins ? "wyjdź za" : "wyjdź") : mins ? "za" : ""}</span>
-        {#key mins}
-          <span in:fly={tick()} class="inline-block text-[24px] font-semibold tracking-tight tabular-nums text-primary"
-            >{mins === 0 ? "teraz" : mins}</span
-          >
-        {/key}
+        <span class="inline-block overflow-hidden align-bottom">
+          {#key mins}
+            <span in:fly={tick()} class="inline-block text-[24px] font-semibold tracking-tight tabular-nums text-primary"
+              >{mins === 0 ? "teraz" : mins}</span
+            >
+          {/key}
+        </span>
         {#if mins > 0}<span class="text-[12px] font-semibold text-primary">min</span>{/if}
       {:else if dayLabel && dayLabel !== "Dziś"}
         <span class="text-[12px] font-medium text-text-mute">{dayLabel}</span>
@@ -65,7 +67,7 @@
   </span>
 
   <!-- the strip draws in left to right, the way the journey goes (.journey-strip) -->
-  <span class="journey-strip mt-2.5 flex h-[22px] gap-[3px]">
+  <span class="journey-strip mt-2.5 flex h-[22px] gap-[3px] overflow-hidden rounded-md">
     {#each segments as s, i (i)}
       {#if s.kind === "ride"}
         <span

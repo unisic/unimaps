@@ -138,6 +138,7 @@
     XIcon,
   } from "@/components/icon-paths";
   import JourneySummary from "@/components/connections/JourneySummary.svelte";
+  import { registerSheetCover } from "@/components/sheet";
   import { CHIP, chip, CHIP_OFF } from "@/components/ui";
   import ErrorState from "@/components/ui/ErrorState.svelte";
   import IconButton from "@/components/ui/IconButton.svelte";
@@ -179,6 +180,7 @@
     vehicles,
   }: Omit<ConnectionsModalProps, "open"> = $props();
 
+  const clock = useNow();
   const vix = $derived(indexVehicles(vehicles));
   // svelte-ignore state_referenced_locally
   let fromStop = $state.raw<Stop | null>(initialFrom ?? null);
@@ -196,12 +198,23 @@
   // svelte-ignore state_referenced_locally
   let activeInput = $state<"from" | "to" | null>(!initialFrom ? "from" : !initialTo ? "to" : null);
 
-  // Day selection state
-  const todayStr = todayISO();
-  const tomorrowStr = offsetDateISO(todayStr, 1);
+  // Day selection state (re-derived as clock ticks across midnight)
+  const initialToday = todayISO();
+  const todayStr = $derived.by(() => {
+    void clock.current;
+    return todayISO();
+  });
+  const tomorrowStr = $derived(offsetDateISO(todayStr, 1));
   let dateMode = $state<"today" | "tomorrow" | "custom">("today");
-  let selectedDate = $state(todayStr);
+  let selectedDate = $state(initialToday);
   let dateInput: HTMLInputElement | undefined = $state();
+  let dialogEl: HTMLDivElement | undefined = $state();
+
+  // Keep selectedDate synced if "today" or "tomorrow" rolls over at midnight
+  $effect(() => {
+    if (dateMode === "today" && selectedDate !== todayStr) selectedDate = todayStr;
+    else if (dateMode === "tomorrow" && selectedDate !== tomorrowStr) selectedDate = tomorrowStr;
+  });
 
   // 24-hour time selection state
   let timeMode = $state<"now" | "custom">("now");
@@ -234,6 +247,7 @@
   );
   $effect(() => onPreviewConnection?.(previewConn));
   $effect(() => onResults?.(connections ?? []));
+  $effect(() => registerSheetCover(() => (desktop ? 1 : 0)));
   /* "warming": the server is still loading the GZM data (503) */
   let connErr = $state<false | "error" | "warming" | "busy">(false);
   const city = getPageCity();
@@ -249,7 +263,7 @@
   let searchTick = $state(0);
 
   // svelte-ignore state_referenced_locally
-  if (!initialFrom && !initialTo && last && last.day === todayStr && performance.now() - last.at < RESTORE_MS) {
+  if (!initialFrom && !initialTo && last && last.day === initialToday && performance.now() - last.at < RESTORE_MS) {
     ({ fromStop, toStop, toGeo, dateMode, selectedDate, timeMode, arriveBy, hour, minute } = last);
     ({ maxTransfers, minTransfer5, sortBy, avoidTypes, avoidLines } = last);
     // a GPS origin follows the rider
@@ -265,7 +279,6 @@
     connections = null;
     activeInput = !fromStop && !fromGeo ? "from" : !toStop && !toGeo ? "to" : null;
   }
-  const clock = useNow();
 
   let fromInput: HTMLInputElement | undefined = $state();
   let toInput: HTMLInputElement | undefined = $state();
@@ -298,12 +311,24 @@
     return m;
   });
 
-  // Close on Escape. On document, so it runs before the stop sheet's window
+  // Focus management and hierarchical Escape. On document, so it runs before the stop sheet's window
   // listener, which then sees defaultPrevented and stays open.
   onMount(() => {
+    const restore = document.activeElement as HTMLElement | null;
+    if (activeInput === "from") fromInput?.focus({ preventScroll: true });
+    else if (activeInput === "to") toInput?.focus({ preventScroll: true });
+    else dialogEl?.focus({ preventScroll: true });
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (panel !== null) {
+        panel = null;
+      } else if (assign !== null) {
+        assign = null;
+      } else if (activeInput !== null && fromParam && toParam) {
+        activeInput = null;
+      } else {
         onClose();
       }
     };
@@ -317,6 +342,7 @@
       open = false;
       document.removeEventListener("keydown", onKey);
       onPreviewConnection?.(null);
+      if (restore && restore.isConnected) restore.focus?.({ preventScroll: true });
       last = {
         at: performance.now(),
         day: todayStr,
@@ -371,7 +397,7 @@
       +(walkParam !== undefined && walkM !== WALK_DEFAULT),
   );
 
-  // Async connection fetcher
+  // Async connection fetcher; coalesces rapid taps while the options/time panel is open to prevent 429 bursts
   $effect(() => {
     const from = fromParam;
     const to = toParam;
@@ -392,10 +418,11 @@
       arriveBy: arriveBy && !!time,
       city,
     };
+    const delayMs = panel !== null ? 240 : 0;
     const ac = new AbortController();
     let cancelled = false;
 
-    (async () => {
+    const run = async () => {
       try {
         const list = await getConnections(from, to, { ...opts, signal: ac.signal });
         if (!cancelled) {
@@ -413,10 +440,14 @@
           connErr = (region || city !== "bb") && isWarming(err) ? "warming" : err instanceof HttpError && err.status === 429 ? "busy" : "error";
         }
       }
-    })();
+    };
+
+    const timer = delayMs > 0 ? setTimeout(() => void run(), delayMs) : null;
+    if (!timer) void run();
 
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
       ac.abort();
     };
   });
@@ -596,6 +627,7 @@
   function handlePickTomorrow() {
     dateMode = "tomorrow";
     selectedDate = tomorrowStr;
+    arriveBy = false;
     timeMode = "custom";
     hour = "05";
     minute = "00";
@@ -638,14 +670,6 @@
     else searchFrom(offsetDateISO(last.date, 1), secs - 86400);
   }
 
-  function handleOpenDatePicker() {
-    try {
-      dateInput?.showPicker?.();
-    } catch {
-      dateInput?.focus();
-    }
-  }
-
   function handleSetNow() {
     timeMode = "now";
     const [h, m] = nowHHMM().split(":");
@@ -658,9 +682,25 @@
 
   function handleAddMinutes(delta: number) {
     const baseTime = timeMode === "now" ? nowHHMM() : `${hour.padStart(2, "0")}:${minute.padStart(2, "0")}`;
-    const [h, m] = addMinutesToHHMM(baseTime, delta).split(":");
-    hour = h;
-    minute = m;
+    const [bh, bm] = baseTime.split(":").map((x) => parseInt(x, 10) || 0);
+    let total = bh * 60 + bm + delta;
+    let nextDate = selectedDate;
+    if (total >= 1440) {
+      nextDate = offsetDateISO(selectedDate, 1);
+      total -= 1440;
+    } else if (total < 0) {
+      const prev = offsetDateISO(selectedDate, -1);
+      if (prev >= todayStr) {
+        nextDate = prev;
+        total += 1440;
+      } else {
+        total = 0;
+      }
+    }
+    selectedDate = nextDate;
+    dateMode = nextDate === todayStr ? "today" : nextDate === tomorrowStr ? "tomorrow" : "custom";
+    hour = String(Math.floor(total / 60)).padStart(2, "0");
+    minute = String(total % 60).padStart(2, "0");
     timeMode = "custom";
     connections = null;
   }
@@ -762,7 +802,7 @@
   const nextSort = $derived(SORTS[(sortIdx + 1) % SORTS.length]);
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_interactive_supports_focus (Escape closes it, on document; same DOM as the React dialog, which took no focus) -->
+<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_interactive_supports_focus -->
 <div
   role="dialog"
   aria-modal={!desktop}
@@ -773,7 +813,9 @@
   }}
 >
   <div
-    class="surface kb-scroll relative flex max-h-[92dvh] w-full flex-col overflow-y-auto rounded-t-3xl animate-rise md:pointer-events-auto md:absolute md:bottom-3 md:left-3 md:top-[116px] md:max-h-none md:w-[400px] md:overflow-hidden md:rounded-3xl xl:top-3"
+    bind:this={dialogEl}
+    tabindex="-1"
+    class="surface kb-scroll relative flex max-h-[92dvh] w-full flex-col overflow-y-auto rounded-t-3xl outline-none animate-rise md:pointer-events-auto md:absolute md:bottom-3 md:left-3 md:top-[72px] md:max-h-none md:w-[400px] md:overflow-hidden md:rounded-3xl xl:top-3"
   >
     <!-- Header; on a phone the whole sheet scrolls (the controls alone outgrow it) and the header stays -->
     <header
@@ -831,7 +873,7 @@
                   connections = null;
                 }
               }}
-              class="w-full min-w-0 bg-transparent text-base font-medium text-text outline-none ring-0 placeholder:font-normal placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:text-[14px]"
+              class="no-focus-ring w-full min-w-0 bg-transparent text-base font-medium text-text outline-none ring-0 placeholder:font-normal placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:text-[14px]"
             />
             {#if fromStop || fromGeo || fromQuery}
               <button
@@ -886,7 +928,7 @@
                   connections = null;
                 }
               }}
-              class="w-full min-w-0 bg-transparent text-base font-medium text-text outline-none ring-0 placeholder:font-normal placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:text-[14px]"
+              class="no-focus-ring w-full min-w-0 bg-transparent text-base font-medium text-text outline-none ring-0 placeholder:font-normal placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:text-[14px]"
             />
             {#if toStop || toGeo || toQuery}
               <button
@@ -960,9 +1002,10 @@
                 <button type="button" onclick={handlePickToday} class={chip(dateMode === "today")}>Dziś</button>
                 <button type="button" onclick={handlePickTomorrow} class={chip(dateMode === "tomorrow")}>Jutro</button>
 
-                <!-- Custom date button & hidden native picker -->
-                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-                <label onclick={handleOpenDatePicker} class="{chip(dateMode === 'custom')} relative cursor-pointer select-none">
+                <!-- Custom date button & accessible native picker (works on iOS Safari and keyboard) -->
+                <label
+                  class="{chip(dateMode === 'custom')} relative cursor-pointer select-none overflow-hidden focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+                >
                   <Icon icon={CalendarBlankIcon} class="text-[14px]" weight={dateMode === "custom" ? "fill" : "bold"} />
                   <span>{dateMode === "custom" ? formatDayLabel(selectedDate, todayStr) : "Inna data"}</span>
                   <input
@@ -970,9 +1013,15 @@
                     type="date"
                     min={todayStr}
                     value={selectedDate}
-                    oninput={onDateChange}
-                    class="absolute inset-0 opacity-0 pointer-events-none"
-                    tabindex={-1}
+                    onclick={(e) => {
+                      try {
+                        e.currentTarget.showPicker?.();
+                      } catch {
+                        /* native picker opens on tap */
+                      }
+                    }}
+                    onchange={onDateChange}
+                    class="absolute inset-0 h-full w-full min-w-0 cursor-pointer opacity-0"
                     aria-label="Wybierz inną datę połączenia"
                   />
                 </label>
@@ -993,7 +1042,7 @@
                 </div>
               </div>
               {#if when !== "now"}
-                <div class="flex flex-wrap items-center gap-1.5 pl-[58px]">
+                <div class="flex flex-wrap items-center gap-1.5 pl-[72px]">
                   <TimeInput24H
                     {hour}
                     {minute}
@@ -1095,7 +1144,7 @@
                       }}
                       class={chip(on)}
                       aria-pressed={on}
-                      title={on ? `Wyszukaj też z: ${m.label}` : `Wyszukaj bez: ${m.label}`}
+                      title={on ? `Uwzględnij: ${m.label}` : `Pomiń: ${m.label}`}
                     >
                       <span class="text-[14px]">
                         <ModeIcon mode={m.mode} weight={on ? "fill" : "bold"} />
@@ -1121,7 +1170,7 @@
                       }}
                       class="{chip(on)} tabular-nums"
                       aria-pressed={on}
-                      title={on ? `Wyszukaj też z linią ${line}` : `Wyszukaj bez linii ${line}`}
+                      title={on ? `Uwzględnij linię ${line}` : `Pomiń linię ${line}`}
                     >
                       <span class={on ? "line-through" : undefined}>{line}</span>
                     </button>
@@ -1197,7 +1246,7 @@
     {/snippet}
 
     <!-- Modal body -->
-    <div class="kb-scroll p-4 md:min-h-0 md:flex-1 md:overflow-y-auto">
+    <div class="kb-scroll p-4 pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] md:min-h-0 md:flex-1 md:overflow-y-auto md:pb-4">
       <!-- Autocomplete suggestion list when user is picking stops -->
       {#if activeInput}
         {@const target = activeInput}
@@ -1375,7 +1424,7 @@
               </p>
               <p class="mx-auto mt-1 max-w-sm text-[13px] text-text-mute">
                 {directOnly
-                  ? `W rozkładzie nie ma bezpośredniego ${region ? "kursu" : "autobusu"} na wybraną godzinę. Spróbuj wyłączyć filtr, aby zobaczyć połączenia z przesiadką.`
+                  ? "W rozkładzie nie ma bezpośredniego połączenia na wybraną godzinę. Spróbuj wyłączyć filtr, aby zobaczyć połączenia z przesiadką."
                   : fromGeo
                     ? `Z przystanków do ${fmtWalk(walkM)} od ${fromGeo !== "pending" && fromGeo.label ? "tego miejsca" : "Ciebie"} nie ma połączenia na wybraną godzinę.`
                     : toGeo

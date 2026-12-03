@@ -24,9 +24,28 @@ export const SNAP_HEIGHTS: Record<Snap, string> = {
 /** Viewport fraction a mobile sheet covers at each snap. */
 export const SNAP_COVER: Record<Snap, number> = { full: FULL, half: HALF, peek: PEEK };
 
+const sheetCovers = new Map<symbol, () => number>();
+
+/** Register an open sheet's cover getter so lockOn/focusPoint read it in O(1) without DOM queries. */
+export function registerSheetCover(getCover: () => number): () => void {
+  const token = Symbol();
+  sheetCovers.set(token, getCover);
+  return () => {
+    sheetCovers.delete(token);
+  };
+}
+
 /** What the open sheet covers once it settles (its snap, never a mid-transition height):
  *  a viewport fraction on mobile, 1 for the docked desktop panel, 0 when none is open. */
 export function openSheetCover(): number {
+  if (sheetCovers.size > 0) {
+    let max = 0;
+    for (const fn of sheetCovers.values()) {
+      const v = fn();
+      if (v > max) max = v;
+    }
+    return max;
+  }
   const el = document.querySelector<HTMLElement>('section[role="dialog"]');
   if (!el) return 0;
   const snap = el.dataset.snap as Snap | undefined;

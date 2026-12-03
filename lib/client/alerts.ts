@@ -98,8 +98,19 @@ function mutate(next: readonly Alert[]): void {
 }
 
 function subscribe(fn: () => void): () => void {
+  if (subs.size === 0 && typeof window !== "undefined") window.addEventListener("storage", onStorage);
   subs.add(fn);
-  return () => subs.delete(fn);
+  return () => {
+    subs.delete(fn);
+    if (subs.size === 0 && typeof window !== "undefined") window.removeEventListener("storage", onStorage);
+  };
+}
+
+function onStorage(e: StorageEvent): void {
+  if (e.key !== KEY && e.key !== null) return;
+  snapshot = load();
+  subs.forEach((f) => f());
+  syncWatchers();
 }
 
 /** Reactive alert list (`.current`). */
@@ -167,7 +178,8 @@ export function startAlertWatchers(city: City = "bb"): void {
   alertsCity = city;
   syncWatchers();
   // the server forgets a subscription it could not reach (410) or lost its file: re-announce ours
-  if (newsPushOn(city)) void setNewsPush(city, true);
+  // without wiping the saved preference on a transient 5xx or before the SW finishes registering
+  if (newsPushOn(city)) void setNewsPush(city, true, { silentReannounce: true });
 }
 
 /* ---- "Powiadamiaj o utrudnieniach": the server pushes new announcements of a city ---- */
@@ -184,7 +196,11 @@ export function newsPushOn(city: City): boolean {
 }
 
 /** Subscribe (or unsubscribe) this browser to the city's announcements push; false = no push here. */
-export async function setNewsPush(city: City, on: boolean): Promise<boolean> {
+export async function setNewsPush(
+  city: City,
+  on: boolean,
+  opts?: { silentReannounce?: boolean },
+): Promise<boolean> {
   try {
     const sub = await pushSubscription(on);
     const ok =
@@ -194,9 +210,16 @@ export async function setNewsPush(city: City, on: boolean): Promise<boolean> {
           method: on ? "POST" : "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ subscription: sub.toJSON(), city }),
+          signal: AbortSignal.timeout(10_000),
         })
       ).ok;
-    window.localStorage.setItem(newsKey(city), on && ok ? "1" : "0");
+    if (!opts?.silentReannounce || ok) {
+      try {
+        window.localStorage.setItem(newsKey(city), on && ok ? "1" : "0");
+      } catch {
+        /* private mode */
+      }
+    }
     return ok;
   } catch {
     return false;
@@ -263,9 +286,10 @@ export async function setFleetWatch(side: string, on: boolean, city: City = "bb"
           method: on ? "POST" : "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ subscription: sub.toJSON(), side, ...(key === side ? {} : { city }) }),
+          signal: AbortSignal.timeout(10_000),
         })
       ).ok;
-    writeFleetWatch(key, on && ok);
+    if (ok || !on) writeFleetWatch(key, on && ok);
     return ok;
   } catch {
     return false;
@@ -292,6 +316,32 @@ export async function notify(title: string, body: string, tag: string, url: stri
 /* ---- web push: the server fires the same alert with the app closed ---- */
 
 let pushKey: Promise<string | null> | null = null;
+let pushDisabled = false;
+
+async function fetchPushKey(): Promise<string | null> {
+  if (pushDisabled) return null;
+  if (!pushKey) {
+    pushKey = fetchJSON<{ key: string }>("/api/push").then(
+      (r) => r.key,
+      (err: unknown) => {
+        // 404 = push genuinely off on this server; transient errors clear the cache so later attempts retry
+        if (err && typeof err === "object" && "status" in err && (err as { status?: number }).status === 404) {
+          pushDisabled = true;
+        } else {
+          pushKey = null;
+        }
+        return null;
+      },
+    );
+  }
+  return pushKey;
+}
+
+function decodeBase64Url(s: string): string {
+  const b64 = s.replace(/-/g, "+").replace(/_/g, "/");
+  const pad = b64.length % 4 === 0 ? "" : "=".repeat(4 - (b64.length % 4));
+  return atob(b64 + pad);
+}
 
 async function pushSubscription(create: boolean): Promise<PushSubscription | null> {
   if (typeof Notification === "undefined" || Notification.permission !== "granted") return null;
@@ -299,11 +349,9 @@ async function pushSubscription(create: boolean): Promise<PushSubscription | nul
   if (!reg?.pushManager) return null;
   const sub = await reg.pushManager.getSubscription();
   if (sub || !create) return sub;
-  // 404 = push off on this server
-  pushKey ??= fetchJSON<{ key: string }>("/api/push").then((r) => r.key, () => null);
-  const key = await pushKey;
+  const key = await fetchPushKey();
   if (!key) return null;
-  const raw = atob(key.replace(/-/g, "+").replace(/_/g, "/"));
+  const raw = decodeBase64Url(key);
   return reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, (c) => c.charCodeAt(0)) });
 }
 
@@ -316,6 +364,7 @@ function pushSync(method: "POST" | "DELETE", body: object): void {
           method,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ subscription: sub.toJSON(), ...body }),
+          signal: AbortSignal.timeout(10_000),
         }),
     )
     .catch(() => {

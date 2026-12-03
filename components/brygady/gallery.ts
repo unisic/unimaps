@@ -30,8 +30,11 @@ export const knownModels = (vehicles: FleetSummaryItem[]): FleetSummaryItem[] =>
 /** GZM's only tram company: its models get the tram glyph in the model list */
 export const TRAM_COMPANY = "Tramwaje Śląskie";
 
+const PL_NUM = new Intl.Collator("pl", { numeric: true });
+const PL_TEXT = new Intl.Collator("pl");
+
 export const bySide = (a: FleetSummaryItem, b: FleetSummaryItem) =>
-  labelOf(a).localeCompare(labelOf(b), "pl", { numeric: true }) || a.sideNumber.localeCompare(b.sideNumber);
+  PL_NUM.compare(labelOf(a), labelOf(b)) || (a.sideNumber < b.sideNumber ? -1 : a.sideNumber > b.sideNumber ? 1 : 0);
 
 export const byLine = (a: FleetSummaryItem, b: FleetSummaryItem) => compareLineNames(a.lineName ?? "~", b.lineName ?? "~") || bySide(a, b);
 
@@ -107,8 +110,6 @@ export interface ModelGroup {
   length: FleetSummaryItem["lengthCategory"] | "mixed";
 }
 
-const sameOr = <T>(xs: T[]): T | "mixed" => (xs.every((x) => x === xs[0]) ? xs[0] : "mixed");
-
 /** One group per model, the most numerous first, the model-less vehicles last. */
 export function groupModels(list: FleetSummaryItem[]): ModelGroup[] {
   const by = new Map<string, FleetSummaryItem[]>();
@@ -119,23 +120,34 @@ export function groupModels(list: FleetSummaryItem[]): ModelGroup[] {
   }
   const out: ModelGroup[] = [];
   for (const [model, vs] of by) {
-    const built = vs.flatMap((v) => (v.built ? [v.built] : []));
-    const lo = Math.min(...built);
-    const hi = Math.max(...built);
+    let lo = Infinity;
+    let hi = -Infinity;
+    let late = 0;
     const n = { active: 0, waiting: 0, depot: 0 };
-    for (const v of vs) n[vehicleState(v)]++;
+    let fuel: FleetSummaryItem["fuelType"] | "mixed" = vs[0].fuelType;
+    let length: FleetSummaryItem["lengthCategory"] | "mixed" = vs[0].lengthCategory;
+    for (const v of vs) {
+      if (v.built) {
+        if (v.built < lo) lo = v.built;
+        if (v.built > hi) hi = v.built;
+      }
+      n[vehicleState(v)]++;
+      if (isLate(v)) late++;
+      if (fuel !== "mixed" && v.fuelType !== fuel) fuel = "mixed";
+      if (length !== "mixed" && v.lengthCategory !== length) length = "mixed";
+    }
     out.push({
       model,
       vehicles: vs,
       ...n,
-      late: vs.filter(isLate).length,
-      years: built.length === 0 ? (vs[0].year ?? "") : lo === hi ? String(lo) : `${lo}-${hi}`,
-      fuel: sameOr(vs.map((v) => v.fuelType)),
-      length: sameOr(vs.map((v) => v.lengthCategory)),
+      late,
+      years: lo > hi ? (vs[0].year ?? "") : lo === hi ? String(lo) : `${lo}-${hi}`,
+      fuel,
+      length,
     });
   }
   return out.sort(
-    (a, b) => Number(!a.model) - Number(!b.model) || b.vehicles.length - a.vehicles.length || a.model.localeCompare(b.model, "pl"),
+    (a, b) => Number(!a.model) - Number(!b.model) || b.vehicles.length - a.vehicles.length || PL_TEXT.compare(a.model, b.model),
   );
 }
 

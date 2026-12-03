@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
 
   import Icon from "@/components/Icon.svelte";
-  import { MagnifyingGlassIcon } from "@/components/icon-paths";
+  import { MagnifyingGlassIcon, XIcon } from "@/components/icon-paths";
   import CityCard from "@/components/city/CityCard.svelte";
   import { CITY, OTHER_CITIES, type City } from "@/lib/client/city";
   import { normalizeText } from "@/lib/client/format";
@@ -38,7 +38,7 @@
 </script>
 
 <label
-  class="flex h-10 items-center gap-2.5 rounded-xl bg-tint/6 px-3.5 text-text-mute transition-colors focus-within:bg-tint/10 focus-within:ring-1 focus-within:ring-primary/50"
+  class="flex h-10 shrink-0 items-center gap-2 rounded-xl bg-tint/6 pl-3.5 pr-1.5 text-text-mute transition-colors focus-within:bg-tint/10 focus-within:ring-1 focus-within:ring-primary/50"
 >
   <Icon icon={MagnifyingGlassIcon} class="shrink-0 text-[16px]" weight="bold" />
   <input
@@ -48,8 +48,28 @@
     placeholder="Miasto lub przewoźnik…"
     aria-label="Szukaj miasta"
     autocomplete="off"
-    class="min-w-0 flex-1 bg-transparent text-[13.5px] text-text outline-none placeholder:text-text-faint"
+    onkeydown={(e) => {
+      if (e.key === "Escape" && q) {
+        e.preventDefault();
+        e.stopPropagation();
+        q = "";
+      }
+    }}
+    class="no-focus-ring min-w-0 flex-1 bg-transparent text-base text-text outline-none placeholder:text-text-faint md:text-[13.5px]"
   />
+  {#if q}
+    <button
+      type="button"
+      aria-label="Wyczyść szukanie"
+      onclick={() => {
+        q = "";
+        input?.focus();
+      }}
+      class="tap grid h-7 w-7 shrink-0 place-items-center rounded-full bg-tint/8 text-[12px] text-text-mute hover:bg-tint/12 hover:text-text"
+    >
+      <Icon icon={XIcon} />
+    </button>
+  {/if}
 </label>
 {#if list.length === 0}
   <p class="px-3 py-6 text-center text-[13px] text-text-mute">Brak takiego miasta.</p>

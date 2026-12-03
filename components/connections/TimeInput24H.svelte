@@ -16,6 +16,7 @@
     onBlur?: () => void;
   } = $props();
 
+  let wrapEl: HTMLDivElement | undefined = $state();
   let hourEl: HTMLInputElement | undefined = $state();
   let minEl: HTMLInputElement | undefined = $state();
 
@@ -49,6 +50,7 @@
       const n = (parseInt(hour || "0", 10) + 23) % 24;
       onChange(String(n).padStart(2, "0"), minute);
     } else if (e.key === "ArrowRight" && e.currentTarget.selectionStart === e.currentTarget.value.length) {
+      e.preventDefault();
       minEl?.focus();
     }
   }
@@ -63,14 +65,23 @@
       const n = (parseInt(minute || "0", 10) + 55) % 60;
       onChange(hour, String(n).padStart(2, "0"));
     } else if (e.key === "ArrowLeft" && e.currentTarget.selectionStart === 0) {
+      e.preventDefault();
       hourEl?.focus();
     } else if (e.key === "Backspace" && !minute) {
+      e.preventDefault();
       hourEl?.focus();
     }
+  }
+
+  function handleFocusOut(e: FocusEvent) {
+    const next = e.relatedTarget as Node | null;
+    if (!next || !wrapEl?.contains(next)) onBlur?.();
   }
 </script>
 
 <div
+  bind:this={wrapEl}
+  onfocusout={handleFocusOut}
   class="flex h-8 items-center rounded-full bg-tint/6 px-3 text-text transition-colors focus-within:bg-tint/10 focus-within:ring-1 focus-within:ring-primary/50"
 >
   <input
@@ -82,8 +93,7 @@
     value={hour}
     oninput={handleHourChange}
     onkeydown={handleHourKeyDown}
-    onblur={onBlur}
-    class="w-6 bg-transparent text-center text-base font-semibold tabular-nums outline-none ring-0 placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:w-5 md:text-[13px]"
+    class="no-focus-ring w-6 bg-transparent text-center text-base font-semibold tabular-nums outline-none ring-0 placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:w-5 md:text-[13px]"
     placeholder="00"
     aria-label="Godzina w formacie 24-godzinnym (00-23)"
   />
@@ -97,8 +107,7 @@
     value={minute}
     oninput={handleMinChange}
     onkeydown={handleMinKeyDown}
-    onblur={onBlur}
-    class="w-6 bg-transparent text-center text-base font-semibold tabular-nums outline-none ring-0 placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:w-5 md:text-[13px]"
+    class="no-focus-ring w-6 bg-transparent text-center text-base font-semibold tabular-nums outline-none ring-0 placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:w-5 md:text-[13px]"
     placeholder="00"
     aria-label="Minuty w formacie 24-godzinnym (00-59)"
   />

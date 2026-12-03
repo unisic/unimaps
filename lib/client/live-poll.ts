@@ -92,7 +92,7 @@ export interface LivePoll {
 }
 
 export function createLivePoll<T>(d: LivePollDeps<T>): LivePoll {
-  const now = d.now ?? Date.now;
+  const now = d.now ?? (() => performance.now());
   const isVisible = d.isVisible ?? (() => true);
   const setTimer = d.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimer = d.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));

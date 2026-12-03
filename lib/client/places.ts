@@ -99,7 +99,11 @@ function subscribe(fn: () => void): () => void {
   };
 }
 
-export const samePlace = (a: Place, b: Place) => JSON.stringify(a) === JSON.stringify(b);
+export function samePlace(a: Place, b: Place): boolean {
+  if ("designator" in a && "designator" in b) return a.designator === b.designator;
+  if ("lat" in a && "lat" in b) return a.lat === b.lat && a.lon === b.lon && a.label === b.label;
+  return false;
+}
 const sameRoute = (a: SavedRoute, b: SavedRoute) => samePlace(a.to, b.to) && samePlace(a.from, b.from);
 
 export function setPlace(city: City, slot: PlaceSlot, place: Place): void {

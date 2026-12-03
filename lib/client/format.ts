@@ -123,8 +123,10 @@ export function vehColor(v: Pick<Vehicle, "at_stop" | "delay" | "line" | "agency
 
 export function secsFromHHMM(hhmm: string | null | undefined): number | null {
   if (!hhmm) return null;
-  const p = hhmm.split(":").map(Number);
-  if (p.length < 2 || p.some((n) => Number.isNaN(n))) return null;
+  const raw = hhmm.split(":");
+  if (raw.length < 2 || raw.length > 3 || raw.some((s) => s.trim().length === 0)) return null;
+  const p = raw.map(Number);
+  if (p.some((n) => !Number.isFinite(n))) return null;
   return p[0] * 3600 + p[1] * 60 + (p[2] || 0);
 }
 
@@ -277,14 +279,17 @@ export function normalizeText(s: string): string {
     .replace(/[̀-ͯ]/g, "");
 }
 
+let scanFmt: Intl.DateTimeFormat | null = null;
+
 export function formatScan(lastScan: number | null | undefined, scanCount: number | null | undefined): string {
-  if (!lastScan) return "—";
-  const t = new Date(lastScan * 1000).toLocaleTimeString("pl-PL", {
+  if (!lastScan) return "–";
+  scanFmt ??= new Intl.DateTimeFormat("pl-PL", {
     timeZone: AGENCY_TZ,
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
   });
+  const t = scanFmt.format(new Date(lastScan * 1000));
   return scanCount ? `${t} (#${scanCount})` : t;
 }
 
@@ -418,6 +423,7 @@ export function clockActiveStop(
   now: number,
   predicted: boolean,
 ): ActiveStopResult {
+  if (!times.length) return { index: 0, isAtStop: false, progress: 0 };
   let carry = 0;
   let last: number | null = null;
   const at: Array<number | null> = [];
@@ -436,7 +442,7 @@ export function clockActiveStop(
     if (s != null && s > nowU) {
       if (i === 0) return { index: 0, isAtStop: true, progress: 0 };
       const prev = at[i - 1];
-      const progress = prev != null ? Math.min(1, Math.max(0, (nowU - prev) / (s - prev))) : 0;
+      const progress = prev != null && s > prev ? Math.min(1, Math.max(0, (nowU - prev) / (s - prev))) : 0;
       return { index: i, isAtStop: false, progress };
     }
   }

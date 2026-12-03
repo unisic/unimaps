@@ -14,7 +14,7 @@
 </script>
 
 <span
-  class="flex shrink-0 items-center justify-center rounded-lg font-semibold tabular-nums tracking-tight text-white {big
+  class="flex shrink-0 items-center justify-center whitespace-nowrap rounded-lg font-semibold tabular-nums tracking-tight text-white {big
     ? 'h-8 min-w-11 px-2 text-[15px]'
     : 'h-7 min-w-9 px-1.5 text-[12px]'}"
   style:background={operatorColor(operator, line, city, agency)}>{line}</span>

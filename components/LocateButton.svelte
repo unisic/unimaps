@@ -36,7 +36,7 @@
       : following
         ? "Wyłącz lokalizację"
         : "Śledź moją lokalizację"}
-  class="surface tap absolute top-[calc(4.5rem+env(safe-area-inset-top,0px))] right-3 z-[1000] flex h-11 w-11 items-center justify-center gap-1.5 rounded-full text-[20px] md:w-auto md:pr-3.5 md:pl-3 md:top-auto md:bottom-[102px] {active
+  class="surface tap pointer-events-auto flex h-11 w-11 items-center justify-center gap-1.5 rounded-full text-[20px] md:w-auto md:pr-3.5 md:pl-3 {active
     ? 'text-primary'
     : denied || error
       ? 'text-danger'

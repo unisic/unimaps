@@ -86,7 +86,20 @@
   import { MediaQuery } from "svelte/reactivity";
 
   import Icon from "@/components/Icon.svelte";
-  import { ArrowRightIcon, BusIcon, DropIcon, LeafIcon, LightningIcon, TrainIcon, TramIcon } from "@/components/icon-paths";
+  import {
+    ArrowRightIcon,
+    BusIcon,
+    CaretDownIcon,
+    CaretLeftIcon,
+    CaretRightIcon,
+    DropIcon,
+    LeafIcon,
+    LightningIcon,
+    MagnifyingGlassIcon,
+    TrainIcon,
+    TramIcon,
+    XIcon,
+  } from "@/components/icon-paths";
   import KsLogo from "@/components/ui/KsLogo.svelte";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import ShareLink from "@/components/ui/ShareLink.svelte";
@@ -117,8 +130,9 @@
     vehicleState,
     type ModelGroup,
   } from "./gallery";
-  import { CHEVRON_DOWN, CHEVRON_LEFT, CHEVRON_RIGHT, CLOSE, SEARCH } from "./icons";
-  import Svg from "./Svg.svelte";
+
+  const INDEX_ROWS = 60;
+  const NEVER_ROWS = 120;
 
   let {
     vehicles: listed,
@@ -154,12 +168,22 @@
 
   let root: HTMLDivElement | undefined = $state();
   let q = $state("");
+  // Keep draft text decoupled from trimmed/uppercased filter value so editing mid-string never jumps the caret
+  // svelte-ignore state_referenced_locally
+  let lineDraft = $state(filters.line);
+  $effect(() => {
+    const ext = filters.line;
+    if (lineDraft.trim().toUpperCase() !== ext) lineDraft = ext;
+  });
   let allCompanies = $state(false);
   let allShelves = $state(false);
   let openShelves = $state.raw<ReadonlySet<string>>(new Set());
+  let shelfPages = $state.raw<Readonly<Record<string, number>>>({});
   let indexOpen = $state(false);
+  let indexExtra = $state(0);
   let depotOpen = $state(false);
   let neverOpen = $state(false);
+  let neverExtra = $state(0);
   /** the facet whose sheet is open (phone) */
   let sheet = $state<Facet | null>(null);
   let dialog = $state<HTMLDialogElement>();
@@ -168,12 +192,29 @@
   $effect(() => {
     void filters;
     extra = 0;
+    neverExtra = 0;
+    indexExtra = 0;
+    shelfPages = {};
   });
   const limit = $derived(PAGE_ROWS * (1 + extra));
+  const neverLimit = $derived(NEVER_ROWS * (1 + neverExtra));
+  const indexLimit = $derived(INDEX_ROWS * (1 + indexExtra));
 
   $effect(() => {
-    if (dialog && !dialog.open) dialog.showModal();
+    if (desktop && sheet !== null) sheet = null;
   });
+
+  $effect(() => {
+    const d = dialog;
+    if (d && !d.open) d.showModal();
+    return () => {
+      if (d?.open) d.close();
+    };
+  });
+
+  function moreShelf(key: string) {
+    shelfPages = { ...shelfPages, [key]: (shelfPages[key] ?? 0) + 1 };
+  }
 
   /* a model is rare in the whole fleet, never in a filtered view */
   const rare = $derived(rareModels(vehicles));
@@ -455,7 +496,7 @@
           >{/if}
       </span>
     </span>
-    <Svg icon={CHEVRON_RIGHT} size={18} class="shrink-0 text-text-faint" />
+    <Icon icon={CaretRightIcon} size={18} class="shrink-0 text-text-faint" />
   </button>
 {/snippet}
 
@@ -468,10 +509,10 @@
   </div>
 {/snippet}
 
-{#snippet more(total: number)}
-  {#if total > limit}
-    <button type="button" onclick={() => extra++} class="self-center {PILL}">
-      Pokaż więcej ({fmtInt(limit)} z {fmtInt(total)})
+{#snippet more(total: number, shownCount = limit, onMore: () => void = () => extra++)}
+  {#if total > shownCount}
+    <button type="button" onclick={onMore} class="self-center {PILL}">
+      Pokaż więcej ({fmtInt(shownCount)} z {fmtInt(total)})
     </button>
   {/if}
 {/snippet}
@@ -563,6 +604,7 @@
 
 {#snippet shelf(key: string, title: string, meta: string, tiles: FleetSummaryItem[], note: (v: FleetSummaryItem) => string, late = 0)}
   {@const expanded = filters.model !== null || openShelves.has(key)}
+  {@const shelfLimit = PAGE_ROWS * (1 + (shelfPages[key] ?? 0))}
   <section class="flex flex-col gap-3">
     <div class="flex flex-wrap items-baseline gap-x-3 gap-y-1">
       <h2 class="text-[16px] font-semibold text-text">{title}</h2>
@@ -578,11 +620,11 @@
       {/if}
     </div>
     <div class="grid grid-cols-[repeat(auto-fill,minmax(min(200px,100%),1fr))] gap-3">
-      {#each tiles.slice(0, expanded ? limit : SHELF_TILES) as v (v.sideNumber)}
+      {#each tiles.slice(0, expanded ? shelfLimit : SHELF_TILES) as v (v.sideNumber)}
         {@render tile(v, tiles, note(v))}
       {/each}
     </div>
-    {#if expanded}{@render more(tiles.length)}{/if}
+    {#if expanded}{@render more(tiles.length, shelfLimit, () => moreShelf(key))}{/if}
     {#if tiles.length > SHELF_TILES && filters.model === null}
       <button type="button" aria-expanded={expanded} onclick={() => toggleShelf(key)} class="self-start {LINK}">
         {expanded ? "Zwiń półkę" : `Pokaż całą półkę (${fmtInt(tiles.length)})`}
@@ -628,8 +670,8 @@
           autocapitalize="characters"
           spellcheck="false"
           maxlength="12"
-          value={filters.line}
-          oninput={(e) => onFiltersChange({ line: e.currentTarget.value.trim().toUpperCase() })}
+          bind:value={lineDraft}
+          oninput={() => onFiltersChange({ line: lineDraft.trim().toUpperCase() })}
           placeholder={rail ? "np. S1, S4" : "np. 12, T24, M2"}
           class="h-10 w-full rounded-xl border border-hairline bg-surface-2 px-3 text-[14px] text-text placeholder:text-text-faint focus:border-primary/60 focus:outline-none"
         />
@@ -640,9 +682,9 @@
 
   <div class="flex min-w-0 flex-col gap-3.5 {desktop ? 'gap-4' : ''}">
     <div class="group relative {desktop ? 'max-w-[560px]' : ''}">
-      <label for={searchId} class="sr-only">{desktop ? "Szukaj numeru bocznego" : "Szukaj numeru bocznego lub modelu"}</label>
+      <label for={searchId} class="sr-only">Szukaj numeru bocznego lub modelu</label>
       <span class="pointer-events-none absolute inset-y-0 left-3.5 flex items-center text-text-faint">
-        <Svg icon={SEARCH} size={16} />
+        <Icon icon={MagnifyingGlassIcon} size={16} />
       </span>
       <input
         id={searchId}
@@ -654,14 +696,19 @@
         maxlength="40"
         bind:value={q}
         onkeydown={(e) => {
-          if (e.key === "Enter" && found.hits[0]) pickHit(found.hits[0]);
+          if (e.key === "Enter") {
+            if (found.hits[0]) pickHit(found.hits[0]);
+            else if (modelHits[0]) pickModel(modelHits[0].model);
+          } else if (e.key === "Escape" && q) {
+            q = "";
+          }
         }}
         placeholder={rail
           ? desktop
-            ? "Numer pojazdu, np. EN57AKŚ-224 albo 224"
+            ? "Numer pojazdu lub seria, np. EN57AKŚ-224 albo Impuls"
             : "Numer pojazdu lub seria"
           : desktop
-            ? "Numer boczny, np. 4293 albo 95"
+            ? "Numer boczny lub model, np. 4293 albo Solaris"
             : "Numer boczny lub model"}
         class="h-11 w-full rounded-xl border border-hairline bg-surface pl-10 pr-11 text-[14px] text-text placeholder:text-text-faint focus:border-primary/60 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
       />
@@ -672,12 +719,12 @@
           aria-label="Wyczyść wyszukiwanie"
           class="absolute inset-y-0 right-1 my-auto grid h-9 w-9 place-items-center rounded-lg text-text-mute hover:bg-tint/8 hover:text-text"
         >
-          <Svg icon={CLOSE} size={14} />
+          <Icon icon={XIcon} size={14} />
         </button>
       {/if}
       {#if desktop && q.trim()}
         <div
-          class="absolute inset-x-0 top-full z-20 mt-1.5 hidden rounded-xl border border-tint/10 bg-surface-2 p-1.5 shadow-[var(--shadow-float)] group-focus-within:block"
+          class="kb-scroll absolute inset-x-0 top-full z-20 mt-1.5 hidden max-h-[60dvh] overflow-y-auto rounded-xl border border-tint/10 bg-surface-2 p-1.5 shadow-[var(--shadow-float)] group-focus-within:block"
         >
           {#if found.total > 0}
             <p class="px-2.5 pb-1.5 pt-1 text-[12px] text-text-faint">
@@ -700,8 +747,25 @@
                 </span>
               </button>
             {/each}
-          {:else}
-            <p class="px-2.5 py-2 text-[13px] text-text-mute">Brak pojazdu z numerem {q.trim()}</p>
+          {/if}
+          {#if modelHits.length > 0}
+            <p class="px-2.5 pb-1 pt-2 text-[12px] text-text-faint {found.total > 0 ? 'mt-1 border-t border-hairline' : ''}">Modele</p>
+            {#each modelHits as g (g.model)}
+              <button
+                type="button"
+                onmousedown={(e) => e.preventDefault()}
+                onclick={() => pickModel(g.model)}
+                class="flex min-h-10 w-full items-center justify-between gap-3 rounded-lg px-2.5 text-left hover:bg-tint/8"
+              >
+                <span class="min-w-0 truncate text-[13.5px] font-medium text-text">{g.model}</span>
+                <span class="shrink-0 text-[12px] tabular-nums text-text-faint">
+                  {units(g)}{g.active > 0 ? ` · ${fmtInt(g.active)} w trasie` : ""}
+                </span>
+              </button>
+            {/each}
+          {/if}
+          {#if found.total === 0 && modelHits.length === 0}
+            <p class="px-2.5 py-2 text-[13px] text-text-mute">Brak pojazdu ani modelu dla: {q.trim()}</p>
           {/if}
         </div>
       {/if}
@@ -728,27 +792,20 @@
 
     {#if desktop}
       {#if activeChips.length > 0}
-        <div class="flex flex-col gap-2">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="text-[12.5px] text-text-mute">Filtry:</span>
-            {#each activeChips as c (c.text)}
-              <button
-                type="button"
-                onclick={() => onFiltersChange(c.clear)}
-                aria-label="Usuń filtr {c.text}"
-                class="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-surface-3 pl-3 pr-2 text-[12.5px] text-text hover:bg-tint/12"
-              >
-                {c.text}<Svg icon={CLOSE} size={12} class="text-text-mute" />
-              </button>
-            {/each}
-            <button type="button" onclick={() => onFiltersChange(DEFAULT_FILTERS)} class={LINK}>Wyczyść</button>
-          </div>
-          <div class="flex items-center gap-2 text-[12.5px] text-text-mute">
-            <span class="shrink-0">Link do widoku</span>
-            <code class="min-w-0 truncate rounded-md bg-surface-2 px-2 py-1 text-[12px] text-text">{location.host}{viewPath}</code>
-            <!-- ShareLink reads its path once -->
-            {#key viewPath}<ShareLink title="Tabor {brand.name}" path={viewPath} />{/key}
-          </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-[12.5px] text-text-mute">Filtry:</span>
+          {#each activeChips as c (c.text)}
+            <button
+              type="button"
+              onclick={() => onFiltersChange(c.clear)}
+              aria-label="Usuń filtr {c.text}"
+              class="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-surface-3 pl-3 pr-2 text-[12.5px] text-text hover:bg-tint/12"
+            >
+              {c.text}<Icon icon={XIcon} size={12} class="text-text-mute" />
+            </button>
+          {/each}
+          <button type="button" onclick={() => onFiltersChange(DEFAULT_FILTERS)} class={LINK}>Wyczyść</button>
+          <span class="ml-auto"><ShareLink title="Tabor {brand.name}" path={viewPath} /></span>
         </div>
       {/if}
       {#if quiet}{@render nightNote()}{/if}
@@ -815,7 +872,7 @@
                 </tr>
               </thead>
               <tbody>
-                {#each groups as g (g.model)}
+                {#each groups.slice(0, indexLimit) as g (g.model)}
                   <tr class="border-t border-hairline text-text-mute">
                     <th scope="row" class="px-4 py-1 font-medium">
                       <button type="button" onclick={() => pickModel(g.model)} class="min-h-9 text-left text-primary hover:underline">
@@ -835,6 +892,11 @@
               </tbody>
             </table>
           </div>
+          {#if groups.length > indexLimit}
+            <div class="flex justify-center border-t border-hairline py-3">
+              {@render more(groups.length, indexLimit, () => indexExtra++)}
+            </div>
+          {/if}
         {/if}
       </section>
     {:else}
@@ -851,7 +913,7 @@
                 : 'border-hairline bg-surface-2 text-text-mute'}"
             >
               {f.value === null ? f.title : `${f.title}: ${f.label(f.value)}`}
-              <Svg icon={CHEVRON_DOWN} size={14} />
+              <Icon icon={CaretDownIcon} size={14} />
             </button>
           {/each}
           {#if filters.line}
@@ -861,7 +923,7 @@
               aria-label="Usuń filtr Linia: {filters.line}"
               class="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border border-primary/50 bg-primary-dim pl-3.5 pr-3 text-[13px] font-medium text-text"
             >
-              Linia {filters.line}<Svg icon={CLOSE} size={12} />
+              Linia {filters.line}<Icon icon={XIcon} size={12} />
             </button>
           {/if}
           {#if hasActiveFilters(filters)}
@@ -893,7 +955,7 @@
         {@const out = list.filter((v) => vehicleState(v) !== "depot")}
         {@const inDepot = list.filter((v) => vehicleState(v) === "depot")}
         <button type="button" onclick={() => pickModel(null)} class="-ml-1 inline-flex min-h-11 items-center gap-0.5 self-start text-[14px] font-medium text-primary">
-          <Svg icon={CHEVRON_LEFT} size={18} />Modele
+          <Icon icon={CaretLeftIcon} size={18} />Modele
         </button>
         {#if g}
           {@const back = g.vehicles.filter((v) => vehicleState(v) === "depot" && droveToday(v)).length}
@@ -909,7 +971,7 @@
             </p>
           </div>
           <dl class="grid grid-cols-3 gap-2">
-            {#each [["W trasie", g.active], ["Wróciły dziś", back], ["Nie wyjechały", g.depot - back]] as [label, n] (label)}
+            {#each [["Aktywne", g.active + g.waiting], ["Wróciły dziś", back], ["Nie wyjechały", g.depot - back]] as [label, n] (label)}
               <div class="rounded-xl border border-hairline bg-surface px-3 py-2">
                 <dt class="truncate text-[12px] text-text-mute">{label}</dt>
                 <dd class="text-[17px] font-semibold tabular-nums text-text">{n}</dd>
@@ -921,7 +983,7 @@
           {@render noMatch()}
         {/if}
         {#if out.length > 0}
-          {@render heading("W trasie", out.length)}
+          {@render heading(g && g.waiting > 0 ? "W trasie i przed odjazdem" : "W trasie", out.length)}
           <div class={GRID}>
             {#each out.slice(0, limit) as v (v.sideNumber)}{@render tile(v, out, String(v.built ?? v.year ?? ""))}{/each}
           </div>
@@ -1064,7 +1126,7 @@
             </button>
             {#if neverOpen}
               <div class="grid gap-2 {rail ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-4 sm:grid-cols-6'}">
-                {#each never as v (v.sideNumber)}
+                {#each never.slice(0, neverLimit) as v (v.sideNumber)}
                   <button
                     type="button"
                     onclick={() => open(v, never)}
@@ -1074,6 +1136,7 @@
                   </button>
                 {/each}
               </div>
+              {@render more(never.length, neverLimit, () => neverExtra++)}
             {/if}
           {/if}
         {/if}
@@ -1103,7 +1166,7 @@
           onclick={() => dialog?.close()}
           class="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-surface-3 text-text-mute hover:text-text"
         >
-          <Svg icon={CLOSE} size={16} />
+          <Icon icon={XIcon} size={16} />
         </button>
       </div>
       <div class="kb-scroll flex min-h-0 flex-col gap-2 overflow-y-auto">

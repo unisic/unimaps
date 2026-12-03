@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Icon from "@/components/Icon.svelte";
+  import { CaretRightIcon } from "@/components/icon-paths";
   import Segmented from "@/components/ui/Segmented.svelte";
   import type { DelayClass, FleetTimelinePoint } from "@/lib/shared/fleet";
 
@@ -45,18 +47,22 @@
     const first = points[0].t;
     const last = points[points.length - 1].t + slotSecs;
     let x0 = Math.floor(first / 3600) * 3600;
-    const x1 = Math.min(86400, Math.ceil(last / 3600) * 3600);
-    if (x1 - x0 < 3 * 3600) x0 = Math.max(0, x1 - 3 * 3600);
-    const sx = (t: number) => TL_M.l + ((t - x0) / (x1 - x0)) * innerW;
-    const yScale = mode === "share" ? { max: 100, step: 25 } : niceCeil(Math.max(1, ...points.map(measured)));
+    let x1 = Math.min(86400, Math.ceil(last / 3600) * 3600);
+    if (x1 - x0 < 3 * 3600) {
+      x0 = Math.max(0, x1 - 3 * 3600);
+      if (x1 - x0 < 3 * 3600) x1 = Math.min(86400, x0 + 3 * 3600);
+    }
+    const span = Math.max(3600, x1 - x0);
+    const sx = (t: number) => TL_M.l + Math.max(0, Math.min(1, (t - x0) / span)) * innerW;
+    let maxMeasured = 1;
+    if (mode === "count") {
+      for (const p of points) {
+        const m = measured(p);
+        if (m > maxMeasured) maxMeasured = m;
+      }
+    }
+    const yScale = mode === "share" ? { max: 100, step: 25 } : niceCeil(maxMeasured);
     const sy = (v: number) => TL_M.t + innerH - (v / yScale.max) * innerH;
-
-    const values = (p: FleetTimelinePoint): number[] => {
-      const raw = DELAY_ORDER.map((k) => p[k]);
-      if (mode === "count") return raw;
-      const m = measured(p);
-      return raw.map((v) => (m > 0 ? (v / m) * 100 : 0));
-    };
 
     // contiguous runs; a missing slot (night, server down) is a gap, never interpolated
     const runs: FleetTimelinePoint[][] = [];
@@ -72,38 +78,52 @@
     }
     if (run.length) runs.push(run);
 
-    const layers: { key: DelayClass; d: string; edge: string }[] = [];
-    DELAY_ORDER.forEach((key, k) => {
+    // Precompute x coords and cumulative stacked heights once per run
+    const preparedRuns = runs.map((r) => {
+      const xs = r.length === 1 ? [sx(r[0].t), sx(r[0].t + slotSecs)] : r.map((p) => sx(p.t + slotSecs / 2));
+      const pts = r.length === 1 ? [r[0], r[0]] : r;
+      const cum: number[][] = Array.from({ length: DELAY_ORDER.length + 1 }, () => new Array<number>(pts.length));
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const scale = mode === "count" ? 1 : measured(p) > 0 ? 100 / measured(p) : 0;
+        let acc = 0;
+        cum[0][i] = sy(0);
+        for (let k = 0; k < DELAY_ORDER.length; k++) {
+          acc += p[DELAY_ORDER[k]] * scale;
+          cum[k + 1][i] = sy(acc);
+        }
+      }
+      return { xs, cum };
+    });
+
+    const layers: { key: DelayClass; d: string; edge: string }[] = DELAY_ORDER.map((key, k) => {
       let d = "";
       let edge = "";
-      for (const r of runs) {
-        // samples sit mid-slot; a lone sample is drawn as one slot wide
-        const xs = r.length === 1 ? [r[0].t, r[0].t + slotSecs] : r.map((p) => p.t + slotSecs / 2);
-        const pts = r.length === 1 ? [r[0], r[0]] : r;
-        const top = pts.map((p) => values(p).slice(0, k + 1).reduce((a, b) => a + b, 0));
-        const bot = pts.map((p) => values(p).slice(0, k).reduce((a, b) => a + b, 0));
-        const fwd = xs.map((t, i) => `${sx(t).toFixed(1)},${sy(top[i]).toFixed(1)}`);
-        const back = xs.map((t, i) => `${sx(t).toFixed(1)},${sy(bot[i]).toFixed(1)}`).reverse();
+      for (const { xs, cum } of preparedRuns) {
+        const topY = cum[k + 1];
+        const botY = cum[k];
+        const fwd = xs.map((x, i) => `${x.toFixed(1)},${topY[i].toFixed(1)}`);
+        const back = xs.map((x, i) => `${x.toFixed(1)},${botY[i].toFixed(1)}`).reverse();
         d += `M${fwd.join("L")}L${back.join("L")}Z`;
         if (k < DELAY_ORDER.length - 1) edge += `M${fwd.join("L")}`;
       }
-      layers.push({ key, d, edge });
+      return { key, d, edge };
     });
 
     const yTicks: number[] = [];
     for (let v = 0; v <= yScale.max + 1e-9; v += yScale.step) yTicks.push(v);
-    const pxPerHour = innerW / ((x1 - x0) / 3600);
+    const pxPerHour = innerW / (span / 3600);
     const hs = hourStep(pxPerHour);
     const xTicks: number[] = [];
     for (let t = Math.ceil(x0 / (hs * 3600)) * hs * 3600; t <= x1; t += hs * 3600) xTicks.push(t);
 
-    return { innerW, innerH, x0, x1, sx, sy, layers, yTicks, xTicks, unit: mode === "share" ? "%" : "" };
+    return { innerW, innerH, x0, x1, span, sx, sy, layers, yTicks, xTicks, unit: mode === "share" ? "%" : "" };
   });
 
   function pick(clientX: number, target: Element) {
     if (!geo) return;
     const rect = target.getBoundingClientRect();
-    const t = geo.x0 + ((clientX - rect.left - TL_M.l) / geo.innerW) * (geo.x1 - geo.x0);
+    const t = geo.x0 + ((clientX - rect.left - TL_M.l) / geo.innerW) * geo.span;
     let best = -1;
     let bestD = Infinity;
     for (let i = 0; i < points.length; i++) {
@@ -223,7 +243,9 @@
           </g>
         {/each}
         {#each geo.xTicks as t (t)}
-          <text x={geo.sx(t)} y={TL_H - 6} text-anchor={t >= geo.x1 ? "end" : "middle"} font-size="11" fill={TICK_TEXT} class="tabular-nums">
+          {@const tx = geo.sx(t)}
+          {@const anchor = tx < TL_M.l + 18 ? "start" : tx > width - 22 ? "end" : "middle"}
+          <text x={tx} y={TL_H - 6} text-anchor={anchor} font-size="11" fill={TICK_TEXT} class="tabular-nums">
             {clockFromSecs(t)}
           </text>
         {/each}
@@ -256,9 +278,10 @@
       <div class="skeleton h-full w-full"></div>
     {/if}
     {#if hp && geo}
+      {@const tipW = Math.min(216, Math.max(160, width - 8))}
       <div
-        class="pointer-events-none absolute top-2 w-[13.5rem] rounded-xl border border-hairline bg-surface-2 p-3 text-[12px] shadow-[var(--shadow-float)]"
-        style:left="{hx > width / 2 ? Math.max(0, hx - 12 - 216) : Math.min(width - 216, hx + 12)}px"
+        class="pointer-events-none absolute top-2 w-[13.5rem] max-w-[calc(100%-8px)] rounded-xl border border-hairline bg-surface-2 p-3 text-[12px] shadow-[var(--shadow-float)]"
+        style:left="{Math.max(4, hx > width / 2 ? hx - 12 - tipW : Math.min(width - tipW - 4, hx + 12))}px"
         aria-live={keyboard ? "polite" : undefined}
       >
         {@render timelineTooltip(hp)}
@@ -270,9 +293,7 @@
       <summary
         class="inline-flex min-h-9 cursor-pointer list-none items-center gap-1.5 rounded-lg px-1 text-[12.5px] font-medium text-text-mute hover:text-text [&::-webkit-details-marker]:hidden"
       >
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true" class="transition-transform group-open:rotate-90">
-          <path d="m9 6 6 6-6 6" />
-        </svg>
+        <Icon icon={CaretRightIcon} size={12} class="transition-transform group-open:rotate-90" />
         Tabela godzinowa
       </summary>
       <div class="kb-scroll mt-2 max-h-72 overflow-auto rounded-lg border border-hairline">

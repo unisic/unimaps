@@ -27,6 +27,13 @@ function getThemePref(): ThemePref {
   return (snapshot ??= read());
 }
 
+function applyTheme(pref: ThemePref): void {
+  const theme =
+    pref === "system" ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : pref;
+  document.documentElement.dataset.theme = theme;
+  document.getElementById("kb-theme-color")?.setAttribute("content", CHROME[theme]);
+}
+
 export function setThemePref(pref: ThemePref): void {
   try {
     if (pref === "system") window.localStorage.removeItem(KEY);
@@ -35,15 +42,24 @@ export function setThemePref(pref: ThemePref): void {
     /* private mode: this page keeps it */
   }
   snapshot = pref;
-  const theme = pref === "system" ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : pref;
-  document.documentElement.dataset.theme = theme;
-  document.getElementById("kb-theme-color")?.setAttribute("content", CHROME[theme]);
+  applyTheme(pref);
+  subs.forEach((fn) => fn());
+}
+
+function onStorage(e: StorageEvent): void {
+  if (e.key !== KEY && e.key !== null) return;
+  snapshot = read();
+  applyTheme(snapshot);
   subs.forEach((fn) => fn());
 }
 
 function subscribe(fn: () => void): () => void {
+  if (subs.size === 0 && typeof window !== "undefined") window.addEventListener("storage", onStorage);
   subs.add(fn);
-  return () => subs.delete(fn);
+  return () => {
+    subs.delete(fn);
+    if (subs.size === 0 && typeof window !== "undefined") window.removeEventListener("storage", onStorage);
+  };
 }
 
 export const themePref = external(subscribe, getThemePref);
