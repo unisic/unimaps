@@ -15,7 +15,8 @@ export function fleetMarkers<T extends { lat: number; lon: number }>(
   shown: T[],
   zoom: number,
   box: LatLonBox,
+  alwaysPills = false,
 ): { dots: boolean; list: T[] } {
-  if (zoom < PILL_MIN_ZOOM) return { dots: true, list: shown };
+  if (!alwaysPills && zoom < PILL_MIN_ZOOM) return { dots: true, list: shown };
   return { dots: false, list: shown.filter((v) => v.lat >= box.s && v.lat <= box.n && v.lon >= box.w && v.lon <= box.e) };
 }

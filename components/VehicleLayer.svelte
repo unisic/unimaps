@@ -189,12 +189,17 @@
     else if (operatorFilter === "kb") shown = shown.filter((v) => v.operator !== "MZK");
     else if (operatorFilter === "mzk") shown = shown.filter((v) => v.operator === "MZK" || !!CITY[cityOfId(v.id)].rail);
     const b = map.getBounds().pad(getDeviceProfile().markerBoundsPad);
-    const { dots, list } = fleetMarkers(shown, map.getZoom(), {
-      s: b.getSouth(),
-      w: b.getWest(),
-      n: b.getNorth(),
-      e: b.getEast(),
-    });
+    const { dots, list } = fleetMarkers(
+      shown,
+      map.getZoom(),
+      {
+        s: b.getSouth(),
+        w: b.getWest(),
+        n: b.getNorth(),
+        e: b.getEast(),
+      },
+      Boolean(ln || ids),
+    );
 
     const want = new Set(list.map((v) => v.id));
     for (const [id, view] of views) {
