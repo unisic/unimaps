@@ -29,6 +29,7 @@
   import { isForeignAgency } from "@/lib/shared/cities";
   import { isFleetCity } from "@/lib/client/fleet";
   import { prefetchFavoriteTimetables } from "@/lib/client/timetable";
+  import { courseStep } from "@/lib/client/tripCourse";
   import { buildSearch, EMPTY_URL_STATE, historyStep, parseUrlState, type UrlState } from "@/lib/client/urlState";
   import { schedTripKey, vehicleTripKey } from "@/lib/shared/departures";
   import type { StatusBody } from "@/lib/shared/status";
@@ -752,6 +753,7 @@
     let ac: AbortController | null = null;
     let lastOk = Date.now();
     let ended = false;
+    let misses = 0;
     const refresh = async () => {
       if (document.hidden || ac || ended) return;
       ac = new AbortController();
@@ -764,26 +766,24 @@
         lastOk = Date.now();
         const times = resp.trip.times ?? [];
         // a zbiorkom exec id is the vehicle: past the terminus it answers the bus's next course, never this one's
-        const was = trip.rawTimes[0];
-        const first = times[0];
-        if (
-          was &&
-          ((resp.trip.line?.name || "?") !== trip.line ||
-            (resp.trip.direction || "") !== trip.direction ||
-            (first &&
-              (first.place_id !== was.place_id ||
-                first.designator !== was.designator ||
-                first.departure_time !== was.departure_time)))
-        ) {
-          ended = true;
-          return;
-        }
+        const course = courseStep(
+          { line: trip.line, direction: trip.direction, first: trip.rawTimes[0] },
+          resp.trip,
+          misses,
+          cityOfId(exec) !== "bb",
+        );
+        misses = course.misses;
+        ended = course.end;
+        if (!course.apply) return;
         const vLat = Number(resp.vehicle?.lat);
         const vLon = Number(resp.vehicle?.lon);
         const veh = resp.vehicle && Number.isFinite(vLat) && Number.isFinite(vLon) ? { lat: vLat, lon: vLon } : trip.vehicle;
         trip = {
           ...trip,
           ...(times.length ? { rawTimes: times, stops: resolveTripStops(times, trip.stop) } : {}),
+          ...(course.adopt
+            ? { line: resp.trip.line?.name || trip.line, direction: resp.trip.direction || trip.direction }
+            : {}),
           vehicle: veh,
           vti: resp.vehicle_trip_index ?? trip.vti,
           arrived: arrivedSecs(resp) ?? trip.arrived,
