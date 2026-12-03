@@ -102,8 +102,7 @@
     city?: FleetCity;
   } = $props();
 
-  // svelte-ignore state_referenced_locally
-  const timeline = useFleetTimeline(() => true, city);
+  const timeline = useFleetTimeline(() => true, () => city);
   const brand = $derived(FLEET_CITY[city]);
   const rail = $derived(isRailFleet(city));
   const vehicleWord = (n: number): string =>

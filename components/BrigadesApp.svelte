@@ -51,12 +51,13 @@
 </script>
 
 <script lang="ts">
-  import { onMount, type Snippet } from "svelte";
+  import type { Snippet } from "svelte";
 
   import Icon from "@/components/Icon.svelte";
   import { ArrowUpIcon, CaretLeftIcon, CheckIcon, HeartIcon, WarningCircleIcon } from "@/components/icon-paths";
   import { localUpdatedAt, readBrygadyCity, type FleetStats } from "@/lib/client/fleet";
   import { useFleet } from "@/lib/client/fleet.svelte";
+  import { prefersReducedMotion } from "@/lib/client/motion";
   import { classifyDelay, VERY_LATE_SEC, type FleetSummaryItem } from "@/lib/shared/fleet";
 
   import { clockFromEpoch, DELAY_TEXT, fleetOf, fmtDelayMin, fmtInt, fmtKm, isRailFleet, pluralPl } from "./brygady/common";
@@ -67,21 +68,22 @@
   import { useEpochNow } from "./brygady/hooks.svelte";
   import VehicleSheet from "./brygady/VehicleSheet.svelte";
 
-  /* the page is client-rendered: the city (URL, else localStorage) is known before the first frame */
-  const city = readBrygadyCity(location.search);
-
   let search = $state(location.search);
   const params = $derived(new URLSearchParams(search));
+  const city = $derived(readBrygadyCity(search));
   const side = $derived(cleanSide(params.get("tabor")));
   const tab: Tab = $derived(params.get("widok") === "statystyki" ? "statystyki" : "pojazdy");
-  const fleet = useFleet(() => side !== null, city);
+  const fleet = useFleet(() => side !== null, () => city);
   let filters = $state.raw<FleetFilters>(filtersFromParams(new URLSearchParams(location.search)));
   const clockNow = useEpochNow(1000);
   const dayBucket = $derived(Math.floor(clockNow.current / 300));
   const dayLabel = $derived(DAY_FMT.format(dayBucket * 300 * 1000));
-  const brand = FLEET_CITY[city];
-  const rail = isRailFleet(city);
+  const brand = $derived(FLEET_CITY[city]);
+  const rail = $derived(isRailFleet(city));
   let tabsEl: HTMLDivElement | undefined = $state();
+  let cityNavEl: HTMLElement | undefined = $state();
+  let cityThumb = $state.raw<{ x: number; w: number } | null>(null);
+  let cityThumbAnim = $state(false);
   const inert = $derived(side !== null);
 
   const syncSearch = () => (search = window.location.search);
@@ -92,6 +94,51 @@
       filters = next;
     }
   }
+
+  function selectCity(next: FleetCity, e?: MouseEvent) {
+    if (e && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)) return;
+    e?.preventDefault();
+    if (next === city) return;
+    const p = new URLSearchParams();
+    p.set("city", next);
+    if (tab === "statystyki") p.set("widok", "statystyki");
+    window.history.pushState({}, "", `/brygady?${p.toString()}`);
+    filters = DEFAULT_FILTERS;
+    order = [];
+    syncSearch();
+    if (window.scrollY > 120) window.scrollTo({ top: 0 });
+  }
+
+  function measureCityThumb(activeCity: FleetCity, animate: boolean) {
+    const nav = cityNavEl;
+    if (!nav) return;
+    const el = nav.querySelector<HTMLElement>(`[data-city="${activeCity}"]`);
+    if (!el) return;
+    cityThumbAnim = animate;
+    cityThumb = { x: el.offsetLeft, w: el.offsetWidth };
+    if (animate) {
+      el.scrollIntoView({ block: "nearest", inline: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    }
+  }
+
+  let lastThumbCity: FleetCity | null = null;
+  $effect(() => {
+    const active = city;
+    if (!cityNavEl) return;
+    const animate = lastThumbCity !== null && lastThumbCity !== active;
+    lastThumbCity = active;
+    measureCityThumb(active, animate);
+  });
+
+  $effect(() => {
+    const nav = cityNavEl;
+    if (!nav) return;
+    const snap = () => measureCityThumb(city, false);
+    const ro = new ResizeObserver(snap);
+    ro.observe(nav);
+    void document.fonts?.ready.then(snap);
+    return () => ro.disconnect();
+  });
 
   function setFilters(next: FleetFilters) {
     filters = next;
@@ -154,14 +201,15 @@
 
   const seed = $derived(side ? fleet.data?.vehicles.find((v) => v.sideNumber === side) : undefined);
 
-  // app/head.ts metadata is static (the BB title); a zbiorkom city retitles on the client
-  onMount(() => {
-    if (city === "bb") return;
-    const prev = document.title;
-    document.title = city === "gzm" ? "Brygady i tabor Metropolii GZM | Unimaps" : `Brygady i tabor: ${brand.name} | Unimaps`;
-    return () => {
-      document.title = prev;
-    };
+  // app/head.ts metadata is static (the BB title); keep document.title synced across client-side city switches
+  const baseTitle = typeof document !== "undefined" ? document.title : "Brygady i tabor | Unimaps";
+  $effect(() => {
+    document.title =
+      city === "bb"
+        ? baseTitle
+        : city === "gzm"
+          ? "Brygady i tabor Metropolii GZM | Unimaps"
+          : `Brygady i tabor: ${brand.name} | Unimaps`;
   });
 
   let showTop = $state(false);
@@ -391,16 +439,28 @@
         </p>
       </div>
       <nav
+        bind:this={cityNavEl}
         aria-label="Miasto"
-        class="flex w-full shrink-0 gap-0.5 overflow-x-auto rounded-full border border-hairline bg-surface p-0.5 [scrollbar-width:none] sm:w-auto sm:p-1"
+        class="relative flex w-full shrink-0 gap-0.5 overflow-x-auto rounded-full border border-hairline bg-surface p-0.5 [scrollbar-width:none] sm:w-auto sm:p-1"
       >
+        {#if cityThumb}
+          <span
+            aria-hidden="true"
+            class="pointer-events-none absolute inset-y-0.5 left-0 rounded-full bg-surface-3 shadow-sm sm:inset-y-1"
+            style:width="{cityThumb.w}px"
+            style:transform="translate3d({cityThumb.x}px, 0, 0)"
+            style:transition={cityThumbAnim ? "transform 300ms var(--ease-spring), width 300ms var(--ease-spring)" : "none"}
+          ></span>
+        {/if}
         {#each CITIES as c (c.key)}
           <a
-            href="/brygady?city={c.key}"
+            href={tab === "statystyki" ? `/brygady?city=${c.key}&widok=statystyki` : `/brygady?city=${c.key}`}
+            data-city={c.key}
             aria-current={c.key === city ? "page" : undefined}
-            class="grid min-h-10 flex-1 place-items-center whitespace-nowrap rounded-full px-3 text-[13px] font-semibold transition-colors sm:min-h-9 sm:flex-initial sm:font-medium {c.key ===
+            onclick={(e) => selectCity(c.key, e)}
+            class="tap relative z-10 grid min-h-10 flex-1 place-items-center whitespace-nowrap rounded-full px-3 text-[13px] font-semibold transition-colors sm:min-h-9 sm:flex-initial sm:font-medium {c.key ===
             city
-              ? 'bg-primary-dim text-text'
+              ? 'text-text'
               : 'text-text-mute hover:text-text'}"
           >
             <span aria-hidden="true" class="sm:hidden">{c.short}</span>
@@ -408,9 +468,7 @@
           </a>
         {/each}
       </nav>
-      {#if fleet.data}
-        {@render liveClock()}
-      {/if}
+      {@render liveClock()}
       <a
         href="https://ko-fi.com/unisic"
         target="_blank"
@@ -424,52 +482,58 @@
     </div>
   </header>
   <main class="mx-auto w-full max-w-[1440px] px-4 pb-[max(2.5rem,env(safe-area-inset-bottom))] pt-4 lg:px-8">
-    {#if fleet.data}
-      {@const data = fleet.data}
-      {#if fleet.error}
-        <div
-          role="status"
-          class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-late/30 bg-late/8 px-4 py-2.5 text-[13px] text-text"
-        >
-          <Icon icon={WarningCircleIcon} size={15} class="shrink-0 text-late" />
-          <span class="flex-1">
-            Nie udało się odświeżyć danych.{data.stats.updatedAt > 0 ? ` Ostatnia aktualizacja o ${clockFromEpoch(data.stats.updatedAt)}.` : ""}
-          </span>
-          <button
-            type="button"
-            onclick={() => void fleet.mutate()}
-            class="min-h-8 rounded-lg px-2 font-semibold text-primary hover:bg-primary-dim"
-          >
-            Odśwież
-          </button>
-        </div>
-      {/if}
-      {@render kpiStrip(data.stats, data.vehicles)}
-      <div bind:this={tabsEl} class="scroll-mt-[calc(env(safe-area-inset-top)+4.5rem)]">
-        {@render tabs()}
-      </div>
-      <div role="tabpanel" id="panel-{tab}" aria-labelledby="tab-{tab}" class="mt-4 animate-fade">
-        {#if tab === "pojazdy"}
-          <FleetList vehicles={data.vehicles} {filters} onFiltersChange={patchFilters} onOpen={openVehicle} {city} />
+    {#key city}
+      <div class="animate-fade">
+        {#if fleet.data}
+          {@const data = fleet.data}
+          {#if fleet.error}
+            <div
+              role="status"
+              class="mb-4 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-late/30 bg-late/8 px-4 py-2.5 text-[13px] text-text"
+            >
+              <Icon icon={WarningCircleIcon} size={15} class="shrink-0 text-late" />
+              <span class="flex-1">
+                Nie udało się odświeżyć danych.{data.stats.updatedAt > 0 ? ` Ostatnia aktualizacja o ${clockFromEpoch(data.stats.updatedAt)}.` : ""}
+              </span>
+              <button
+                type="button"
+                onclick={() => void fleet.mutate()}
+                class="min-h-8 rounded-lg px-2 font-semibold text-primary hover:bg-primary-dim"
+              >
+                Odśwież
+              </button>
+            </div>
+          {/if}
+          {@render kpiStrip(data.stats, data.vehicles)}
+          <div bind:this={tabsEl} class="scroll-mt-[calc(env(safe-area-inset-top)+4.5rem)]">
+            {@render tabs()}
+          </div>
+          {#key tab}
+            <div role="tabpanel" id="panel-{tab}" aria-labelledby="tab-{tab}" class="mt-4 animate-fade">
+              {#if tab === "pojazdy"}
+                <FleetList vehicles={data.vehicles} {filters} onFiltersChange={patchFilters} onOpen={openVehicle} {city} />
+              {:else}
+                <FleetStatsView {data} onPickLine={pickLine} onOpenVehicle={openVehicle} {city} />
+              {/if}
+            </div>
+          {/key}
+        {:else if fleet.error && !fleet.isLoading}
+          <div class="rounded-2xl border border-hairline bg-surface px-4 py-14 text-center">
+            <p class="text-[15px] font-medium text-text">Nie udało się pobrać danych floty</p>
+            <p class="mt-1 text-[13px] text-text-mute">Sprawdź połączenie. Strona spróbuje ponownie sama.</p>
+            <button
+              type="button"
+              onclick={() => void fleet.mutate()}
+              class="mt-4 min-h-10 rounded-full bg-brand px-5 text-[13px] font-semibold text-on-brand transition-colors hover:bg-brand-hi"
+            >
+              Spróbuj ponownie
+            </button>
+          </div>
         {:else}
-          <FleetStatsView {data} onPickLine={pickLine} onOpenVehicle={openVehicle} {city} />
+          {@render loadingBody()}
         {/if}
       </div>
-    {:else if fleet.error && !fleet.isLoading}
-      <div class="rounded-2xl border border-hairline bg-surface px-4 py-14 text-center">
-        <p class="text-[15px] font-medium text-text">Nie udało się pobrać danych floty</p>
-        <p class="mt-1 text-[13px] text-text-mute">Sprawdź połączenie. Strona spróbuje ponownie sama.</p>
-        <button
-          type="button"
-          onclick={() => void fleet.mutate()}
-          class="mt-4 min-h-10 rounded-full bg-brand px-5 text-[13px] font-semibold text-on-brand transition-colors hover:bg-brand-hi"
-        >
-          Spróbuj ponownie
-        </button>
-      </div>
-    {:else}
-      {@render loadingBody()}
-    {/if}
+    {/key}
     {#if city !== "bb"}
       <footer class="mt-10 border-t border-hairline pt-4 text-[12px] leading-relaxed text-text-faint">
         Dane na żywo: {CITY[city].attribution}. Kursy, opóźnienia i kilometry zbieramy od rana, gdy

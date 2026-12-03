@@ -38,8 +38,7 @@
   } = $props();
 
   const uid = $props.id();
-  // svelte-ignore state_referenced_locally
-  const history = useVehicleHistory(() => side, city);
+  const history = useVehicleHistory(() => side, () => city);
   const days = $derived(history.data?.days ?? []);
   let open = $state.raw<ReadonlySet<string>>(new Set());
   let allDays = $state(false);
