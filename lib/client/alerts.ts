@@ -8,7 +8,7 @@
  * (backend/src/push_alerts.rs), which fires it with the app closed; both fire under one tag, the later
  * notification replaces the earlier one.
  */
-import { fetchJSON } from "@/lib/client/api";
+import { fetchJSON, serverNowSec } from "@/lib/client/api";
 import { CITY, cityKey, cityOfId, type City } from "@/lib/client/city";
 import { external } from "@/lib/client/external";
 import { nowSecs } from "@/lib/client/format";
@@ -163,7 +163,7 @@ function onBoard(designator: string, res: DeparturesResponse): void {
 
 /* a board that keeps failing never reaches onBoard: its alerts still give up at `until` */
 function dropExpired(designator: string): void {
-  const nowTs = Date.now() / 1000;
+  const nowTs = serverNowSec();
   const cur = getSnapshot();
   const keep = cur.filter((a) => a.designator !== designator || nowTs <= a.until);
   if (keep.length < cur.length) mutate(keep);
