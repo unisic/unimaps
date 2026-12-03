@@ -17,7 +17,7 @@ import L from "leaflet";
 
 import { registerCanvasHitLayer } from "./canvasHit";
 import { CITY, cityOfId, getPageCity, type City } from "./city";
-import { blitOrigin, SpriteLru, spriteBox } from "./canvasSprite";
+import { blitOrigin, snapPad, SpriteLru, spriteBox } from "./canvasSprite";
 import { getDevicePerf, onPixelRatioChange } from "./devicePerf";
 import { shouldUseDots } from "./fleetMarkers";
 import { delayClass, delayTxt, displayStopName, transitMode, vehColor, type TransitMode } from "./format";
@@ -399,11 +399,11 @@ export class VehicleCanvasRenderer {
   private resizeAndPosition(): void {
     const size = this.map.getSize();
     const pad = this.perf.canvasPad;
-    const padX = Math.round(size.x * pad);
-    const padY = Math.round(size.y * pad);
+    const r = getDevicePerf().canvasPixelRatio;
+    const padX = snapPad(size.x, pad, r);
+    const padY = snapPad(size.y, pad, r);
     const cssW = size.x + padX * 2;
     const cssH = size.y + padY * 2;
-    const r = getDevicePerf().canvasPixelRatio;
 
     this.padPxX = padX;
     this.padPxY = padY;
@@ -422,7 +422,8 @@ export class VehicleCanvasRenderer {
       this.canvas.style.width = `${bw / r}px`;
       this.canvas.style.height = `${bh / r}px`;
     }
-    this.topLeft = this.map.containerPointToLayerPoint([0, 0]).subtract([padX, padY]).round();
+    // not rounded in CSS px: at rest the canvas sits at -pad from the container, a whole device pixel whatever fraction the pane carries
+    this.topLeft = this.map.containerPointToLayerPoint([0, 0]).subtract([padX, padY]);
     L.DomUtil.setPosition(this.canvas, this.topLeft);
   }
 
@@ -598,13 +599,17 @@ export class VehicleCanvasRenderer {
 
     const logoSrc = pillLogoSrc(line, operator, mode, agency, rail);
     const logoEntry = logoSrc ? getWhiteLogo(logoSrc) : null;
-    const useBitmapLogo = logoEntry?.status === "ready";
+    const logoH = rail ? railH : busH;
+    const logoW = logoEntry ? Math.max(8, Math.round(logoH * logoEntry.aspect)) : 0;
+    // null (not loaded, or no 2D context for the bitmap) falls back to the mode glyph
+    const logoBmp =
+      logoEntry?.status === "ready" ? whiteLogoBitmap(logoEntry, Math.round(logoW * r), Math.round(logoH * r)) : null;
 
     let iconW: number;
     let iconH: number;
-    if (useBitmapLogo && logoEntry) {
-      iconH = rail ? railH : busH;
-      iconW = Math.max(8, Math.round(iconH * logoEntry.aspect));
+    if (logoBmp) {
+      iconH = logoH;
+      iconW = logoW;
     } else if (rail) {
       iconH = railH;
       iconW = Math.round(railH * 3.8);
@@ -671,14 +676,11 @@ export class VehicleCanvasRenderer {
       if (hasHeading) curX += arrowSize + gap;
 
       // 3. Operator logo or transit mode icon (white)
-      if (useBitmapLogo && logoEntry) {
-        const bmp = whiteLogoBitmap(logoEntry, Math.round(iconW * r), Math.round(iconH * r));
-        if (bmp) {
-          g.save();
-          g.setTransform(1, 0, 0, 1, 0, 0);
-          g.drawImage(bmp, Math.round(curX * r + offX), Math.round((midY - iconH / 2) * r + offY));
-          g.restore();
-        }
+      if (logoBmp) {
+        g.save();
+        g.setTransform(1, 0, 0, 1, 0, 0);
+        g.drawImage(logoBmp, Math.round(curX * r + offX), Math.round((midY - iconH / 2) * r + offY));
+        g.restore();
       } else {
         g.save();
         g.translate(curX, midY - modeSize / 2);
@@ -735,6 +737,7 @@ export class VehicleCanvasRenderer {
     const ctx = this.ctx;
     if (!ctx || this.disposed) return;
     const r = this.ratio;
+    this.sprites.beginPass();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     // dots are drawn in CSS px, pills in device px

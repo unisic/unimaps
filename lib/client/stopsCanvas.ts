@@ -17,7 +17,7 @@ import L from "leaflet";
 
 import { registerCanvasHitLayer } from "./canvasHit";
 import { CITY, cityOfId, getPageCity } from "./city";
-import { blitOrigin, SpriteLru, spriteBox } from "./canvasSprite";
+import { blitOrigin, snapPad, SpriteLru, spriteBox } from "./canvasSprite";
 import { getDevicePerf, onPixelRatioChange } from "./devicePerf";
 import { BRAND_GZM, BRAND_KB, BRAND_MZK, displayStopName, isBusStation } from "./format";
 import { PH_BUS_FILL, PH_CARET_UP_FILL } from "./leafletIcons";
@@ -50,7 +50,6 @@ interface DrawnStop {
   cx: number;
   cy: number;
   hitR: number;
-  sprite: StopSprite;
 }
 
 let busPath: Path2D | null = null;
@@ -254,11 +253,11 @@ export class StopsCanvasRenderer {
   private resizeAndPosition(): void {
     const size = this.map.getSize();
     const pad = this.perf.canvasPad;
-    const padX = Math.round(size.x * pad);
-    const padY = Math.round(size.y * pad);
+    const r = getDevicePerf().canvasPixelRatio;
+    const padX = snapPad(size.x, pad, r);
+    const padY = snapPad(size.y, pad, r);
     const cssW = size.x + padX * 2;
     const cssH = size.y + padY * 2;
-    const r = getDevicePerf().canvasPixelRatio;
 
     this.padPxX = padX;
     this.padPxY = padY;
@@ -277,7 +276,8 @@ export class StopsCanvasRenderer {
       this.canvas.style.width = `${bw / r}px`;
       this.canvas.style.height = `${bh / r}px`;
     }
-    this.topLeft = this.map.containerPointToLayerPoint([0, 0]).subtract([padX, padY]).round();
+    // not rounded in CSS px: at rest the canvas sits at -pad from the container, a whole device pixel whatever fraction the pane carries
+    this.topLeft = this.map.containerPointToLayerPoint([0, 0]).subtract([padX, padY]);
     L.DomUtil.setPosition(this.canvas, this.topLeft);
   }
 
@@ -501,6 +501,7 @@ export class StopsCanvasRenderer {
     const ctx = this.ctx;
     if (!ctx || this.disposed) return;
     const r = this.ratio;
+    this.sprites.beginPass();
     // device pixels throughout: sprites are blitted 1:1 at whole pixels
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
@@ -530,7 +531,8 @@ export class StopsCanvasRenderer {
     const originY = pixelOrigin.y + this.topLeft.y;
     const pt = this.pt;
 
-    let hovered: DrawnStop | null = null;
+    // the pooled drawn[] holds no sprite, so an evicted sprite is not kept alive past this pass
+    let hovered: (DrawnStop & { sprite: StopSprite }) | null = null;
 
     for (let i = 0; i < inView.length; i++) {
       const s = inView[i];
@@ -542,7 +544,7 @@ export class StopsCanvasRenderer {
         hovered = { stop: s, cx, cy, hitR: sprite.hitR, sprite };
         continue;
       }
-      this.pushDrawn(s, cx, cy, sprite.hitR, sprite);
+      this.pushDrawn(s, cx, cy, sprite.hitR);
       const ox = blitOrigin(cx, sprite.ax, r);
       const oy = blitOrigin(cy, sprite.ay, r);
       if (sprite.carets && s.dirs?.length) drawCarets(ctx, ox + sprite.ax, oy + sprite.ay, r, s.dirs, sprite.color);
@@ -551,7 +553,7 @@ export class StopsCanvasRenderer {
 
     if (hovered) {
       const { stop, sprite } = hovered;
-      this.pushDrawn(stop, hovered.cx, hovered.cy, hovered.hitR, sprite);
+      this.pushDrawn(stop, hovered.cx, hovered.cy, hovered.hitR);
       ctx.save();
       ctx.translate(blitOrigin(hovered.cx, 0, r), blitOrigin(hovered.cy, 0, r));
       ctx.scale(1.15, 1.15);
@@ -565,7 +567,7 @@ export class StopsCanvasRenderer {
     }
   }
 
-  private pushDrawn(stop: Stop, cx: number, cy: number, hitR: number, sprite: StopSprite): number {
+  private pushDrawn(stop: Stop, cx: number, cy: number, hitR: number): number {
     const idx = this.drawnCount++;
     if (idx < this.drawn.length) {
       const d = this.drawn[idx];
@@ -573,9 +575,8 @@ export class StopsCanvasRenderer {
       d.cx = cx;
       d.cy = cy;
       d.hitR = hitR;
-      d.sprite = sprite;
     } else {
-      this.drawn.push({ stop, cx, cy, hitR, sprite });
+      this.drawn.push({ stop, cx, cy, hitR });
     }
     return idx;
   }
