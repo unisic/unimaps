@@ -340,6 +340,8 @@
   /* generation counter: every async trip step re-checks it, so a newer open (or a close) cancels an older one */
   let tripSeq = 0;
   let lastReq: LastRequest | null = null;
+  /* the note an empty live open set on its trip, cleared when the refresh adopts the course */
+  let emptyOpenNote: { gen: number; note: string } | null = null;
   let toastSeq = 0;
   let toast = $state.raw<{ id: number; text: string } | null>(null);
   let toastPaused = $state(false);
@@ -705,16 +707,13 @@
           const v = vehicles.find((x) => x.id === execId);
           const off = v != null && !v.trip_id;
           if (trip?.gen === gen) {
-            trip = {
-              ...trip,
-              status: "ready",
-              note: off
-                ? isForeignAgency(cityOfId(v.id), v.agency)
-                  ? `Przewoźnik ${v.agency}: rozkład niedostępny`
-                  : OFF_TRIP
-                : NOT_STARTED,
-              line: v?.line || trip.line,
-            };
+            const note = off
+              ? isForeignAgency(cityOfId(v.id), v.agency)
+                ? `Przewoźnik ${v.agency}: rozkład niedostępny`
+                : OFF_TRIP
+              : NOT_STARTED;
+            emptyOpenNote = { gen, note };
+            trip = { ...trip, status: "ready", note, line: v?.line || trip.line };
           }
         }
         return;
@@ -794,7 +793,7 @@
                 line: resp.trip.line?.name || trip.line,
                 direction: resp.trip.direction || trip.direction,
                 // the empty-open note no longer holds over a running timeline
-                note: trip.note === NOT_STARTED || trip.note === OFF_TRIP ? null : trip.note,
+                note: emptyOpenNote?.gen === g && trip.note === emptyOpenNote.note ? null : trip.note,
               }
             : {}),
           vehicle: veh,
