@@ -1,10 +1,10 @@
 /**
  * Mobile snap points (fraction of viewport visible from bottom):
- * - full: 3/4 (0.75) — reveals the timeline while keeping the top 25% of the screen
+ * - full: 3/4 (0.75): reveals the timeline while keeping the top 25% of the screen
  *   open to the live map and tracked bus.
- * - half: 2/4 (0.50) — balanced half-and-half split between sheet details and map.
- * - peek: 1/4 (0.25) — compact docked bottom bar showing line pill, destination,
- *   delay, and live status without hiding the map.
+ * - half: 2/4 (0.50): balanced half-and-half split between sheet details and map.
+ * - peek: the sheet's own drag zone (handle and header) plus the bottom safe area, measured by
+ *   BottomSheet and never above half; PEEK (1/4) only stands in until that measurement exists.
  *
  * Pulling the sheet down docks it at `peek` ("przyczepianie się na dole") so the
  * line/trip remains active and pinned. To close the sheet, the user taps ✕ or Esc.
@@ -14,12 +14,6 @@ export const HALF = 0.5;
 export const PEEK = 0.25;
 
 export type Snap = "peek" | "half" | "full";
-
-export const SNAP_HEIGHTS: Record<Snap, string> = {
-  full: `${FULL * 100}dvh`,
-  half: `${HALF * 100}dvh`,
-  peek: `${PEEK * 100}dvh`,
-};
 
 /** Viewport fraction a mobile sheet covers at each snap. */
 export const SNAP_COVER: Record<Snap, number> = { full: FULL, half: HALF, peek: PEEK };
@@ -51,4 +45,58 @@ export function openSheetCover(): number {
   if (!el) return 0;
   const snap = el.dataset.snap as Snap | undefined;
   return snap ? SNAP_COVER[snap] : 1;
+}
+
+/** The mounted BottomSheets, oldest first (MapApp stacks a new sheet over the ones it keeps covered), and the last
+ *  one to unmount: a sheet that replaces another starts where that one rested instead of sliding in from below. */
+const handoff = {
+  open: new Map<symbol, { el: () => HTMLElement | undefined; offset: () => number }>(),
+  offset: 0,
+  gone: -Infinity,
+};
+
+/** Register a mounted sheet; the returned release records where it rested for a sheet mounting right after it. */
+export function trackSheet(el: () => HTMLElement | undefined, offset: () => number): () => void {
+  const token = Symbol();
+  const entry = { el, offset };
+  handoff.open.set(token, entry);
+  return () => {
+    handoff.open.delete(token);
+    handoff.offset = offset();
+    handoff.gone = performance.now();
+  };
+}
+
+/** The newest mounted sheet, the one on top once the sheet over it is gone. */
+function newest() {
+  let last: { el: () => HTMLElement | undefined; offset: () => number } | undefined;
+  for (const entry of handoff.open.values()) last = entry;
+  return last;
+}
+
+/** Where a sheet mounting now starts (px below its full height): the resting offset of the sheet it replaces, the
+ *  newest still mounted or one gone under 100 ms ago (a close and an open in one flush), else null (nothing before it).
+ *  Call before trackSheet. */
+export function handoffFrom(now: number): number | null {
+  const prev = newest();
+  if (prev) return prev.offset();
+  return now - handoff.gone < 100 ? handoff.offset : null;
+}
+
+/** The sheet left on top, to take focus when a closing sheet's own target is gone. */
+export function topSheet(): HTMLElement | undefined {
+  return newest()?.el();
+}
+
+// Apple WWDC 2018 Fluid Interfaces rubber-band formula
+export function rubberband(overshoot: number, dimension: number, constant = 0.45): number {
+  return (overshoot * dimension * constant) / (dimension + constant * Math.abs(overshoot));
+}
+
+/** Settle duration (ms) for a sheet released `distance` px from its target (positive = downward) at `velocity` px/s
+ *  (same sign convention). 2250 = 1000 x 2.25, the initial slope (0.72 / 0.32) of --ease-spring: the sheet leaves
+ *  the finger at the finger's speed, clamped to 200-450 ms. Slower than 50 px/s, or away from the target: 350 ms. */
+export function settleMs(distance: number, velocity: number): number {
+  if (Math.abs(velocity) < 50 || Math.sign(velocity) !== Math.sign(distance)) return 350;
+  return Math.min(450, Math.max(200, (2250 * Math.abs(distance)) / Math.abs(velocity)));
 }

@@ -42,7 +42,9 @@ export function setThemePref(pref: ThemePref): void {
     /* private mode: this page keeps it */
   }
   snapshot = pref;
-  applyTheme(pref);
+  // the user's own switch crossfades (timed in app/globals.css); without the API, and on a system change, it is instant
+  if (document.startViewTransition) document.startViewTransition(() => applyTheme(pref));
+  else applyTheme(pref);
   subs.forEach((fn) => fn());
 }
 

@@ -160,7 +160,7 @@
   {/snippet}
 
   <div
-    class="kb-scroll h-full overflow-y-auto pb-4 animate-fade"
+    class="kb-scroll h-full overflow-y-auto pb-4"
     style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)"
   >
     {#if !pos}
@@ -190,7 +190,7 @@
           <button
             type="button"
             onclick={() => onSelectStop(s)}
-            class="tap flex min-h-11 w-full items-center gap-2 rounded-xl px-2 py-2 text-left hover:bg-tint/5 active:bg-tint/8"
+            class="tap-row flex min-h-11 w-full items-center gap-2 rounded-xl px-2 py-2 text-left hover:bg-tint/5 active:bg-tint/8"
           >
             <!-- one line: a long name takes the walk time's room first, never the distance's -->
             <p class="min-w-0 flex-auto truncate text-[14.5px] font-semibold text-text">
@@ -216,7 +216,7 @@
                   <button
                     type="button"
                     onclick={() => onSelectStop(s)}
-                    class="tap flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left hover:bg-tint/5 active:bg-tint/8"
+                    class="tap-row flex w-full items-center gap-3 rounded-xl px-2 py-1.5 text-left hover:bg-tint/5 active:bg-tint/8"
                   >
                     <LineBadge {line} operator={row.operator} city={cityOfId(s.id)} agency={row.agency} />
                     <p class="min-w-0 flex-1 truncate text-[13.5px] text-text">
