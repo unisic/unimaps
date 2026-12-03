@@ -42,7 +42,7 @@ describe("fleet markers", () => {
 
   it("keeps full pills even when zoomed out if alwaysPills is set (selected line / journey)", () => {
     const all = fleet(6);
-    const res = fleetMarkers(all, PILL_MIN_ZOOM - 3, box, true);
+    const res = fleetMarkers(all, PILL_MIN_ZOOM - 3, box, Infinity, true);
     assert.equal(res.dots, false);
     assert.deepEqual(new Set(res.list.map((v) => v.lat)), new Set([50]));
     assert.equal(res.list.length, 2);
