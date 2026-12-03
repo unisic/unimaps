@@ -10,7 +10,7 @@
   import "@maplibre/maplibre-gl-leaflet";
 
   import type { BasemapStatus } from "@/components/topbar";
-  import { getDevicePerf } from "@/lib/client/devicePerf";
+  import { getDevicePerf, isSoftwareWebGL, onPixelRatioChange } from "@/lib/client/devicePerf";
   import { optimizeVectorStyle } from "@/lib/client/styleOptimize";
 
   /* maplibre-gl 6 looks for its worker next to its own module (import.meta.url), a file
@@ -49,8 +49,6 @@
 <script lang="ts">
   import { untrack } from "svelte";
 
-  import { isSoftwareWebGL } from "@/lib/client/deviceProfile";
-
   /**
    * Renders an OpenFreeMap vector style (MapLibre GL) as the Leaflet base layer:
    * the same free, keyless, crisp basemap zbiorkom.live uses, tuned for low-end
@@ -58,8 +56,9 @@
    *  - `transformStyle` strips 3D building extrusions, unused raster sources, and
    *    (on constrained devices) minor clutter AND applies DARK_PAINT / Polish labels /
    *    transit POI filters BEFORE commit, so tile workers parse each tile only once;
-   *  - DPR, tile cache size, worker count, powerPreference and drag update cadence
-   *    scale to the device tier (`lib/client/devicePerf.ts`);
+   *  - pixel ratio min(dpr, 2) (1 on a software renderer), following DPR changes; tile cache
+   *    size, worker count, powerPreference and drag update cadence follow the device hints
+   *    (`lib/client/devicePerf.ts`);
    *  - WebGL context loss restores in place or falls back to raster without a reload.
    */
   let {
@@ -109,9 +108,9 @@
         powerPreference: perf.glPowerPreference,
         preserveDrawingBuffer: false,
       },
-      /* cap WebGL backing pixels by device tier: on a low-end DPR 3 phone, DPR 1.5 cuts GPU fragment fill by 75 % */
+      // capped at 2: on a DPR 3 phone the cost of a pan is the GPU's fill rate
       pixelRatio: perf.glPixelRatio,
-      // bound tile VRAM by device tier so low-RAM phones never lose their WebGL context
+      // bound tile VRAM by device hints so low-RAM phones never lose their WebGL context
       maxTileCacheSize: perf.maxTileCacheSize,
       // don't re-download still-valid tiles mid-session
       refreshExpiredTiles: false,
@@ -170,15 +169,19 @@
     const gl = layer.getMaplibreMap(); // _glMap exists synchronously after addTo
     const canvas = gl.getCanvas();
     // If running on a software WebGL rasterizer (SwiftShader/llvmpipe), cap pixelRatio to 1 to avoid stutter
+    let software = false;
     try {
       const ctx = (canvas.getContext("webgl2") ?? canvas.getContext("webgl")) as
         | WebGLRenderingContext
         | WebGL2RenderingContext
         | null;
-      if (isSoftwareWebGL(ctx) && gl.getPixelRatio() > 1) gl.setPixelRatio(1);
+      software = isSoftwareWebGL(ctx);
+      if (software && gl.getPixelRatio() > 1) gl.setPixelRatio(1);
     } catch {
       // ignore context inspection failures
     }
+    // the option above is a fixed override: another monitor or browser zoom would keep the old ratio
+    const unsubDpr = onPixelRatioChange(() => gl.setPixelRatio(software ? 1 : getDevicePerf().glPixelRatio));
 
     let settled = false;
     let disposed = false;
@@ -268,6 +271,7 @@
       disposed = true;
       settled = true;
       cancelAnimationFrame(raf);
+      unsubDpr();
       if (styleRaf) cancelAnimationFrame(styleRaf);
       window.clearTimeout(timer);
       window.clearTimeout(contextLostTimer);

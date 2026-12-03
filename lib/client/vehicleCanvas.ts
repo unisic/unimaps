@@ -6,7 +6,8 @@
  *  - Zoomed out (< PILL_MIN_ZOOM, or dense viewports below PILL_FORCE_ZOOM): viewport-culled, color-batched
  *    circles (~3–5 draw calls total for 1,500 vehicles, <0.2 ms).
  *  - Zoomed in: pre-rendered offscreen LRU pill sprites (shadow, white ring, white-tinted operator logo or
- *    Phosphor mode glyph, crisp line text baked once) + rotating `Path2D` heading arrow drawn in place.
+ *    Phosphor mode glyph, crisp line text baked once), built in device pixels and blitted 1:1, + rotating
+ *    `Path2D` heading arrow drawn in place.
  *  - Driven directly by `VehicleAnimator` when smooth motion is on, or a lightweight 900 ms glide when off.
  *  - Pixel-accurate click, desktop hover highlight + rich tooltip, and long-press/contextmenu suppression.
  *
@@ -16,7 +17,8 @@ import L from "leaflet";
 
 import { registerCanvasHitLayer } from "./canvasHit";
 import { CITY, cityOfId, getPageCity, type City } from "./city";
-import { getDevicePerf } from "./devicePerf";
+import { blitOrigin, SpriteLru, spriteBox } from "./canvasSprite";
+import { getDevicePerf, onPixelRatioChange } from "./devicePerf";
 import { shouldUseDots } from "./fleetMarkers";
 import { delayClass, delayTxt, displayStopName, transitMode, vehColor, type TransitMode } from "./format";
 import { PH_BUS_FILL, PH_NAV_ARROW_FILL, PH_SUBWAY_FILL, PH_TRAIN_FILL, PH_TRAM_FILL } from "./leafletIcons";
@@ -45,12 +47,9 @@ interface Bucket {
 
 interface PillSprite {
   canvas: HTMLCanvasElement;
-  /** logical CSS size of the sprite (includes shadow margin) */
-  w: number;
-  h: number;
-  /** center of the pill inside the sprite (logical CSS px) */
-  anchorX: number;
-  anchorY: number;
+  /** center of the pill inside the sprite (device px) */
+  ax: number;
+  ay: number;
   /** logical pill dimensions (for hit testing) */
   pillW: number;
   pillH: number;
@@ -99,8 +98,10 @@ interface RawGlide {
 
 interface LogoEntry {
   status: "loading" | "ready" | "error";
-  bitmap: HTMLCanvasElement | null;
+  img: HTMLImageElement | null;
   aspect: number;
+  /** white silhouettes by device size `${w}x${h}` */
+  bitmaps: Map<string, HTMLCanvasElement>;
 }
 
 /* ------------------------------------------------------------ shared Path2D & white logo caches */
@@ -125,11 +126,11 @@ function ensurePaths(): void {
 const logoCache = new Map<string, LogoEntry>();
 const logoWaiters = new Set<() => void>();
 
-/** Load an operator SVG logo once and pre-bake a crisp white silhouette bitmap (eliminates CSS filter passes). */
+/** Load an operator SVG logo once (its white silhouettes are baked per device size by `whiteLogoBitmap`). */
 function getWhiteLogo(src: string): LogoEntry {
   const existing = logoCache.get(src);
   if (existing) return existing;
-  const entry: LogoEntry = { status: "loading", bitmap: null, aspect: 1 };
+  const entry: LogoEntry = { status: "loading", img: null, aspect: 1, bitmaps: new Map() };
   logoCache.set(src, entry);
   const img = new Image();
   img.decoding = "async";
@@ -137,23 +138,8 @@ function getWhiteLogo(src: string): LogoEntry {
     const nw = img.naturalWidth || 64;
     const nh = img.naturalHeight || 64;
     entry.aspect = nw / nh;
-    // Render at 48 px tall (plenty crisp for 8–14 px display at DPR 2) and tint white once
-    const bh = 48;
-    const bw = Math.max(1, Math.round(bh * entry.aspect));
-    const c = document.createElement("canvas");
-    c.width = bw;
-    c.height = bh;
-    const g = c.getContext("2d");
-    if (g) {
-      g.drawImage(img, 0, 0, bw, bh);
-      g.globalCompositeOperation = "source-in";
-      g.fillStyle = "#ffffff";
-      g.fillRect(0, 0, bw, bh);
-      entry.bitmap = c;
-      entry.status = "ready";
-    } else {
-      entry.status = "error";
-    }
+    entry.img = img;
+    entry.status = "ready";
     for (const cb of logoWaiters) cb();
   };
   img.onerror = () => {
@@ -161,6 +147,27 @@ function getWhiteLogo(src: string): LogoEntry {
   };
   img.src = src;
   return entry;
+}
+
+/** The logo rasterised at exactly `w` x `h` device px and tinted white once (no CSS filter, no downscale). */
+function whiteLogoBitmap(entry: LogoEntry, w: number, h: number): HTMLCanvasElement | null {
+  if (!entry.img) return null;
+  const key = `${w}x${h}`;
+  let c = entry.bitmaps.get(key);
+  if (c) return c;
+  c = document.createElement("canvas");
+  c.width = w;
+  c.height = h;
+  const g = c.getContext("2d");
+  if (!g) return null;
+  g.drawImage(entry.img, 0, 0, w, h);
+  g.globalCompositeOperation = "source-in";
+  g.fillStyle = "#ffffff";
+  g.fillRect(0, 0, w, h);
+  // a few sizes per logo (pill height x pixel ratio); a ratio change starts a new set
+  if (entry.bitmaps.size >= 8) entry.bitmaps.clear();
+  entry.bitmaps.set(key, c);
+  return c;
 }
 
 function pillLogoSrc(
@@ -248,7 +255,7 @@ export class VehicleCanvasRenderer {
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly measureCtx: CanvasRenderingContext2D | null;
   private readonly buckets = new Map<symbol, Bucket>();
-  private readonly sprites = new Map<string, PillSprite>();
+  private readonly sprites = new SpriteLru<PillSprite>(this.perf.spriteCacheBytes);
   private readonly rawGlides = new Map<string, RawGlide>();
   private readonly colorGroups = new Map<string, ResolvedItem[]>();
   private readonly pt: PixelPoint = { x: 0, y: 0 };
@@ -263,6 +270,8 @@ export class VehicleCanvasRenderer {
   private cssH = 0;
   private padPxX = 0;
   private padPxY = 0;
+  /** pixel ratio of the backing store and of every cached sprite */
+  private ratio = 0;
   private zooming = false;
   private dirtyRaf = 0;
   private glideRaf = 0;
@@ -270,10 +279,13 @@ export class VehicleCanvasRenderer {
   private lastSampleT = 0;
   private hoverId: string | null = null;
   private hoverTooltip: L.Tooltip | null = null;
+  /** the vehicle data the tooltip content was built from */
+  private tooltipVehicle: Vehicle | null = null;
   private disposed = false;
 
   private unsubAnim: (() => void) | null = null;
   private readonly unsubHit: () => void;
+  private readonly unsubDpr: () => void;
   private readonly onLogoReady: () => void;
 
   constructor(map: L.Map) {
@@ -325,6 +337,7 @@ export class VehicleCanvasRenderer {
     map.on("zoom", this.onZoom);
     map.on("zoomanim", this.onZoomAnim);
     map.on("zoomend", this.onZoomEnd);
+    this.unsubDpr = onPixelRatioChange(this.onViewChange);
 
     this.unsubHit = registerCanvasHitLayer(map, {
       priority: 20,
@@ -390,17 +403,24 @@ export class VehicleCanvasRenderer {
     const padY = Math.round(size.y * pad);
     const cssW = size.x + padX * 2;
     const cssH = size.y + padY * 2;
-    const dpr = this.perf.canvasPixelRatio;
+    const r = getDevicePerf().canvasPixelRatio;
 
     this.padPxX = padX;
     this.padPxY = padY;
-    if (cssW !== this.cssW || cssH !== this.cssH) {
+    if (cssW !== this.cssW || cssH !== this.cssH || r !== this.ratio) {
+      if (r !== this.ratio) {
+        this.ratio = r;
+        this.sprites.clear();
+      }
       this.cssW = cssW;
       this.cssH = cssH;
-      this.canvas.width = Math.max(1, Math.round(cssW * dpr));
-      this.canvas.height = Math.max(1, Math.round(cssH * dpr));
-      this.canvas.style.width = `${cssW}px`;
-      this.canvas.style.height = `${cssH}px`;
+      const bw = Math.max(1, Math.round(cssW * r));
+      const bh = Math.max(1, Math.round(cssH * r));
+      this.canvas.width = bw;
+      this.canvas.height = bh;
+      // CSS size = backing / ratio, as MapLibre sizes its canvas: the compositor never resamples it
+      this.canvas.style.width = `${bw / r}px`;
+      this.canvas.style.height = `${bh / r}px`;
     }
     this.topLeft = this.map.containerPointToLayerPoint([0, 0]).subtract([padX, padY]).round();
     L.DomUtil.setPosition(this.canvas, this.topLeft);
@@ -563,14 +583,9 @@ export class VehicleCanvasRenderer {
     const rail = CITY[net].rail === true;
     const key = `${line}|${color}|${operator ?? ""}|${agency ?? ""}|${mode}|${hasHeading ? 1 : 0}|${scheduled ? 1 : 0}|${rail ? 1 : 0}|${mobile ? 1 : 0}`;
     const hit = this.sprites.get(key);
-    if (hit) {
-      // Refresh LRU recency
-      this.sprites.delete(key);
-      this.sprites.set(key, hit);
-      return hit;
-    }
+    if (hit) return hit;
 
-    const dpr = this.perf.canvasPixelRatio;
+    const r = this.ratio;
     const pillH = mobile ? 25 : 22;
     const fontSize = mobile ? 13 : 12;
     const padL = mobile ? (hasHeading ? 6 : 8) : hasHeading ? 5 : 7;
@@ -583,7 +598,7 @@ export class VehicleCanvasRenderer {
 
     const logoSrc = pillLogoSrc(line, operator, mode, agency, rail);
     const logoEntry = logoSrc ? getWhiteLogo(logoSrc) : null;
-    const useBitmapLogo = logoEntry?.status === "ready" && logoEntry.bitmap !== null;
+    const useBitmapLogo = logoEntry?.status === "ready";
 
     let iconW: number;
     let iconH: number;
@@ -614,17 +629,23 @@ export class VehicleCanvasRenderer {
     const w = pillW + marginX * 2;
     const h = pillH + marginTop + marginBot;
 
-    const c = document.createElement("canvas");
-    c.width = Math.max(1, Math.round(w * dpr));
-    c.height = Math.max(1, Math.round(h * dpr));
-    const g = c.getContext("2d");
-
     const px = marginX;
     const py = marginTop;
     const midY = py + pillH / 2;
+    const anchorX = px + pillW / 2;
+    const anchorY = midY;
+    const box = spriteBox(w, h, anchorX, anchorY, r);
+    // device px = CSS px * r + (offX, offY): puts the anchor on device pixel (ax, ay)
+    const offX = box.ax - anchorX * r;
+    const offY = box.ay - anchorY * r;
+
+    const c = document.createElement("canvas");
+    c.width = box.W;
+    c.height = box.H;
+    const g = c.getContext("2d");
 
     if (g) {
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.setTransform(r, 0, 0, r, offX, offY);
 
       // 1. Pill body with baked drop shadow
       g.save();
@@ -650,8 +671,14 @@ export class VehicleCanvasRenderer {
       if (hasHeading) curX += arrowSize + gap;
 
       // 3. Operator logo or transit mode icon (white)
-      if (useBitmapLogo && logoEntry?.bitmap) {
-        g.drawImage(logoEntry.bitmap, curX, midY - iconH / 2, iconW, iconH);
+      if (useBitmapLogo && logoEntry) {
+        const bmp = whiteLogoBitmap(logoEntry, Math.round(iconW * r), Math.round(iconH * r));
+        if (bmp) {
+          g.save();
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.drawImage(bmp, Math.round(curX * r + offX), Math.round((midY - iconH / 2) * r + offY));
+          g.restore();
+        }
       } else {
         g.save();
         g.translate(curX, midY - modeSize / 2);
@@ -683,16 +710,8 @@ export class VehicleCanvasRenderer {
       g.fillText(label, curX, midY + 0.5);
     }
 
-    const anchorX = px + pillW / 2;
-    const anchorY = midY;
     const arrowDx = px + padL + arrowSize / 2 - anchorX;
-    const sprite: PillSprite = { canvas: c, w, h, anchorX, anchorY, pillW, pillH, arrowDx, arrowSize };
-
-    // Evict oldest entry when over device LRU cap
-    if (this.sprites.size >= this.perf.spriteCacheLimit) {
-      const oldest = this.sprites.keys().next().value;
-      if (oldest !== undefined) this.sprites.delete(oldest);
-    }
+    const sprite: PillSprite = { canvas: c, ax: box.ax, ay: box.ay, pillW, pillH, arrowDx, arrowSize };
     this.sprites.set(key, sprite);
     return sprite;
   }
@@ -715,9 +734,11 @@ export class VehicleCanvasRenderer {
   private draw(t: number): void {
     const ctx = this.ctx;
     if (!ctx || this.disposed) return;
-    const dpr = this.perf.canvasPixelRatio;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, this.cssW, this.cssH);
+    const r = this.ratio;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    // dots are drawn in CSS px, pills in device px
+    ctx.setTransform(r, 0, 0, r, 0, 0);
     this.hitCount = 0;
     this.resolvedCount = 0;
 
@@ -846,7 +867,8 @@ export class VehicleCanvasRenderer {
       return;
     }
 
-    // Pill mode: blit cached offscreen pill sprites + rotating Path2D arrows in exact paint order
+    // Pill mode: blit cached offscreen pill sprites 1:1 at whole device pixels + rotating Path2D arrows in exact paint order
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     let hoveredItem: ResolvedItem | null = null;
     let hoveredSprite: PillSprite | null = null;
     let hoveredHeading: number | null = null;
@@ -854,8 +876,8 @@ export class VehicleCanvasRenderer {
     for (let i = 0; i < this.resolvedCount; i++) {
       const item = this.resolved[i];
       const v = item.vehicle;
-      const cx = Math.round(item.cx);
-      const cy = Math.round(item.cy);
+      const cx = item.cx;
+      const cy = item.cy;
       const hasHeading = item.heading !== null || this.anim.headingKnown(v.id) || v.bearing != null;
       const mode = transitMode(v.operator, v.vehicle_type);
       const net = cityOfId(v.id);
@@ -868,17 +890,19 @@ export class VehicleCanvasRenderer {
         continue;
       }
 
-      ctx.drawImage(sprite.canvas, cx - sprite.anchorX, cy - sprite.anchorY, sprite.w, sprite.h);
+      const ox = blitOrigin(cx, sprite.ax, r);
+      const oy = blitOrigin(cy, sprite.ay, r);
+      ctx.drawImage(sprite.canvas, ox, oy);
       if (hasHeading) {
-        this.drawArrow(ctx, cx + sprite.arrowDx, cy, sprite.arrowSize, item.heading ?? v.bearing ?? 0);
+        this.drawArrow(ctx, ox + sprite.ax + sprite.arrowDx * r, oy + sprite.ay, sprite.arrowSize * r, item.heading ?? v.bearing ?? 0);
       }
       this.pushHit(v, item.lat, item.lon, cx, cy, sprite.pillW / 2, sprite.pillH / 2, false, item.onClick);
     }
 
     // Draw hovered pill on top at 1.08x scale AND record its hit last so clicks always hit the visible top pill
     if (hoveredItem && hoveredSprite) {
-      const cx = Math.round(hoveredItem.cx);
-      const cy = Math.round(hoveredItem.cy);
+      const cx = hoveredItem.cx;
+      const cy = hoveredItem.cy;
       const idx = this.pushHit(
         hoveredItem.vehicle,
         hoveredItem.lat,
@@ -891,11 +915,11 @@ export class VehicleCanvasRenderer {
         hoveredItem.onClick,
       );
       ctx.save();
-      ctx.translate(cx, cy);
+      ctx.translate(blitOrigin(cx, 0, r), blitOrigin(cy, 0, r));
       ctx.scale(1.08, 1.08);
-      ctx.drawImage(hoveredSprite.canvas, -hoveredSprite.anchorX, -hoveredSprite.anchorY, hoveredSprite.w, hoveredSprite.h);
+      ctx.drawImage(hoveredSprite.canvas, -hoveredSprite.ax, -hoveredSprite.ay);
       if (hoveredHeading !== null) {
-        this.drawArrow(ctx, hoveredSprite.arrowDx, 0, hoveredSprite.arrowSize, hoveredHeading);
+        this.drawArrow(ctx, hoveredSprite.arrowDx * r, 0, hoveredSprite.arrowSize * r, hoveredHeading);
       }
       ctx.restore();
       this.syncHoverTooltip(this.hits[idx]);
@@ -1018,7 +1042,12 @@ export class VehicleCanvasRenderer {
     } else {
       this.hoverTooltip.options.offset = offset;
     }
-    this.hoverTooltip.setLatLng([hit.lat, hit.lon]).setContent(buildVehicleTooltip(v));
+    this.hoverTooltip.setLatLng([hit.lat, hit.lon]);
+    // every fleet frame lands here while hovering: rebuild the DOM only for new data (a new id is new data)
+    if (v !== this.tooltipVehicle) {
+      this.tooltipVehicle = v;
+      this.hoverTooltip.setContent(buildVehicleTooltip(v));
+    }
     if (!this.map.hasLayer(this.hoverTooltip)) this.hoverTooltip.addTo(this.map);
   }
 
@@ -1037,6 +1066,7 @@ export class VehicleCanvasRenderer {
     this.unsubAnim?.();
     this.unsubAnim = null;
     this.unsubHit();
+    this.unsubDpr();
     logoWaiters.delete(this.onLogoReady);
     this.map.off("move", this.onMove);
     this.map.off("moveend viewreset resize", this.onViewChange);
