@@ -313,6 +313,9 @@
   /* the trip "Utrudnienia" was opened from: its own alerts and its network */
   let annCtx = $state.raw<TripAlerts | null>(null);
   let cityOpen = $state(false);
+  /* a sheet over the trip or the journey: they stay mounted under it (alarms, wake locks), hidden and inert */
+  const tripCovered = $derived(cityOpen || (annOpen && annCtx != null));
+  const journeyCovered = $derived(tripCovered || trip != null);
   /* "W pobliżu": the bottom of the sheet stack. A stop, trip or journey opened from it covers it
      and closing that one comes back to it; back closes it last */
   let nearbyOpen = $state(false);
@@ -1937,82 +1940,93 @@
     {/await}
   {/if}
 
-  <!-- one sheet at a time: city chooser over announcements over trip over stop over nearby or
-       line; closing the top one returns to whichever sheet was underneath -->
+  <!-- one sheet shown at a time: city chooser over announcements over trip over journey over stop over nearby or
+       line; closing the top one returns to whichever sheet was underneath. A covered trip or journey stays mounted
+       (its alarm, wake lock and announcer live on), hidden and inert; a covered stop, nearby or line unmounts -->
+  {#if journey}
+    <div class="contents" inert={journeyCovered} style:visibility={journeyCovered ? "hidden" : null}>
+      {#key journey.gen}
+        <JourneyView
+          {journey}
+          {desktop}
+          onClose={closeJourney}
+          onBackToSearch={handleBackToConnections}
+          onSelectLeg={handleSelectJourneyLeg}
+          onFocusStop={handleFocusJourneyStop}
+          {vehicles}
+          onShowToast={showToast}
+        />
+      {/key}
+    </div>
+  {/if}
+  {#if trip}
+    <div class="contents" inert={tripCovered} style:visibility={tripCovered ? "hidden" : null}>
+      {#key trip.gen}
+        <TripPanel
+          {trip}
+          {desktop}
+          {vehMeta}
+          liveVeh={liveTripVeh}
+          onBack={tripFromStop ? closeTrip : null}
+          onClose={handleCloseAll}
+          onFocusStop={handleFocusStop}
+          onLocate={handleLocateVehicle}
+          {following}
+          onToggleFollow={toggleFollow}
+          onRetry={retryTrip}
+          onOpenVehicleCard={openVehicleCard}
+          onShowToast={showToast}
+          onOpenAlerts={openAnnouncements}
+          initialSnap="half"
+        />
+      {/key}
+    </div>
+  {/if}
+  {#if !journey && !journeyCovered}
+    {#if liveStop}
+      {#key `${liveStop.id}:${liveStop.designator}`}
+        <StopView
+          stop={liveStop}
+          {desktop}
+          {vehicles}
+          onClose={handleCloseStop}
+          onShowLive={handleShowLive}
+          onShowStatic={handleShowStatic}
+          onPlanRoute={handlePlanRoute}
+          {walkM}
+        />
+      {/key}
+    {:else if nearbyOpen}
+      <NearbyView
+        {desktop}
+        stops={allStops}
+        pos={nearbyPlace ?? geo.pos}
+        geoStatus={geo.status}
+        place={nearbyPlace}
+        {vehicles}
+        onSelectStop={pickStopFly}
+        onClose={closeNearby}
+      />
+    {:else if openLine}
+      {#key `${openLineCity}-${openLine.operator}-${openLine.name}`}
+        <LineView
+          {desktop}
+          line={openLine}
+          city={openLineCity}
+          {vehicles}
+          {resolveStop}
+          onSelectStop={pickStopFly}
+          onPickVehicle={handleVehicleClick}
+          onVariant={setLineVariant}
+          onClose={closeLine}
+        />
+      {/key}
+    {/if}
+  {/if}
+  <!-- after the covered sheets: on close their inert goes first, so the focus restore can land in them -->
   {#if cityOpen}
     <CitySheet {desktop} onClose={closeCitySheet} />
   {:else if annOpen && annCtx}
     <AnnouncementsSheet {desktop} onClose={closeAnnouncements} trip={annCtx} />
-  {:else if trip}
-    {#key trip.gen}
-      <TripPanel
-        {trip}
-        {desktop}
-        {vehMeta}
-        liveVeh={liveTripVeh}
-        onBack={tripFromStop ? closeTrip : null}
-        onClose={handleCloseAll}
-        onFocusStop={handleFocusStop}
-        onLocate={handleLocateVehicle}
-        {following}
-        onToggleFollow={toggleFollow}
-        onRetry={retryTrip}
-        onOpenVehicleCard={openVehicleCard}
-        onShowToast={showToast}
-        onOpenAlerts={openAnnouncements}
-        initialSnap="half"
-      />
-    {/key}
-  {:else if journey}
-    {#key journey.gen}
-      <JourneyView
-        {journey}
-        {desktop}
-        onClose={closeJourney}
-        onBackToSearch={handleBackToConnections}
-        onSelectLeg={handleSelectJourneyLeg}
-        onFocusStop={handleFocusJourneyStop}
-        {vehicles}
-        onShowToast={showToast}
-      />
-    {/key}
-  {:else if liveStop}
-    {#key `${liveStop.id}:${liveStop.designator}`}
-      <StopView
-        stop={liveStop}
-        {desktop}
-        {vehicles}
-        onClose={handleCloseStop}
-        onShowLive={handleShowLive}
-        onShowStatic={handleShowStatic}
-        onPlanRoute={handlePlanRoute}
-        {walkM}
-      />
-    {/key}
-  {:else if nearbyOpen}
-    <NearbyView
-      {desktop}
-      stops={allStops}
-      pos={nearbyPlace ?? geo.pos}
-      geoStatus={geo.status}
-      place={nearbyPlace}
-      {vehicles}
-      onSelectStop={pickStopFly}
-      onClose={closeNearby}
-    />
-  {:else if openLine}
-    {#key `${openLineCity}-${openLine.operator}-${openLine.name}`}
-      <LineView
-        {desktop}
-        line={openLine}
-        city={openLineCity}
-        {vehicles}
-        {resolveStop}
-        onSelectStop={pickStopFly}
-        onPickVehicle={handleVehicleClick}
-        onVariant={setLineVariant}
-        onClose={closeLine}
-      />
-    {/key}
   {/if}
 </div>

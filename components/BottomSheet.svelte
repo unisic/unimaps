@@ -72,14 +72,20 @@
 
   const settledOffset = $derived(offsetFor(snap));
 
+  /** MapApp keeps a trip or journey mounted under another sheet inside an [inert] wrapper */
+  const covered = () => sheet?.closest("[inert]") != null;
+
   function onKey(e: KeyboardEvent) {
     // a dialog over the sheet (vehicle card) claims its Escape with preventDefault
-    if (e.key === "Escape" && !e.defaultPrevented) onClose();
+    if (e.key !== "Escape" || e.defaultPrevented || covered()) return;
+    // claimed: the sheet uncovered by this close must not take the same Escape, whatever the listener order
+    e.preventDefault();
+    onClose();
   }
 
   /* Register O(1) sheet cover for mapGlide lockOn/focusPoint. */
   $effect(() => {
-    return registerSheetCover(() => (desktop ? 1 : SNAP_COVER[snap]));
+    return registerSheetCover(() => (covered() ? 0 : desktop ? 1 : SNAP_COVER[snap]));
   });
 
   /* Track viewport height changes (orientation, mobile URL bar collapse) */
