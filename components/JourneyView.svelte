@@ -1,9 +1,9 @@
 <script module lang="ts">
+  import { CHIP_OFF, CHIP_ON } from "@/components/ui";
   import type { ConnectionLeg } from "@/lib/client/types";
 
-  const TAB = "tap inline-flex h-9 shrink-0 items-center gap-2 rounded-full text-[13px] font-medium";
-  const tabTone = (on: boolean) =>
-    on ? "bg-primary-dim text-primary" : "bg-tint/6 text-text-mute hover:bg-tint/10 hover:text-text";
+  const TAB = "tap inline-flex h-10 shrink-0 items-center gap-2 rounded-full text-[13px] font-medium";
+  const tabTone = (on: boolean) => (on ? CHIP_ON : CHIP_OFF);
 
   /** a timeline row; the columns (time, rail, text) line up with TripView's */
   const ROW = "flex w-full items-stretch gap-3 rounded-xl text-left transition-colors enabled:hover:bg-tint/5 enabled:active:bg-tint/8";
@@ -271,6 +271,7 @@
           now={clock.current}
           live={itinerary.date === todayISO()}
           dayLabel={itinerary.dayLabel}
+          strip={legs.length <= 1}
         />
       </div>
 

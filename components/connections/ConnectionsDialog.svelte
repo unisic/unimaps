@@ -818,12 +818,10 @@
     tabindex="-1"
     class="surface kb-scroll relative flex max-h-[92dvh] w-full flex-col overflow-y-auto rounded-t-3xl outline-none animate-rise md:pointer-events-auto md:absolute md:bottom-3 md:left-3 md:top-[72px] md:max-h-none md:w-[400px] md:overflow-hidden md:rounded-3xl xl:top-3"
   >
-    <!-- Header; on a phone the whole sheet scrolls (the controls alone outgrow it) and the header stays -->
-    <header
-      class="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-hairline bg-surface py-2.5 pl-4 pr-2.5"
-    >
+    <!-- Header, desktop only: on a phone the close button stands over the swap one and the inputs stay on top instead -->
+    <header class="flex items-center justify-between gap-3 border-b border-hairline bg-surface py-2.5 pl-4 pr-2.5 max-md:hidden">
       <div class="min-w-0">
-        <h2 class="text-[15px] font-semibold tracking-tight text-text">Wyszukaj połączenie</h2>
+        <h2 class="text-[16px] font-semibold leading-tight tracking-tight text-text">Wyszukaj połączenie</h2>
         <p class="text-[12px] text-text-faint">
           {region
             ? "Rozkład jazdy: Bielsko-Biała, GZM i Koleje Śląskie"
@@ -835,14 +833,14 @@
       </IconButton>
     </header>
 
-    <!-- Inputs & Controls panel -->
-    <div class="space-y-3 border-b border-hairline px-4 py-3">
+    <!-- Inputs & Controls panel; on a phone the whole sheet scrolls (the controls alone outgrow it) and this stays -->
+    <div class="space-y-3 border-b border-hairline bg-surface px-4 py-3 max-md:sticky max-md:top-0 max-md:z-10">
       <!-- FROM / TO inputs -->
       <div class="flex items-center gap-2">
         <div class="min-w-0 flex-1 space-y-2">
           <!-- FROM input -->
           <div
-            class="relative flex h-11 items-center rounded-xl bg-tint/6 pl-3.5 pr-1.5 transition-colors focus-within:bg-tint/10 focus-within:ring-1 focus-within:ring-primary/50"
+            class="relative flex h-11 items-center rounded-xl bg-tint/6 pl-3.5 pr-0.5 transition-colors focus-within:bg-tint/10 focus-within:ring-1 focus-within:ring-primary/50"
           >
             <span class="mr-3 h-2 w-2 shrink-0 rounded-full bg-good" aria-hidden="true"></span>
             <input
@@ -888,7 +886,7 @@
                   activeInput = "from";
                   fromInput?.focus();
                 }}
-                class="tap grid h-8 w-8 shrink-0 place-items-center rounded-full text-[14px] text-text-faint hover:bg-tint/8 hover:text-text"
+                class="tap grid h-10 w-10 shrink-0 place-items-center rounded-full text-[14px] text-text-faint hover:bg-tint/8 hover:text-text"
               >
                 <Icon icon={XIcon} />
               </button>
@@ -897,7 +895,7 @@
 
           <!-- TO input -->
           <div
-            class="relative flex h-11 items-center rounded-xl bg-tint/6 pl-3.5 pr-1.5 transition-colors focus-within:bg-tint/10 focus-within:ring-1 focus-within:ring-primary/50"
+            class="relative flex h-11 items-center rounded-xl bg-tint/6 pl-3.5 pr-0.5 transition-colors focus-within:bg-tint/10 focus-within:ring-1 focus-within:ring-primary/50"
           >
             <span class="mr-3 h-2 w-2 shrink-0 rounded-full bg-primary" aria-hidden="true"></span>
             <input
@@ -943,7 +941,7 @@
                   activeInput = "to";
                   toInput?.focus();
                 }}
-                class="tap grid h-8 w-8 shrink-0 place-items-center rounded-full text-[14px] text-text-faint hover:bg-tint/8 hover:text-text"
+                class="tap grid h-10 w-10 shrink-0 place-items-center rounded-full text-[14px] text-text-faint hover:bg-tint/8 hover:text-text"
               >
                 <Icon icon={XIcon} />
               </button>
@@ -951,17 +949,24 @@
           </div>
         </div>
 
-        <!-- Swap button -->
-        <button
-          type="button"
-          aria-label="Zamień kierunki"
-          title="Zamień kierunki"
-          onclick={handleSwap}
-          disabled={fromGeo === "pending"}
-          class="tap grid h-11 w-11 shrink-0 place-items-center rounded-full bg-tint/6 text-[18px] text-text-mute hover:bg-tint/10 hover:text-text disabled:opacity-40"
-        >
-          <Icon icon={ArrowsDownUpIcon} />
-        </button>
+        <!-- Swap button; on a phone the close button over it: 44 + 8 + 44 = the two inputs and their gap -->
+        <div class="flex shrink-0 flex-col items-center gap-2">
+          <div class="md:hidden">
+            <IconButton label="Zamknij" onClick={onClose}>
+              <Icon icon={XIcon} />
+            </IconButton>
+          </div>
+          <button
+            type="button"
+            aria-label="Zamień kierunki"
+            title="Zamień kierunki"
+            onclick={handleSwap}
+            disabled={fromGeo === "pending"}
+            class="tap grid h-11 w-11 shrink-0 place-items-center rounded-full bg-tint/6 text-[18px] text-text-mute hover:bg-tint/10 hover:text-text disabled:opacity-40"
+          >
+            <Icon icon={ArrowsDownUpIcon} />
+          </button>
+        </div>
       </div>
 
       <!-- Time and options as two chips, each opening its panel, as jakdojade does. On a phone hidden while a
@@ -1003,9 +1008,10 @@
                 <button type="button" onclick={handlePickToday} class={chip(dateMode === "today")}>Dziś</button>
                 <button type="button" onclick={handlePickTomorrow} class={chip(dateMode === "tomorrow")}>Jutro</button>
 
-                <!-- Custom date button & accessible native picker (works on iOS Safari and keyboard) -->
+                <!-- Custom date button & accessible native picker (works on iOS Safari and keyboard); the picker covers
+                     the chip's 40 px hit area and sits above its ::after, so a tap lands on the input itself -->
                 <label
-                  class="{chip(dateMode === 'custom')} relative cursor-pointer select-none overflow-hidden focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+                  class="{chip(dateMode === 'custom')} cursor-pointer select-none overflow-x-clip focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
                 >
                   <Icon icon={CalendarBlankIcon} class="text-[14px]" weight={dateMode === "custom" ? "fill" : "bold"} />
                   <span>{dateMode === "custom" ? formatDayLabel(selectedDate, todayStr) : "Inna data"}</span>
@@ -1022,7 +1028,7 @@
                       }
                     }}
                     onchange={onDateChange}
-                    class="absolute inset-0 h-full w-full min-w-0 cursor-pointer opacity-0"
+                    class="absolute inset-x-0 -top-1 z-[1] h-[calc(100%+0.5rem)] w-full min-w-0 cursor-pointer opacity-0"
                     aria-label="Wybierz inną datę połączenia"
                   />
                 </label>
@@ -1215,7 +1221,7 @@
 
     {#snippet done()}
       <div class="flex justify-end">
-        <button type="button" onclick={() => (panel = null)} class="{CTA} h-9 text-[13px]">Gotowe</button>
+        <button type="button" onclick={() => (panel = null)} class="{CTA} h-10 text-[13px]">Gotowe</button>
       </div>
     {/snippet}
 
@@ -1447,7 +1453,7 @@
                     maxTransfers = null;
                     connections = null;
                   }}
-                  class="{CTA} h-9 text-[13px]"
+                  class="{CTA} h-10 text-[13px]"
                 >
                   Pokaż z przesiadkami
                 </button>
@@ -1456,7 +1462,7 @@
                 <button
                   type="button"
                   onclick={handlePickTomorrow}
-                  class="tap inline-flex h-9 items-center rounded-full bg-tint/8 px-4 text-[13px] font-medium text-text hover:bg-tint/12"
+                  class="tap inline-flex h-10 items-center rounded-full bg-tint/8 px-4 text-[13px] font-medium text-text hover:bg-tint/12"
                 >
                   Szukaj na jutro
                 </button>

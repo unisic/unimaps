@@ -25,6 +25,7 @@
   const error = $derived(status === "error");
 </script>
 
+<!-- a denied or failed state goes into the name, starting with the visible "Lokalizacja": title is not reliably announced -->
 <button
   type="button"
   onclick={onLocate}
@@ -36,6 +37,7 @@
       : following
         ? "Wyłącz lokalizację"
         : "Śledź moją lokalizację"}
+  aria-label={denied ? "Lokalizacja: brak zgody. Włącz ją w ustawieniach przeglądarki" : error ? "Lokalizacja niedostępna" : undefined}
   class="surface tap pointer-events-auto flex h-11 w-11 items-center justify-center gap-1.5 rounded-full text-[20px] md:w-auto md:pr-3.5 md:pl-3 {active
     ? 'text-primary'
     : denied || error

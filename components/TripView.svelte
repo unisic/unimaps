@@ -647,7 +647,7 @@
           big
         />
         <div class="min-w-0 flex-1 pl-0.5">
-          <h2 class="truncate text-[16px] font-semibold leading-tight tracking-tight text-text">
+          <h2 class="line-clamp-2 text-[16px] font-semibold leading-tight tracking-tight text-balance text-text">
             {loading ? "Wczytywanie…" : direction ? displayStopName(direction) : `Linia ${trip.line}`}
           </h2>
           <div class="mt-1 flex items-center gap-x-2 text-[12px] text-text-mute">
@@ -684,45 +684,47 @@
             {/if}
           </div>
         </div>
-        {#if isLiveWithLoc && locateFix}
-          {@const fix = locateFix}
-          <IconButton
-            label={following
-              ? `Przestań śledzić ${rail ? "pociąg" : "pojazd"}`
-              : `Śledź ${rail ? "pociąg" : "pojazd"} na mapie`}
-            pressed={following}
-            onClick={() => {
-              if (!following) onLocate({ id: currentVeh?.id ?? trip.execId, lat: fix.lat, lon: fix.lon });
-              onToggleFollow();
-            }}
-          >
-            <Icon icon={CrosshairIcon} weight={following ? "fill" : "bold"} />
+        <div class="flex shrink-0">
+          {#if isLiveWithLoc && locateFix}
+            {@const fix = locateFix}
+            <IconButton
+              label={following
+                ? `Przestań śledzić ${rail ? "pociąg" : "pojazd"}`
+                : `Śledź ${rail ? "pociąg" : "pojazd"} na mapie`}
+              pressed={following}
+              onClick={() => {
+                if (!following) onLocate({ id: currentVeh?.id ?? trip.execId, lat: fix.lat, lon: fix.lon });
+                onToggleFollow();
+              }}
+            >
+              <Icon icon={CrosshairIcon} weight={following ? "fill" : "bold"} />
+            </IconButton>
+          {/if}
+          {#if hasDetails}
+            <button
+              bind:this={menuBtn}
+              type="button"
+              aria-label={ownAlerts.length ? `Szczegóły kursu, utrudnienia: ${ownAlerts.length}` : "Szczegóły kursu"}
+              aria-haspopup="true"
+              aria-expanded={menuAt != null}
+              onclick={toggleMenu}
+              class="tap relative grid h-11 w-10 shrink-0 place-items-center rounded-full text-[18px] pointer-fine:md:h-9 pointer-fine:md:w-9 {menuAt
+                ? 'bg-tint/10 text-text'
+                : 'text-text-mute hover:bg-tint/8 hover:text-text'}"
+            >
+              <Icon icon={DotsThreeVerticalIcon} weight="bold" />
+              {#if ownAlerts.length}
+                <span
+                  class="absolute right-2 top-2 h-2 w-2 rounded-full bg-late ring-2 ring-surface pointer-fine:md:right-1.5 pointer-fine:md:top-1.5"
+                  aria-hidden="true"
+                ></span>
+              {/if}
+            </button>
+          {/if}
+          <IconButton label="Zamknij trasę" onClick={onClose}>
+            <Icon icon={XIcon} />
           </IconButton>
-        {/if}
-        {#if hasDetails}
-          <button
-            bind:this={menuBtn}
-            type="button"
-            aria-label={ownAlerts.length ? `Szczegóły kursu, utrudnienia: ${ownAlerts.length}` : "Szczegóły kursu"}
-            aria-haspopup="true"
-            aria-expanded={menuAt != null}
-            onclick={toggleMenu}
-            class="tap relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-[18px] md:h-9 md:w-9 {menuAt
-              ? 'bg-tint/10 text-text'
-              : 'text-text-mute hover:bg-tint/8 hover:text-text'}"
-          >
-            <Icon icon={DotsThreeVerticalIcon} weight="bold" />
-            {#if ownAlerts.length}
-              <span
-                class="absolute right-2 top-2 h-2 w-2 rounded-full bg-late ring-2 ring-surface md:right-1.5 md:top-1.5"
-                aria-hidden="true"
-              ></span>
-            {/if}
-          </button>
-        {/if}
-        <IconButton label="Zamknij trasę" onClick={onClose}>
-          <Icon icon={XIcon} />
-        </IconButton>
+        </div>
       </div>
       {#if hasDetails && menuAt}
         <!-- portaled to body: BottomSheet's translate3d would otherwise become the fixed containing block and shift it off-screen -->
@@ -838,7 +840,7 @@
         </p>
       {/if}
       {#if eta}
-        <p class="mt-2.5 rounded-xl bg-tint/5 px-3 py-2 text-[12.5px] tabular-nums text-text-mute" aria-live="polite">
+        <p class="mt-1.5 text-[12px] tabular-nums text-text-mute" aria-live="polite">
           {eta}
         </p>
       {/if}
@@ -867,7 +869,7 @@
             : "Brak przystanków tego kursu."}
       </p>
     {:else}
-      <ol class="flex flex-col gap-1 px-4 pt-1" style:padding-bottom={SAFE_PAD}>
+      <ol class="flex flex-col px-4 pt-1" style:padding-bottom={SAFE_PAD}>
         {#each rawTimes as t, idx (`${t.index}-${idx}`)}
           {@const r = rowOf(t, idx)}
           <li>
@@ -888,21 +890,21 @@
                   <span
                     class="block text-[13px] font-semibold {r.canceled
                       ? 'text-text-faint line-through'
-                      : r.rowDiff != null
-                      ? delayClass(r.rowDiff)
                       : r.passed
                         ? 'text-text-faint'
-                        : 'text-text'} {r.passed && r.rowDiff != null ? 'opacity-75' : ''}"
+                        : r.rowDiff != null
+                          ? delayClass(r.rowDiff)
+                          : 'text-text'}"
                   >
                     {r.clock}
                   </span>
                 </span>
 
-                <!-- rail: the travelled part muted, the rest in the line colour; the live bus rides on it. Each half
-                     reaches 2 px into the gap-1 between rows, so the rail runs on unbroken -->
+                <!-- rail: the travelled part muted, the rest in the line colour; the live bus rides on it. Rows have no
+                     gap, so the halves of two rows meet and the rail runs on unbroken -->
                 <span class="relative w-6 shrink-0 self-stretch" aria-hidden="true">
                   {#if !r.first}
-                    <span class="absolute -top-0.5 left-1/2 h-[calc(50%+2px)] w-1.5 -translate-x-1/2" style:background={lineColor}>
+                    <span class="absolute left-1/2 top-0 h-1/2 w-1.5 -translate-x-1/2" style:background={lineColor}>
                       <span
                         class="absolute inset-0 origin-top transition-transform duration-200 ease-out-soft"
                         style:transform="scaleY({railScale(railPos - idx + 0.5)})"
@@ -911,7 +913,7 @@
                     </span>
                   {/if}
                   {#if !r.last}
-                    <span class="absolute -bottom-0.5 left-1/2 h-[calc(50%+2px)] w-1.5 -translate-x-1/2" style:background={lineColor}>
+                    <span class="absolute bottom-0 left-1/2 h-1/2 w-1.5 -translate-x-1/2" style:background={lineColor}>
                       <span
                         class="absolute inset-0 origin-top transition-transform duration-200 ease-out-soft"
                         style:transform="scaleY({railScale(railPos - idx)})"
@@ -1034,7 +1036,7 @@
                     <button
                       type="button"
                       onclick={() => void pickAlert(ak, stop, planned, m)}
-                      class="tap min-h-8 rounded-full bg-tint/8 px-3 font-medium text-text hover:bg-tint/12"
+                      class="tap min-h-10 rounded-full bg-tint/8 px-3 font-medium text-text hover:bg-tint/12"
                     >
                       {m} min przed
                     </button>
