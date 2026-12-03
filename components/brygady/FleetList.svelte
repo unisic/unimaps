@@ -2,7 +2,7 @@
   import type { FleetFuelType, FleetLengthCategory, FleetSummaryItem } from "@/lib/shared/fleet";
 
   import { FUEL_LABEL, LENGTH_LABEL } from "./common";
-  import { YEAR_BINS, type FleetFilters, type StatusFilter } from "./fleetFilters";
+  import { NO_COMPANY, YEAR_BINS, type FleetFilters, type StatusFilter } from "./fleetFilters";
   import type { Facet } from "./gallery";
 
   /*
@@ -35,7 +35,7 @@
   }
 
   const FACETS: FacetDef[] = [
-    { id: "company", title: "Przewoźnik", label: (k) => k || NO_DATA, get: (f) => f.company || null, set: (k) => ({ company: k ?? "" }) },
+    { id: "company", title: "Przewoźnik", label: (k) => (k === NO_COMPANY ? NO_DATA : k), get: (f) => f.company || null, set: (k) => ({ company: k ?? "" }) },
     {
       id: "fuel",
       title: "Napęd",
@@ -423,6 +423,7 @@
   {@const s = vehicleState(v)}
   <button
     type="button"
+    data-side={v.sideNumber}
     onclick={() => open(v, from)}
     aria-label={`${hash}${labelOf(v)}, ${[v.model, v.company, statusText(v), s === "active" && v.direction ? `kierunek ${v.direction}` : ""]
       .filter(Boolean)
@@ -463,6 +464,7 @@
   {@const s = vehicleState(v)}
   <button
     type="button"
+    data-side={v.sideNumber}
     onclick={() => open(v, from)}
     class="flex min-h-14 w-full items-center gap-2.5 border-b border-hairline px-3 py-1.5 text-left transition-colors last:border-b-0 hover:bg-surface-2"
   >
@@ -532,7 +534,11 @@
 {/snippet}
 
 {#snippet noMatch()}
-  {@render empty(hasActiveFilters(filters) ? "Żaden pojazd nie pasuje do tych filtrów." : "Brak pojazdów na liście.", "", clearAction)}
+  {#if vehicles.length === 0}
+    {@render empty("Lista pojazdów jest pusta", "Źródło nie podało jeszcze żadnego pojazdu. Lista odświeża się sama.")}
+  {:else}
+    {@render empty(hasActiveFilters(filters) ? "Żaden pojazd nie pasuje do tych filtrów." : "Brak pojazdów na liście.", "", clearAction)}
+  {/if}
 {/snippet}
 
 {#snippet nightNote()}
@@ -549,7 +555,7 @@
     onclick={pick}
     class="flex w-full shrink-0 items-center justify-between gap-2 border text-left transition-colors {tall
       ? 'min-h-12 rounded-xl px-3.5 text-[15px]'
-      : 'min-h-8 rounded-lg px-2 text-[13px]'} {on
+      : "relative min-h-8 rounded-lg px-2 text-[13px] after:absolute after:-inset-1 after:content-['']"} {on
       ? 'border-primary/50 bg-primary-dim text-text'
       : tall
         ? 'border-hairline bg-surface text-text'
@@ -673,7 +679,7 @@
           bind:value={lineDraft}
           oninput={() => onFiltersChange({ line: lineDraft.trim().toUpperCase() })}
           placeholder={rail ? "np. S1, S4" : "np. 12, T24, M2"}
-          class="h-10 w-full rounded-xl border border-hairline bg-surface-2 px-3 text-[14px] text-text placeholder:text-text-faint focus:border-primary/60 focus:outline-none"
+          class="h-10 w-full rounded-xl border border-hairline bg-surface-2 px-3 text-base text-text placeholder:text-text-faint focus:border-primary/60 focus:outline-none md:text-[14px]"
         />
         <p class="text-[12px] text-text-faint">Pojazdy na tej linii teraz albo ostatnio dziś.</p>
       </section>
@@ -710,7 +716,7 @@
           : desktop
             ? "Numer boczny lub model, np. 4293 albo Solaris"
             : "Numer boczny lub model"}
-        class="h-11 w-full rounded-xl border border-hairline bg-surface pl-10 pr-11 text-[14px] text-text placeholder:text-text-faint focus:border-primary/60 focus:outline-none [&::-webkit-search-cancel-button]:hidden"
+        class="h-11 w-full rounded-xl border border-hairline bg-surface pl-10 pr-11 text-base text-text placeholder:text-text-faint focus:border-primary/60 focus:outline-none md:text-[14px] [&::-webkit-search-cancel-button]:hidden"
       />
       {#if q}
         <button
@@ -799,7 +805,7 @@
               type="button"
               onclick={() => onFiltersChange(c.clear)}
               aria-label="Usuń filtr {c.text}"
-              class="inline-flex min-h-8 items-center gap-1.5 rounded-full bg-surface-3 pl-3 pr-2 text-[12.5px] text-text hover:bg-tint/12"
+              class="relative inline-flex min-h-8 items-center gap-1.5 rounded-full bg-surface-3 pl-3 pr-2 text-[12.5px] text-text hover:bg-tint/12 after:absolute after:-inset-1 after:content-['']"
             >
               {c.text}<Icon icon={XIcon} size={12} class="text-text-mute" />
             </button>
@@ -1006,6 +1012,8 @@
             {@render more(inDepot.length)}
           {/if}
         {/if}
+      {:else if view === "all" && vehicles.length === 0}
+        {@render noMatch()}
       {:else if view === "all"}
         <div class="flex items-center justify-between gap-3">
           <h2 class="text-[15px] font-semibold text-text">

@@ -4,7 +4,7 @@
   import Segmented from "@/components/ui/Segmented.svelte";
   import type { DelayClass, FleetTimelinePoint } from "@/lib/shared/fleet";
 
-  import { AXIS, GRID, hourStep, measured, niceCeil, TICK_TEXT, WAITING_HATCH } from "./charts";
+  import { AXIS, AXIS_END, GRID, hourStep, measured, niceCeil, TICK_TEXT, WAITING_HATCH } from "./charts";
   import { clockFromSecs, DELAY_FILL, DELAY_LABEL, DELAY_ORDER, SURFACE } from "./common";
   import DelayLegend from "./DelayLegend.svelte";
   import { useElementWidth } from "./hooks.svelte";
@@ -47,10 +47,10 @@
     const first = points[0].t;
     const last = points[points.length - 1].t + slotSecs;
     let x0 = Math.floor(first / 3600) * 3600;
-    let x1 = Math.min(86400, Math.ceil(last / 3600) * 3600);
+    let x1 = Math.min(AXIS_END, Math.ceil(last / 3600) * 3600);
     if (x1 - x0 < 3 * 3600) {
       x0 = Math.max(0, x1 - 3 * 3600);
-      if (x1 - x0 < 3 * 3600) x1 = Math.min(86400, x0 + 3 * 3600);
+      if (x1 - x0 < 3 * 3600) x1 = Math.min(AXIS_END, x0 + 3 * 3600);
     }
     const span = Math.max(3600, x1 - x0);
     const sx = (t: number) => TL_M.l + Math.max(0, Math.min(1, (t - x0) / span)) * innerW;

@@ -1,7 +1,7 @@
 /** Pure logic of the fleet gallery (FleetList.svelte): states, facets, model groups, side-number search. */
-import { classifyDelay, compareLineNames, type FleetSummaryItem } from "@/lib/shared/fleet";
+import { classifyDelay, compareLineNames, foldText, type FleetSummaryItem } from "@/lib/shared/fleet";
 
-import { yearBin, type FleetFilters, type StatusFilter } from "./fleetFilters";
+import { NO_COMPANY, yearBin, type FleetFilters, type StatusFilter } from "./fleetFilters";
 
 export type VehicleState = "active" | "waiting" | "depot";
 
@@ -40,13 +40,23 @@ export const byLine = (a: FleetSummaryItem, b: FleetSummaryItem) => compareLineN
 
 const STATE_RANK = { active: 0, waiting: 1, depot: 2 } as const;
 
+/** Minutes of the service day of an "HH:MM" start: 00:05 is after 23:55; no time sorts last.
+ *  shortcut: a fixed 03:00 day boundary, so a 02:30 night run sorts after a 04:30 first run when both wait; upgrade to
+ *  folding around "now" if night fleets show that. */
+export function startKey(v: FleetSummaryItem): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(v.startTime ?? "");
+  if (!m) return Infinity;
+  const mins = Number(m[1]) * 60 + Number(m[2]);
+  return mins < 3 * 60 ? mins + 24 * 60 : mins;
+}
+
 /** Shelf order: running (the most delayed first), waiting (the next departure first), depot (the last one in first). */
 export function byShelf(a: FleetSummaryItem, b: FleetSummaryItem): number {
   const s = vehicleState(a);
   const rank = STATE_RANK[s] - STATE_RANK[vehicleState(b)];
   if (rank) return rank;
   if (s === "active") return (b.delaySec ?? -Infinity) - (a.delaySec ?? -Infinity) || bySide(a, b);
-  if (s === "waiting") return (a.startTime ?? "~").localeCompare(b.startTime ?? "~") || bySide(a, b);
+  if (s === "waiting") return startKey(a) - startKey(b) || bySide(a, b);
   return b.lastSeenAt - a.lastSeenAt || bySide(a, b);
 }
 
@@ -62,9 +72,9 @@ export function rareModels(vehicles: FleetSummaryItem[]): Set<string> {
 
 export type Facet = "company" | "fuel" | "length" | "year";
 
-/** A facet's value of a vehicle, as its option key ("" = no company, "none" = not in the data). */
+/** A facet's value of a vehicle, as its option key (NO_COMPANY = no company, "none" = not in the data). */
 export const FACET_KEY: Record<Facet, (v: FleetSummaryItem) => string> = {
-  company: (v) => v.company ?? "",
+  company: (v) => v.company || NO_COMPANY,
   fuel: (v) => v.fuelType ?? "none",
   length: (v) => v.lengthCategory ?? "none",
   year: (v) => String(yearBin(v.built)),
@@ -79,7 +89,7 @@ function matchesLine(v: FleetSummaryItem, line: string): boolean {
 /** Every filter but the status. `skip` leaves one facet out: the pool that facet's own options are counted in. */
 export function passFacets(v: FleetSummaryItem, f: FleetFilters, skip?: Facet): boolean {
   return (
-    (skip === "company" || !f.company || v.company === f.company) &&
+    (skip === "company" || !f.company || FACET_KEY.company(v) === f.company) &&
     (skip === "fuel" || f.fuel === "all" || FACET_KEY.fuel(v) === f.fuel) &&
     (skip === "length" || f.length === "all" || FACET_KEY.length(v) === f.length) &&
     (skip === "year" || f.year < 0 || yearBin(v.built) === f.year) &&
@@ -154,14 +164,14 @@ export function groupModels(list: FleetSummaryItem[]): ModelGroup[] {
 /** Side-number search: the exact number, then one ending with the query, starting with it, containing it;
  *  shorter numbers first. `total` counts every match, `hits` holds the first `max`. */
 export function rankHits(list: FleetSummaryItem[], query: string, max: number): { hits: FleetSummaryItem[]; total: number } {
-  const q = query.trim().replace(/^#/, "").toLowerCase();
+  const q = foldText(query.trim().replace(/^#/, ""));
   if (!q) return { hits: [], total: 0 };
   const rank = (v: FleetSummaryItem) => {
-    const l = labelOf(v).toLowerCase();
+    const l = foldText(labelOf(v));
     return l === q ? 0 : l.endsWith(q) ? 1 : l.startsWith(q) ? 2 : 3;
   };
   const all = list
-    .filter((v) => labelOf(v).toLowerCase().includes(q))
+    .filter((v) => foldText(labelOf(v)).includes(q))
     .sort((a, b) => rank(a) - rank(b) || labelOf(a).length - labelOf(b).length || bySide(a, b));
   return { hits: all.slice(0, max), total: all.length };
 }
