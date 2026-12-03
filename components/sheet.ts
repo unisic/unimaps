@@ -26,7 +26,8 @@ export const SNAP_COVER: Record<Snap, number> = { full: FULL, half: HALF, peek: 
 
 const sheetCovers = new Map<symbol, () => number>();
 
-/** Register an open sheet's cover getter so lockOn/focusPoint read it in O(1) without DOM queries. */
+/** Register an open sheet's cover getter so lockOn/focusPoint read it without a layout read
+ *  (one `closest()` per mounted sheet, for a sheet kept covered by MapApp). */
 export function registerSheetCover(getCover: () => number): () => void {
   const token = Symbol();
   sheetCovers.set(token, getCover);
