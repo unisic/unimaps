@@ -214,10 +214,7 @@ export function arrivedSecs(resp: Pick<TripExecutionResponse, "trip" | "arrived"
 /** Countdown label for a departure at `secs` (seconds since midnight). */
 export function countdown(secs: number | null, now: number): string {
   if (secs == null) return "";
-  let delta = secs - now;
-  // a departure upstream lists as 00:xx while `now` is still before midnight is
-  // next-day, not ~24 h in the past — roll a large negative delta forward a day
-  if (delta < -43200) delta += 86400;
+  const delta = untilSecs(secs, now);
   const mins = Math.round(delta / 60);
   if (mins <= 0) return "teraz";
   if (mins < 60) return `${mins} min`;
@@ -227,8 +224,7 @@ export function countdown(secs: number | null, now: number): string {
 /** Whole minutes until a journey leaves (secs since midnight, live delay added), 0 = due now; null more than an
  *  hour ahead or once it left over a minute ago, when a countdown would only mislead. */
 export function minsToLeave(secs: number, now: number): number | null {
-  let delta = secs - now;
-  if (delta < -43200) delta += 86400; // post-midnight departure viewed before midnight
+  const delta = untilSecs(secs, now);
   if (delta < -60 || delta >= 3600) return null;
   return Math.max(0, Math.round(delta / 60));
 }
@@ -409,14 +405,85 @@ export function notStartedEta(trip: Pick<TripView, "stop" | "rawTimes">, now: nu
   return eta;
 }
 
+/** "HH:MM" printed for a stop planned at `planned` with deviation `diff` (s): the plan plus the deviation in whole
+ *  minutes as its caption rounds them (`delayStatus`, `delayTxt`), the plan itself inside the 60 s "Na czas" band */
+export function stopClock(planned: number, diff: number | null): string {
+  return hhmmFromSecs(diff != null && Math.abs(diff) > 60 ? planned + delayMinutes(diff) * 60 : planned);
+}
+
+/** Where a trip's stop forecast comes from: "vehicle" = the live vehicle's delay alone (KB with `delay_src`: upstream's
+ *  per-stop estimates sit on its stale stop index, and a null delay is withheld on purpose), "live" = the vehicle's,
+ *  else the stop's (a zbiorkom bus: its estimate is the bus's delay when the timeline was fetched), "stop" = the
+ *  stop's own estimate, else the vehicle's (KB, MZK and rail predict each stop). */
+export type DelayRule = "vehicle" | "live" | "stop";
+
+export function delayRule(veh: Pick<Vehicle, "delay_src"> | null | undefined, zbiorkomBus: boolean): DelayRule {
+  return veh?.delay_src ? "vehicle" : zbiorkomBus ? "live" : "stop";
+}
+
+/** The forecast deviation (s) of one stop under `rule`; null = none known. */
+export function stopDelay(rule: DelayRule, est: number | null | undefined, live: number | null | undefined): number | null {
+  if (rule === "vehicle") return live ?? null;
+  return (rule === "live" ? (live ?? est) : (est ?? live)) ?? null;
+}
+
+/** The trip header's delay (s): none for a course not yet started or cancelled; a vehicle with `delay_src` alone
+ *  (null = withheld), else the vehicle's, else the estimate `est` at its stop. */
+export function tripHeaderDelay(
+  veh: Pick<Vehicle, "delay" | "delay_src"> | null | undefined,
+  est: number | null | undefined,
+  notStarted: boolean,
+  canceled: boolean | undefined,
+): number | null {
+  if (notStarted || canceled) return null;
+  return veh?.delay_src ? veh.delay : (veh?.delay ?? est ?? null);
+}
+
+/** What the trip header says about its source: a cancelled course nothing, a timetable-placed metro (`scheduled`) is
+ *  no live fix, `live` = a vehicle with coordinates. */
+export function tripMark(
+  canceled: boolean | undefined,
+  veh: Pick<Vehicle, "not_started" | "scheduled"> | null | undefined,
+  live: boolean,
+  predicted: boolean,
+): "canceled" | "waiting" | "timetable" | "live" | "predicted" | "plan" {
+  if (canceled) return "canceled";
+  if (live) return veh?.not_started ? "waiting" : veh?.scheduled ? "timetable" : "live";
+  return predicted ? "predicted" : "plan";
+}
+
+/** The index of `stop` in a trip: on a live trip the first visit the vehicle has not passed (an out-and-back spur
+ *  calls twice), else the first; -1 when the trip does not call there. */
+export function stopVisitIndex(times: TripTime[], stop: Stop, vti: number | null | undefined, live: boolean): number {
+  const i = live && vti != null ? times.findIndex((t, k) => k >= vti && tripTimeMatchesStop(t, stop)) : -1;
+  return i >= 0 ? i : times.findIndex((t) => tripTimeMatchesStop(t, stop));
+}
+
+/** The minute of the service day `date` it is now (`clockMin` on `today`), past 1440 while yesterday's service still
+ *  runs after midnight; null for any other day. */
+export function serviceMinute(date: string, today: string, clockMin: number): number | null {
+  return date === today ? clockMin : date === offsetDateISO(today, -1) ? clockMin + 1440 : null;
+}
+
 /** seconds-of-day difference folded into ±12 h (a post-midnight time against a pre-midnight one) */
 export const wrapDay = (d: number): number => (d > 43200 ? d - 86400 : d < -43200 ? d + 86400 : d);
+
+/** Seconds from `now` until `secs` across midnight (00:xx seen at 23:50, 24:xx seen at 00:05): folded into ±12 h,
+ *  but a time over an hour past is the next one (22:00 seen at 08:00 is 14 h ahead, not 10 h ago). */
+export function untilSecs(secs: number, now: number): number {
+  const d = wrapDay(secs - now);
+  return d < -3600 ? d + 86400 : d;
+}
+
+/** how far from a course a day-shifted "now" may land and still be read as that day */
+const DAY_FOLD_MARGIN = 6 * 3600;
 
 /**
  * The stop a trip with no live fix is at or heading to, by the clock: the timetable, or for a predicted
  * train each stop's forecast (planned + its estimate) where it has one. A course across midnight: its
  * times run on past 86400 (00:05 after 23:52) and "now" is placed on the course's side of midnight
- * (±12 h around its first stop).
+ * (±12 h around its first stop). Any other course is read on the day of "now", moved a day only when that puts
+ * "now" within `DAY_FOLD_MARGIN` of the course: without the service date it cannot tell days further apart.
  */
 export function clockActiveStop(
   times: Pick<TripTime, "departure_time" | "estimate">[],
@@ -436,7 +503,19 @@ export function clockActiveStop(
     at.push(s == null || last == null ? null : last + (predicted ? (t.estimate?.time_diff ?? 0) : 0));
   }
   const first = at.find((s) => s != null) ?? null;
-  const nowU = carry > 0 && first != null ? first + wrapDay(now - first) : now;
+  const near = (t: number) => first != null && last != null && t >= first - DAY_FOLD_MARGIN && t <= last + DAY_FOLD_MARGIN;
+  // a course across midnight: "now" on its side (±12 h around its first stop); else "now" as it is, unless only a
+  // day's shift brings it near the course (a 00:10 course opened at 23:55, a 23:00 one seen at 00:10)
+  const nowU =
+    carry > 0 && first != null
+      ? first + wrapDay(now - first)
+      : near(now)
+        ? now
+        : near(now + 86400)
+          ? now + 86400
+          : near(now - 86400)
+            ? now - 86400
+            : now;
   for (let i = 0; i < times.length; i++) {
     const s = at[i];
     if (s != null && s > nowU) {
@@ -457,27 +536,22 @@ export function computeEta(
   liveVti?: number | null,
   isAtStop?: boolean,
   liveDelay?: number | null,
+  rule: DelayRule = "stop",
 ): string {
   const { stop, rawTimes, isLive } = trip;
   const vti = liveVti ?? trip.vti;
   let eta = "";
   if (stop) {
-    const matches = (t: TripTime) => tripTimeMatchesStop(t, stop);
-    // out-and-back spurs visit a stop twice — on a live trip prefer the visit
-    // the vehicle has not passed yet, falling back to the plain first match
-    const st =
-      (isLive && vti != null ? rawTimes.find((t, i) => i >= vti && matches(t)) : undefined) ??
-      rawTimes.find(matches);
+    const st = rawTimes[stopVisitIndex(rawTimes, stop, vti, isLive)];
     if (st) {
       const planned = secsFromHHMM(st.departure_time);
-      const est = st.estimate?.time_diff ?? (isLive ? (liveDelay ?? null) : null);
+      // the same precedence and printed clock as the stop's row in TripView
+      const est = isLive ? stopDelay(rule, st.estimate?.time_diff, liveDelay) : (st.estimate?.time_diff ?? null);
       if (planned != null) {
         const arr = planned + (est ?? 0);
-        let delta = arr - now;
-        if (delta < -43200) delta += 86400; // post-midnight arrival viewed before midnight
-        const mins = Math.round(delta / 60);
+        const mins = Math.round(wrapDay(arr - now) / 60);
         eta = isLive
-          ? `na ${displayStopName(stop.name)}: ${hhmmFromSecs(arr)}${est != null ? ` (${delayTxt(est)})` : ""}`
+          ? `na ${displayStopName(stop.name)}: ${stopClock(planned, est)}${est != null ? ` (${delayTxt(est)})` : ""}`
           : `planowany przyjazd ${st.departure_time}`;
         if (isLive && mins >= 0) eta += ` · za ${mins} min`;
       }

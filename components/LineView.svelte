@@ -22,6 +22,7 @@
     transitMode,
     wozPlural,
     pociagPlural,
+    serviceMinute,
   } from "@/lib/client/format";
   import { buildDirection, onLine, placeVehicles, splitDirections, type LinePattern } from "@/lib/client/lineRoute";
   import type { LineInfo, LineResponse, Stop, Vehicle } from "@/lib/client/types";
@@ -140,7 +141,8 @@
   const color = $derived(operatorColor(line.operator, line.name, city, line.agency));
   /* a merged city's organiser of the line (rybnik: KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory, a gmina) */
   const agency = $derived(line.operator === "GZM" ? agencyStyle(city, line.agency) : null);
-  const nowMin = $derived(data && data.date === today ? clock : null);
+  /* past midnight yesterday's service still runs (its 24:xx courses): count on in its minutes */
+  const nowMin = $derived(data ? serviceMinute(data.date, today, clock) : null);
 
   function swap() {
     dirIdx = (dirIdx + 1) % dirs.length;
