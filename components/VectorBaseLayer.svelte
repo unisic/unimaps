@@ -192,9 +192,11 @@
     gl.on("render", onRender);
     gl.once("idle", onIdle);
 
-    // the style needs no request, so its source is what fails: TileJSON or tiles (sourceId set by MapLibre's Style)
-    const onErr = (e: ErrorEvent & { sourceId?: string }) => {
-      if (!styleArrived || e.sourceId === "openmaptiles") settle("failed");
+    /* the style needs no request, so its TileJSON is the request that fails: that error carries the sourceId (MapLibre's
+       Style) and no tile; a single failed tile does not fail the basemap. ponytail: a TileJSON that loads while every
+       tile fails still reports ready on bare ground, as before */
+    const onErr = (e: ErrorEvent & { sourceId?: string; tile?: unknown }) => {
+      if (!styleArrived || (e.sourceId === "openmaptiles" && !e.tile)) settle("failed");
     };
     const timer = window.setTimeout(() => settle(gl.isStyleLoaded() ? "ready" : "failed"), STYLE_TIMEOUT_MS);
     gl.on("error", onErr);
