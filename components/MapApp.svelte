@@ -2,6 +2,8 @@
   import "leaflet/dist/leaflet.css";
   import { onMount, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
+  import { quintOut } from "svelte/easing";
+  import { fade } from "svelte/transition";
   import L from "leaflet";
   import { fetchJSON, fetchRoute, getTrip, tripWarming, vehiclesClock, type GeoHit } from "@/lib/client/api";
   import { fetchNewerShape, loadShapeLatest } from "@/lib/client/shapes";
@@ -1836,7 +1838,7 @@
   {#if map}
     {#if !raster && tiles.kind === "vector"}
       {#key `${baseLayer}-${basemap.attempt}`}
-        <VectorBaseLayer {map} style={tiles.style} filter={tiles.filter} paint={tiles.paint} onStatus={handleBasemapStatus} />
+        <VectorBaseLayer {map} variant={baseLayer} onStatus={handleBasemapStatus} />
       {/key}
     {/if}
     <!-- an open trip or line shows only its own stops (TripLayer's / LineLayer's circles open them) -->
@@ -1887,10 +1889,15 @@
     />
   {/if}
 
-  <!-- dark veil until the vector basemap's first paint: liberty's background layer
-       is light, so without this a slow style/tile fetch reads as a white map -->
+  <!-- a veil in the basemap's ground until its first paint, so slow tiles never read as an empty map; a sibling of the
+       map container, so it carries data-basemap itself for --map-ground (globals.css) -->
   {#if !raster && tiles.kind === "vector" && basemap.status === "loading"}
-    <div class="pointer-events-none absolute inset-0 z-[500] bg-bg animate-fade" aria-hidden="true">
+    <div
+      class="pointer-events-none absolute inset-0 z-[500] bg-(--map-ground) animate-fade"
+      data-basemap={baseLayer}
+      aria-hidden="true"
+      out:fade={{ duration: 200, easing: quintOut }}
+    >
       <div class="skeleton absolute inset-0 rounded-none opacity-20"></div>
     </div>
   {/if}

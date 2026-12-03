@@ -1,29 +1,18 @@
 <script module lang="ts">
   import L from "leaflet";
-  import {
-    setWorkerCount,
-    setWorkerUrl,
-    type MapStyleImageMissingEvent,
-    type StyleSpecification,
-  } from "maplibre-gl";
+  import { setWorkerCount, setWorkerUrl, type ErrorEvent } from "maplibre-gl";
   import "maplibre-gl/dist/maplibre-gl.css";
   import "@maplibre/maplibre-gl-leaflet";
 
-  import type { BasemapStatus } from "@/components/topbar";
+  import type { BaseLayerId, BasemapStatus } from "@/components/topbar";
   import { getDevicePerf, isSoftwareWebGL, onPixelRatioChange } from "@/lib/client/devicePerf";
-  import { optimizeVectorStyle } from "@/lib/client/styleOptimize";
+  import { buildMapStyle } from "@/lib/client/mapStyle";
 
   /* maplibre-gl 6 looks for its worker next to its own module (import.meta.url), a file
      the bundler never emits: every map failed with "Worker failed to load" and fell back
      to raster tiles. new URL(…, import.meta.url) makes the bundler ship it as an asset. */
   setWorkerUrl(new URL("../node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).href);
   setWorkerCount(getDevicePerf().glWorkerCount);
-
-  const EMPTY_SPRITE_IMAGE = {
-    width: 1,
-    height: 1,
-    data: new Uint8Array(4), // transparent 1x1 pixel fallback for missing sprite icons
-  };
 
   /** `maplibre Map options` are forwarded verbatim into `new maplibregl.Map()`; the bridge reads three of its own */
   type BridgeOptions = L.LeafletMaplibreGLOptions & {
@@ -40,7 +29,7 @@
     '<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">&copy; OpenMapTiles</a> ' +
     'Data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap</a>';
 
-  /** style JSON never arrived after this long: give up and let the caller fall back */
+  /** the basemap never became ready after this long: give up and let the caller fall back */
   const STYLE_TIMEOUT_MS = 5_000;
   /** wait this long for a lost WebGL context to restore before falling back to raster tiles */
   const CONTEXT_RESTORE_MS = 1_500;
@@ -50,12 +39,9 @@
   import { untrack } from "svelte";
 
   /**
-   * Renders an OpenFreeMap vector style (MapLibre GL) as the Leaflet base layer:
-   * the same free, keyless, crisp basemap zbiorkom.live uses, tuned for low-end
-   * devices:
-   *  - `transformStyle` strips 3D building extrusions, unused raster sources, and
-   *    (on constrained devices) minor clutter AND applies DARK_PAINT / Polish labels /
-   *    transit POI filters BEFORE commit, so tile workers parse each tile only once;
+   * Renders the authored vector style (`lib/client/mapStyle.ts`, MapLibre GL over OpenFreeMap's free, keyless
+   * tiles) as the Leaflet base layer, tuned for low-end devices:
+   *  - the style object is built here, no style request; weak devices get its lite variant;
    *  - pixel ratio min(dpr, 2) (1 on a software renderer), following DPR changes; tile cache
    *    size, worker count, powerPreference and drag update cadence follow the device hints
    *    (`lib/client/devicePerf.ts`);
@@ -63,17 +49,11 @@
    */
   let {
     map,
-    style,
-    filter,
-    paint,
+    variant,
     onStatus,
   }: {
     map: L.Map;
-    style: string;
-    /** CSS filter applied to the basemap canvas only (e.g. "brightness(.8)") */
-    filter?: string;
-    /** paint overrides by layer id (BaseLayer.paint), merged pre-commit in transformStyle */
-    paint?: Record<string, Record<string, string>>;
+    variant: BaseLayerId;
     /** basemap readiness for the caller's loading veil / raster fallback; an effect dependency */
     onStatus?: (s: BasemapStatus) => void;
   } = $props();
@@ -81,9 +61,8 @@
   $effect(() => {
     const report = onStatus;
     const perf = getDevicePerf();
-    const paintOverrides = paint;
     const opts: BridgeOptions = {
-      style,
+      style: buildMapStyle(variant, { lite: perf.pruneDetailLayers }),
       attribution: OFM_ATTRIBUTION,
       // ---- smoothness & low-end device tuning ----
       // moderate padding: keep enough margin for fluid panning without overloading initial network download
@@ -114,12 +93,6 @@
       maxTileCacheSize: perf.maxTileCacheSize,
       // don't re-download still-valid tiles mid-session
       refreshExpiredTiles: false,
-      // rewrite style once before commit (0 post-load setFilter / setLayoutProperty tile reparses)
-      transformStyle: (_prev, next) =>
-        optimizeVectorStyle(next as unknown as Record<string, unknown>, {
-          paint: paintOverrides,
-          pruneDetailLayers: perf.pruneDetailLayers,
-        }) as unknown as StyleSpecification,
     };
 
     let layer: ReturnType<typeof L.maplibreGL> | undefined;
@@ -156,10 +129,6 @@
       untrack(() => report?.("failed"));
       return;
     }
-
-    // filter the GL container, not the markers/routes in the other panes
-    const container = layer.getContainer();
-    container.style.filter = filter ?? "";
 
     /* readiness: style loaded + first paint frame rendered = visible map.
        We do NOT block waiting for every surrounding tile across the region,
@@ -223,22 +192,11 @@
     gl.on("render", onRender);
     gl.once("idle", onIdle);
 
-    const onErr = () => {
-      if (!styleArrived) settle("failed");
+    // the style needs no request, so its source is what fails: TileJSON or tiles (sourceId set by MapLibre's Style)
+    const onErr = (e: ErrorEvent & { sourceId?: string }) => {
+      if (!styleArrived || e.sourceId === "openmaptiles") settle("failed");
     };
     const timer = window.setTimeout(() => settle(gl.isStyleLoaded() ? "ready" : "failed"), STYLE_TIMEOUT_MS);
-    const onImageMissing = (e: MapStyleImageMissingEvent) => {
-      const id = e.id;
-      if (!id) return;
-      try {
-        if (!gl.hasImage(id)) {
-          gl.addImage(id, EMPTY_SPRITE_IMAGE);
-        }
-      } catch {
-        // ignore duplicate addImage
-      }
-    };
-    gl.on("styleimagemissing", onImageMissing);
     gl.on("error", onErr);
 
     // Low-RAM mobile GPUs can evict the WebGL context in background: clear the fallback timer only
@@ -277,7 +235,6 @@
       window.clearTimeout(contextLostTimer);
       gl.off("webglcontextlost", onContextLost);
       gl.off("webglcontextrestored", onContextRestored);
-      gl.off("styleimagemissing", onImageMissing);
       gl.off("idle", onIdle);
       gl.off("render", onRender);
       gl.off("load", checkReady);
