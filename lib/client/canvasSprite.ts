@@ -42,8 +42,8 @@ interface Entry<T> {
 
 /**
  * Least recently used map bounded by the summed backing store bytes (width * height * 4) of its canvases.
- * A sprite fetched or added in the current draw pass is never evicted during that pass, so a pass that
- * needs more than the bound keeps it all for that frame and the next `beginPass` trims the rest.
+ * A sprite used in the current or the previous draw pass is never evicted, so a steady frame that needs
+ * more than the bound keeps its whole working set; only sprites untouched for a full pass are dropped.
  * Evicted canvases are shrunk to 0 x 0: WebKit counts canvas memory per page until the store is dropped.
  */
 export class SpriteLru<T extends { canvas: { width: number; height: number } }> {
@@ -61,10 +61,10 @@ export class SpriteLru<T extends { canvas: { width: number; height: number } }> 
     return this.map.size;
   }
 
-  /** Call at the start of every draw pass. */
+  /** Call at the start of every draw pass: drops sprites the pass that just ended did not use, down to the bound. */
   beginPass(): void {
+    this.evict(this.pass);
     this.pass++;
-    this.evict();
   }
 
   get(key: string): T | undefined {
@@ -82,17 +82,18 @@ export class SpriteLru<T extends { canvas: { width: number; height: number } }> 
     const bytes = value.canvas.width * value.canvas.height * 4;
     this.map.set(key, { value, bytes, pass: this.pass });
     this.used += bytes;
-    this.evict();
+    this.evict(this.pass - 1);
   }
 
   clear(): void {
     for (const [k, e] of this.map) this.remove(k, e);
   }
 
-  private evict(): void {
-    // entries of the current pass sit at the tail (every get and set moves its entry there)
+  /** Evict from the least recent end until within the bound or at an entry used in pass `keepFrom` or later. */
+  private evict(keepFrom: number): void {
+    // pass stamps never decrease from head to tail: every get and set moves its entry to the tail
     for (const [k, e] of this.map) {
-      if (this.used <= this.maxBytes || e.pass === this.pass) break;
+      if (this.used <= this.maxBytes || e.pass >= keepFrom) break;
       this.remove(k, e);
     }
   }
