@@ -11,7 +11,6 @@ import { external } from "@/lib/client/external";
 
 import { fetchJSON } from "./api";
 import { CITY, cityUrl, type City } from "./city";
-import { LIVE_FETCH_TIMEOUT_MS } from "./live-poll";
 import { RAIL_NET } from "./railOverlay";
 import type { Announcement, AnnouncementsResponse } from "./types";
 
@@ -81,7 +80,10 @@ export async function refreshAnnouncements(): Promise<void> {
     // list, not an error. Upstream text carries stray U+FEFF chars: strip.
     const items = (Array.isArray(r.announcements) ? r.announcements : [])
       .filter((a): a is Announcement => !!a && typeof a.content_markdown === "string")
-      .map((a) => ({ ...a, source, content_markdown: a.content_markdown.replace(/\uFEFF/g, "").trim() }))
+      .map(({ url, ...a }) => {
+        const link = webUrl(url);
+        return { ...a, source, content_markdown: a.content_markdown.replace(/\uFEFF/g, "").trim(), ...(link ? { url: link } : {}) };
+      })
       .filter((a) => a.content_markdown.length > 0);
     lastGood.set(source, { items, hash: typeof r.hash === "string" ? r.hash : null });
   });
@@ -99,19 +101,23 @@ export async function refreshAnnouncements(): Promise<void> {
   emit({ status: "ready", items: known.flatMap((k) => k.items), hash, rail, failed });
 }
 
-/* fetchJSON adds its deadline only without a signal: each feed gets its own (a hung one must not hold the other's
-   list back), linked to the refresh's so a newer refresh still cancels it. No AbortSignal.any: Safari < 17.4. */
+/* fetchJSON gives each feed its own deadline (a hung one must not hold the other's list back); the refresh's signal
+   still cancels it */
 function fetchFeed(c: City, refresh: AbortSignal): Promise<AnnouncementsResponse | null> {
-  const rq = new AbortController();
-  const stop = (): void => rq.abort();
-  refresh.addEventListener("abort", stop, { once: true });
-  const deadline = setTimeout(stop, LIVE_FETCH_TIMEOUT_MS);
-  return fetchJSON<AnnouncementsResponse>(cityUrl("/api/announcements", c), { cache: "no-store", signal: rq.signal })
-    .catch(() => null)
-    .finally(() => {
-      clearTimeout(deadline);
-      refresh.removeEventListener("abort", stop);
-    });
+  return fetchJSON<AnnouncementsResponse>(cityUrl("/api/announcements", c), { cache: "no-store", signal: refresh }).catch(
+    () => null,
+  );
+}
+
+/** An absolute http(s) URL as the sheet may link it, else undefined: an upstream item's link is never a script. */
+export function webUrl(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  try {
+    const u = new URL(raw);
+    return u.protocol === "http:" || u.protocol === "https:" ? u.href : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The server serves announcements for BB and the cities with `news` (cities.json); the rest have none of their own. */

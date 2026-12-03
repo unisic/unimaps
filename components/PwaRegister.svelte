@@ -22,10 +22,16 @@
     if (process.env.NODE_ENV !== "production") return;
     if (!("serviceWorker" in navigator)) return;
 
+    let controlled = !!navigator.serviceWorker.controller;
     const onControllerChange = (): void => {
-      if (!accepted || refreshing) return;
-      refreshing = true;
-      window.location.reload();
+      if (accepted) {
+        reload();
+        return;
+      }
+      // another tab accepted the update and its worker claimed this one: this page's JS lost its asset cache, so the
+      // toast stays (or comes back) and its tap reloads; the first install's claim is no update
+      if (controlled) waiting = navigator.serviceWorker.controller;
+      controlled = true;
     };
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
 
@@ -75,8 +81,19 @@
     };
   });
 
+  function reload(): void {
+    if (refreshing) return;
+    refreshing = true;
+    window.location.reload();
+  }
+
   function accept() {
     if (!waiting) return;
+    // already active (another tab accepted it): skipWaiting is a no-op and no controllerchange follows
+    if (navigator.serviceWorker.controller === waiting) {
+      reload();
+      return;
+    }
     accepted = true;
     waiting.postMessage({ type: "SKIP_WAITING" });
     waiting = null;

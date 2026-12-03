@@ -115,6 +115,32 @@ function run<T>(e: Entry<T>): Promise<void> {
   return revalidate(e, e.opts.dedupingInterval ?? 2000).then(() => next(e));
 }
 
+/**
+ * Exponential backoff after `retries` failures in a row, jittered x0.5 to x1.5 and capped at MAX_RETRY_MS: backs off
+ * fast polls without delaying long intervals (e.g. 15 min stops). Never 0: a 0 would arm no timer and end the chain.
+ */
+export function retryDelay(retries: number, rnd: () => number = Math.random): number {
+  return Math.min(MAX_RETRY_MS, Math.round((rnd() + 0.5) * (1 << Math.min(retries, 6)) * RETRY_MS));
+}
+
+/**
+ * ms until the next poll, 0 = none. A failed poll backs off unless its error is lasting (a 404): with nothing on
+ * screen that one does not heal by polling (focus and reconnect still revalidate); with data on screen the normal
+ * interval keeps asking (a live-only vehicle comes back after the day reset).
+ */
+export function pollDelay(
+  every: number,
+  failed: boolean,
+  retryable: boolean,
+  hasData: boolean,
+  retries: number,
+  rnd: () => number = Math.random,
+): number {
+  if (!failed) return every;
+  if (!retryable) return hasData ? every : 0;
+  return retryDelay(retries, rnd);
+}
+
 function next<T>(e: Entry<T>): void {
   if (e.timer) clearTimeout(e.timer);
   e.timer = null;
@@ -125,12 +151,10 @@ function next<T>(e: Entry<T>): void {
   }
   const r = e.opts.refreshInterval;
   const every = typeof r === "function" ? r(e.data) : (r ?? 0);
-  let ms = every;
-  if (e.error !== undefined && (e.opts.shouldRetryOnError?.(e.error) ?? true)) {
-    // Exponential backoff capped at MAX_RETRY_MS: backs off fast polls without delaying long intervals (e.g. 15 min stops)
-    const rawRetry = Math.floor((Math.random() + 0.5) * (1 << Math.min(e.retries++, 6))) * RETRY_MS;
-    ms = Math.min(MAX_RETRY_MS, rawRetry);
-  }
+  const failed = e.error !== undefined;
+  const retryable = failed && (e.opts.shouldRetryOnError?.(e.error) ?? true);
+  const ms = pollDelay(every, failed, retryable, e.data !== undefined, e.retries);
+  if (retryable) e.retries++;
   if (ms > 0) e.timer = setTimeout(() => tick(e), ms);
 }
 

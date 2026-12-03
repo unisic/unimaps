@@ -92,7 +92,7 @@ async function fetchBatch(ids: string[]): Promise<void> {
       const body = (await res.json()) as { precision?: number; shapes?: Record<string, unknown>; missing?: unknown };
       const precision = typeof body.precision === "number" ? body.precision : 6;
       netBackoffMs = 30_000;
-      const now = Date.now();
+      const now = performance.now();
       for (const id of ids) {
         const raw = body.shapes?.[id];
         // a stale revision is answered with the CURRENT geometry under its own
@@ -104,7 +104,7 @@ async function fetchBatch(ids: string[]): Promise<void> {
         if (!s || cur !== id) markMissing(id, now + MISSING_RETRY_MS);
       }
     } catch {
-      const until = Date.now() + netBackoffMs;
+      const until = performance.now() + netBackoffMs;
       netBackoffMs = Math.min(netBackoffMs * 2, 5 * 60_000);
       for (const id of ids) markMissing(id, until);
     }
@@ -136,7 +136,7 @@ function wanted(id: string, now: number): boolean {
 
 /** Queue shapes for a (debounced, batched) fetch. */
 export function requestShapes(ids: Iterable<string>): void {
-  const now = Date.now();
+  const now = performance.now();
   let added = false;
   for (const id of ids) {
     if (!wanted(id, now)) continue;
