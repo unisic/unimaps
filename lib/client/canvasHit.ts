@@ -162,7 +162,8 @@ function getOrCreate(map: L.Map): MapCoordinator {
     if (!hoverRaf) hoverRaf = requestAnimationFrame(flushHover);
   };
 
-  const onMouseLeave = () => {
+  // pointerleave, not mouseleave: a pen leaving hover range may send no compatibility mouse event
+  const onPointerLeave = () => {
     hoverX = NaN;
     hoverY = NaN;
     clearHover();
@@ -176,7 +177,7 @@ function getOrCreate(map: L.Map): MapCoordinator {
   container.addEventListener("click", onClick, true);
   container.addEventListener("contextmenu", onContextMenu, true);
   container.addEventListener("pointermove", onHoverMove, { passive: true });
-  container.addEventListener("mouseleave", onMouseLeave, { passive: true });
+  container.addEventListener("pointerleave", onPointerLeave, { passive: true });
   map.on("dragstart", onDragStart);
   map.on("zoomstart movestart", onMoveStart);
 
@@ -193,7 +194,7 @@ function getOrCreate(map: L.Map): MapCoordinator {
       container.removeEventListener("click", onClick, true);
       container.removeEventListener("contextmenu", onContextMenu, true);
       container.removeEventListener("pointermove", onHoverMove);
-      container.removeEventListener("mouseleave", onMouseLeave);
+      container.removeEventListener("pointerleave", onPointerLeave);
       map.off("dragstart", onDragStart);
       map.off("zoomstart movestart", onMoveStart);
     },
