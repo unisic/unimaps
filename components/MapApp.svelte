@@ -1150,8 +1150,8 @@
       return;
     }
     const ids = [dl.stop, dl.exec, dl.trip].filter((id) => id != null);
-    // each link waits for its own network's stops, unless they failed: a rail-only link must not hang on a failing page-city request
-    if (ids.some((id) => cityOfId(id) !== RAIL_NET) && stops.length === 0 && stopsQ.error === undefined) return;
+    // each link waits for its own network's stops: a rail-only link must not hang on a failing page-city request
+    if (ids.some((id) => cityOfId(id) !== RAIL_NET) && stops.length === 0) return;
     // a station or train of the rail overlay waits for its stations, unless they failed
     const railLink = ids.some((id) => cityOfId(id) === RAIL_NET);
     if (railLink && railStops.length === 0 && railStopsQ.error === undefined) return;
@@ -1164,9 +1164,10 @@
       if (dlConsumed) return;
       dlConsumed = true;
       if (tripSeq > 0 || selectedStop != null) return;
-      if (dl.stop && !s) {
-        showToast("Nie znaleziono przystanku z linku.");
-        // else every moveend rewrites the stale ids and a reload toasts again; an opened trip writes its own
+      if (dl.stop && !s) showToast("Nie znaleziono przystanku z linku.");
+      // a list that loaded without the stop: else every moveend rewrites the stale ids and a reload toasts again
+      // (failed rail stations keep them, a reload can still recover); an opened trip writes its own
+      if (dl.stop && !s && (cityOfId(dl.stop) === RAIL_NET ? railStops : stops).length > 0) {
         urlState = { ...EMPTY_URL_STATE, map: urlState.map };
         const search = withCity(buildSearch(urlState), city);
         if (search !== window.location.search) {
