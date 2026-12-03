@@ -574,6 +574,16 @@
     });
   });
 
+  let chipsEl: HTMLDivElement | undefined = $state();
+  /* the days take the whole-stop chip's place on a tab switch: the chips row starts at its first chip again */
+  $effect(() => {
+    void tab;
+    if (chipsEl) chipsEl.scrollLeft = 0;
+  });
+  const hasChips = $derived(tab !== "live" || lines.length > 1 || poles > 1);
+  /* beside the 159 px tabs a 390 px header leaves the chips 209 px: "Cały przystanek" or the three days fill them */
+  const chipsOwnRow = $derived(lines.length > 1 && (tab !== "live" || poles > 1));
+
   function onTabKeyDown(e: KeyboardEvent) {
     if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
       e.preventDefault();
@@ -589,7 +599,80 @@
   <Icon icon={CaretRightIcon} class="shrink-0 text-[13px] text-text-faint" />
 {/snippet}
 
-<!-- a zbiorkom city's or agency's full name may truncate in the one-line meta; KB and MZK are short and never do -->
+<!-- the chips: the whole stop or the timetable's days, then the line filter; py-1 keeps their 40 px hit areas and
+     their focus rings inside the scroller, which clips. `place` puts it beside the tabs or on a row of its own -->
+{#snippet chipRow(place: string)}
+  <div bind:this={chipsEl} class="flex gap-1.5 overflow-x-auto [scrollbar-width:none] {place}" style:touch-action="pan-x">
+    {#if tab === "live" && poles > 1}
+      <button type="button" aria-pressed={wholeStop} onclick={toggleWhole} class={chip(wholeStop)}>
+        Cały przystanek
+      </button>
+    {:else if tab !== "live"}
+      <div role="group" aria-label="Dzień rozkładu" class="flex gap-1.5">
+        <button type="button" aria-pressed={ttDay === day0} onclick={() => pickDate(null)} class={chip(ttDay === day0)}>
+          Dziś
+        </button>
+        <button type="button" aria-pressed={ttDay === day1} onclick={() => pickDate(day1)} class={chip(ttDay === day1)}>
+          Jutro
+        </button>
+        <!-- the picker covers the chip's 40 px hit area and sits above its ::after: a tap lands on the input itself -->
+        <label
+          class="{chip(ttDay !== day0 && ttDay !== day1)} overflow-x-clip focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+        >
+          <Icon icon={CalendarBlankIcon} />
+          {ttDay !== day0 && ttDay !== day1 ? formatDayLabel(ttDay, day0) : "Inny dzień"}
+          <input
+            type="date"
+            aria-label="Wybierz dzień rozkładu"
+            min={day0}
+            value={ttDay}
+            onclick={(e) => {
+              try {
+                e.currentTarget.showPicker();
+              } catch {
+                /* no picker API: the native control still opens on tap */
+              }
+            }}
+            onchange={(e) => {
+              const v = e.currentTarget.value;
+              if (v) pickDate(v === day0 ? null : v);
+            }}
+            class="absolute inset-x-0 -top-1 z-[1] h-[calc(100%+0.5rem)] w-full min-w-0 cursor-pointer opacity-0"
+          />
+        </label>
+      </div>
+    {/if}
+    {#if lines.length > 1 && (tab !== "live" || poles > 1)}
+      <span class="my-1.5 w-px shrink-0 bg-hairline" aria-hidden="true"></span>
+    {/if}
+    {#if lines.length > 1}
+      <div role="group" aria-label="Pokaż jedną linię" class="flex gap-1.5">
+        <button
+          type="button"
+          aria-pressed={lineSel == null}
+          onclick={() => selectLine(null)}
+          class={chip(lineSel == null)}
+        >
+          Wszystkie
+        </button>
+        {#each lines as [k, l] (k)}
+          <button
+            type="button"
+            aria-pressed={lineSel === k}
+            onclick={() => selectLine(lineSel === k ? null : k)}
+            class="{chip(lineSel === k)} tabular-nums"
+          >
+            <span class="h-2 w-2 rounded-full" style:background={operatorColor(l.operator, l.line, stopCity, l.agency)} aria-hidden="true"
+            ></span>
+            {l.line}
+          </button>
+        {/each}
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
+<!-- a zbiorkom city's or agency's full name truncates when it leads the one-line meta, else it drops whole -->
 {#snippet operatorTag(op: keyof typeof OP_DOT, label: string, color?: string)}
   <span class="inline-flex items-center gap-1.5 {op === 'gzm' ? 'min-w-0' : 'shrink-0'}">
     <span class="h-2 w-2 shrink-0 rounded-full {OP_DOT[op]}" style:background={color} aria-hidden="true"></span>
@@ -784,56 +867,62 @@
     <header class="px-4 pb-3 pt-2 md:pt-4">
       <div class="flex items-start gap-2">
         <div class="min-w-0 flex-1">
-          <h2 class="text-[16px] font-semibold leading-tight tracking-tight text-balance text-text">
+          <h2 class="text-[16px] font-semibold leading-tight tracking-tight text-balance wrap-break-word text-text">
             {displayStopName(stop.onRequest ? withoutRequestTail(stop.name) : stop.name)}{#if stop.symbol}<span
                 class="ml-1.5 font-normal text-text-faint">{stop.symbol}</span
               >{/if}
             <!-- beside the name, so the one-line meta below can never clip it -->
             {#if stop.onRequest}<RequestStopTag />{/if}
           </h2>
-          <!-- one line: what truncates first is the walk time, then the stop type; the distance and KB / MZK never -->
-          <div class="mt-1 flex min-w-0 items-center gap-x-2.5 overflow-hidden whitespace-nowrap text-[12px] text-text-mute">
+          <!-- one line; an entry that does not fit wraps out of sight whole, the last first: walk time, type, operator -->
+          <div class="mt-1 flex h-[1lh] flex-wrap items-center gap-x-2.5 overflow-hidden text-[12px] text-text-mute">
             {#if walkM != null}
-              <span class="shrink-0 tabular-nums text-text-faint">{formatDistance(walkM)}</span>
-              <span class="min-w-0 shrink-[1000] truncate tabular-nums text-text-faint">{formatWalk(walkM)}</span>
+              <span class="tabular-nums text-text-faint">{formatDistance(walkM)}</span>
             {/if}
-            {#if stop.operator === "BOTH"}
-              {@render operatorTag("kb", "KB")}
-              {@render operatorTag("mzk", "MZK")}
-            {:else if stop.operator === "MZK"}
-              {@render operatorTag("mzk", "MZK")}
-            {:else if stop.operator === "GZM"}
-              {@const ag = agencyStyle(cityOfId(stop.designator), stop.agency)}
-              {@render operatorTag("gzm", ag?.name ?? CITY[stopCity].name, ag?.color ?? (stop.rail ? (CITY[stopCity].color ?? undefined) : undefined))}
-            {:else}
-              {@render operatorTag("kb", "KB")}
-            {/if}
+            <span class="inline-flex min-w-0 gap-x-2.5">
+              {#if stop.operator === "BOTH"}
+                {@render operatorTag("kb", "KB")}
+                {@render operatorTag("mzk", "MZK")}
+              {:else if stop.operator === "MZK"}
+                {@render operatorTag("mzk", "MZK")}
+              {:else if stop.operator === "GZM"}
+                {@const ag = agencyStyle(cityOfId(stop.designator), stop.agency)}
+                {@render operatorTag("gzm", ag?.name ?? CITY[stopCity].name, ag?.color ?? (stop.rail ? (CITY[stopCity].color ?? undefined) : undefined))}
+              {:else}
+                {@render operatorTag("kb", "KB")}
+              {/if}
+            </span>
             {#if stop.rail || isStation}
-              <span class="min-w-0 truncate text-text-faint">{stop.rail ? "Stacja kolejowa" : "Dworzec autobusowy"}</span>
+              <span class="text-text-faint">{stop.rail ? "Stacja kolejowa" : "Dworzec autobusowy"}</span>
+            {/if}
+            {#if walkM != null}
+              <span class="tabular-nums text-text-faint">{formatWalk(walkM)}</span>
             {/if}
           </div>
         </div>
         <div class="flex shrink-0">
           {#if onPlanRoute}
-            <IconButton label="Wyznacz trasę stąd" onClick={() => onPlanRoute?.(stop)}>
+            <IconButton label="Wyznacz trasę stąd" onClick={() => onPlanRoute?.(stop)} grouped>
               <Icon icon={PathIcon} />
             </IconButton>
           {/if}
-          <ShareLink title={`${stop.rail ? "Stacja" : "Przystanek"} ${displayStopName(stop.name)}`} />
+          <ShareLink title={`${stop.rail ? "Stacja" : "Przystanek"} ${displayStopName(stop.name)}`} grouped />
           <IconButton
             label={fav ? "Usuń z ulubionych" : "Dodaj do ulubionych"}
             onClick={() => favorites.toggle(stop.designator)}
             pressed={fav}
+            grouped
           >
             <StarIcon filled={fav} />
           </IconButton>
-          <IconButton label="Zamknij panel przystanku" onClick={onClose}>
+          <IconButton label="Zamknij panel przystanku" onClick={onClose} grouped>
             <Icon icon={XIcon} />
           </IconButton>
         </div>
       </div>
 
-      <!-- the tabs open the chips row; on the timetable tab the day chips stand where the whole-stop chip does -->
+      <!-- the tabs open the chips row, unless the leading chips (whole stop, or the timetable's days) would leave no line
+           chip in sight beside them: then the chips take their own row -->
       <div class="mt-2.5 flex items-center gap-1.5">
         <!-- segmented tabs with sliding thumb; a tab's ::after fills the track's padding: a 40 px hit area -->
         <div class="relative grid shrink-0 grid-cols-2 rounded-full bg-tint/5 p-1" role="tablist" aria-label="Widok przystanku">
@@ -854,90 +943,24 @@
               aria-selected={tab === key}
               onclick={() => (tab = key)}
               onkeydown={onTabKeyDown}
-              class="relative z-10 min-h-8 rounded-full px-3 text-[13px] transition-colors after:absolute after:inset-x-0 after:-inset-y-1 {tab ===
+              class="relative z-10 grid min-h-8 place-items-center rounded-full px-3 text-[13px] transition-colors after:absolute after:inset-x-0 after:-inset-y-1 {tab ===
               key
                 ? 'font-semibold text-text'
                 : 'font-medium text-text-mute hover:text-text'}"
             >
-              {label}
+              <span class="col-start-1 row-start-1">{label}</span>
+              <!-- reserves the semibold width, so the row beside the tabs does not move when the weight does -->
+              <span class="invisible col-start-1 row-start-1 font-semibold">{label}</span>
             </button>
           {/each}
         </div>
-        {#if tab !== "live" || lines.length > 1 || poles > 1}
-          <!-- py-1 keeps the chips' 40 px hit areas inside the scroller, which clips -->
-          <div
-            class="-my-1 -mr-4 flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-1 pr-4 [scrollbar-width:none]"
-            style:touch-action="pan-x"
-          >
-            {#if tab === "live" && poles > 1}
-              <button type="button" aria-pressed={wholeStop} onclick={toggleWhole} class={chip(wholeStop)}>
-                Cały przystanek
-              </button>
-            {:else if tab !== "live"}
-              <div role="group" aria-label="Dzień rozkładu" class="flex gap-1.5">
-                <button type="button" aria-pressed={ttDay === day0} onclick={() => pickDate(null)} class={chip(ttDay === day0)}>
-                  Dziś
-                </button>
-                <button type="button" aria-pressed={ttDay === day1} onclick={() => pickDate(day1)} class={chip(ttDay === day1)}>
-                  Jutro
-                </button>
-                <!-- the picker covers the chip's 40 px hit area and sits above its ::after: a tap lands on the input itself -->
-                <label
-                  class="{chip(ttDay !== day0 && ttDay !== day1)} overflow-x-clip focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
-                >
-                  <Icon icon={CalendarBlankIcon} />
-                  {ttDay !== day0 && ttDay !== day1 ? formatDayLabel(ttDay, day0) : "Inny dzień"}
-                  <input
-                    type="date"
-                    aria-label="Wybierz dzień rozkładu"
-                    min={day0}
-                    value={ttDay}
-                    onclick={(e) => {
-                      try {
-                        e.currentTarget.showPicker();
-                      } catch {
-                        /* no picker API: the native control still opens on tap */
-                      }
-                    }}
-                    onchange={(e) => {
-                      const v = e.currentTarget.value;
-                      if (v) pickDate(v === day0 ? null : v);
-                    }}
-                    class="absolute inset-x-0 -top-1 z-[1] h-[calc(100%+0.5rem)] w-full min-w-0 cursor-pointer opacity-0"
-                  />
-                </label>
-              </div>
-            {/if}
-            {#if lines.length > 1 && (tab !== "live" || poles > 1)}
-              <span class="my-1.5 w-px shrink-0 bg-hairline" aria-hidden="true"></span>
-            {/if}
-            {#if lines.length > 1}
-              <div role="group" aria-label="Pokaż jedną linię" class="flex gap-1.5">
-                <button
-                  type="button"
-                  aria-pressed={lineSel == null}
-                  onclick={() => selectLine(null)}
-                  class={chip(lineSel == null)}
-                >
-                  Wszystkie
-                </button>
-                {#each lines as [k, l] (k)}
-                  <button
-                    type="button"
-                    aria-pressed={lineSel === k}
-                    onclick={() => selectLine(lineSel === k ? null : k)}
-                    class="{chip(lineSel === k)} tabular-nums"
-                  >
-                    <span class="h-2 w-2 rounded-full" style:background={operatorColor(l.operator, l.line, stopCity, l.agency)} aria-hidden="true"
-                    ></span>
-                    {l.line}
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          </div>
+        {#if hasChips && !chipsOwnRow}
+          {@render chipRow("-my-1 -mr-4 -ml-1 min-w-0 flex-1 py-1 pl-1 pr-4")}
         {/if}
       </div>
+      {#if chipsOwnRow}
+        {@render chipRow("-mx-4 mt-1.5 px-4 py-1")}
+      {/if}
     </header>
   {/snippet}
 

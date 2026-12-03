@@ -1,19 +1,22 @@
-/* The sheets' text and chip tokens hold WCAG AA in both themes: passed / past rows, sub-lines and the dimmed
-   "na żądanie" tag use the quieter text tokens instead of opacity, a selected chip is brand-filled. Reads the
-   tokens from app/globals.css, so a palette change that breaks one of these pairs fails here. */
+/* The sheets' text and chips hold WCAG AA in both themes. The token pairs are read from app/globals.css, the chip
+   classes from components/ui.ts and the dimmed states from the components themselves, so a palette change or a
+   component going back to opacity fails here. */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-const css = readFileSync(new URL("../app/globals.css", import.meta.url), "utf8");
+import { CHIP_OFF, CHIP_ON } from "@/components/ui";
+
+const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+const css = read("app/globals.css");
 
 function decls(block: string): Map<string, string> {
   const m = new Map<string, string>();
   for (const [, k, v] of block.matchAll(/(--[\w-]+):\s*([^;]+);/g)) m.set(k, v.trim());
   return m;
 }
-const dark = decls(css.slice(css.indexOf("@theme {"), css.indexOf(":root[data-theme=\"light\"]")));
-const light = new Map([...dark, ...decls(css.slice(css.indexOf(":root[data-theme=\"light\"] {")).split("}")[0])]);
+const dark = decls(css.slice(css.indexOf("@theme {"), css.indexOf(':root[data-theme="light"]')));
+const light = new Map([...dark, ...decls(css.slice(css.indexOf(':root[data-theme="light"] {')).split("}")[0])]);
 
 type Rgb = [number, number, number];
 function color(theme: Map<string, string>, name: string): { rgb: Rgb; a: number } {
@@ -37,22 +40,75 @@ const ratio = (a: Rgb, b: Rgb) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
-for (const [name, theme] of [["dark", dark], ["light", light]] as const) {
-  test(`sheet text and chip contrast, ${name} theme`, () => {
-    const c = (n: string) => color(theme, n).rgb;
-    const surface = c("--color-surface");
-    const tint = (a: number) => over(c("--color-tint"), a, surface);
-    const dim = color(theme, "--color-primary-dim");
-    const selectedRow = over(dim.rgb, dim.a, surface);
-    const text: [string, Rgb, Rgb, number][] = [
-      ["mute on surface (past row title and time)", c("--color-text-mute"), surface, 4.5],
-      ["faint on surface (sub-lines, passed trip rows)", c("--color-text-faint"), surface, 4.5],
-      ["faint on a pressed row (tint/8)", c("--color-text-faint"), tint(0.08), 4.5],
-      ["faint on the selected trip row (primary-dim)", c("--color-text-faint"), selectedRow, 4.5],
-      ["faint on tint/6 (dimmed request tag)", c("--color-text-faint"), tint(0.06), 4.5],
-      ["on-brand on brand (selected chip label)", c("--color-on-brand"), c("--color-brand"), 4.5],
-      ["brand fill against surface (selected chip, non-text)", c("--color-brand"), surface, 3],
+/** The colour a Tailwind class like `bg-tint/6` or `text-primary` paints over `under`; null for any other class. */
+function paint(theme: Map<string, string>, cls: string, prefix: "bg" | "text" | "ring", under: Rgb): Rgb | null {
+  const m = new RegExp(`^${prefix}-([a-z-]+?)(?:/(\\d+))?$`).exec(cls);
+  if (!m || !theme.has(`--color-${m[1]}`)) return null;
+  const c = color(theme, `--color-${m[1]}`);
+  return over(c.rgb, c.a * (m[2] ? +m[2] / 100 : 1), under);
+}
+function chipColors(theme: Map<string, string>, classes: string, surface: Rgb) {
+  const list = classes.split(/\s+/).filter((c) => !c.includes(":"));
+  const pick = (prefix: "bg" | "text" | "ring", under: Rgb) =>
+    list.map((c) => paint(theme, c, prefix, under)).find((x) => x != null) ?? null;
+  const fill = pick("bg", surface);
+  assert.ok(fill, `no fill in "${classes}"`);
+  const label = pick("text", fill);
+  assert.ok(label, `no label colour in "${classes}"`);
+  return { fill, label, ring: pick("ring", surface) };
+}
+
+for (const [name, theme] of [
+  ["dark", dark],
+  ["light", light],
+] as const) {
+  const c = (n: string) => color(theme, n).rgb;
+  const surface = c("--color-surface");
+  const tint = (a: number) => over(c("--color-tint"), a, surface);
+  const dim = color(theme, "--color-primary-dim");
+  const selectedRow = over(dim.rgb, dim.a, surface);
+
+  test(`dimmed sheet text holds 4.5:1, ${name} theme`, () => {
+    const pairs: [string, Rgb, Rgb][] = [
+      ["mute on surface (past row title and time)", c("--color-text-mute"), surface],
+      ["faint on surface (sub-lines, passed trip rows, other journey legs)", c("--color-text-faint"), surface],
+      ["faint on a pressed row (tint/8)", c("--color-text-faint"), tint(0.08)],
+      ["faint on the selected trip row (primary-dim)", c("--color-text-faint"), selectedRow],
     ];
-    for (const [what, fg, bg, min] of text) assert.ok(ratio(fg, bg) >= min, `${what}: ${ratio(fg, bg).toFixed(2)} < ${min}`);
+    for (const [what, fg, bg] of pairs) assert.ok(ratio(fg, bg) >= 4.5, `${what}: ${ratio(fg, bg).toFixed(2)}`);
+  });
+
+  test(`a selected chip differs by more than hue and its label reads, ${name} theme`, () => {
+    const on = chipColors(theme, CHIP_ON, surface);
+    const off = chipColors(theme, CHIP_OFF, surface);
+    assert.ok(ratio(on.label, on.fill) >= 4.5, `on label: ${ratio(on.label, on.fill).toFixed(2)}`);
+    assert.ok(ratio(off.label, off.fill) >= 4.5, `off label: ${ratio(off.label, off.fill).toFixed(2)}`);
+    assert.ok(on.ring, "a selected chip has a ring");
+    assert.ok(ratio(on.ring, surface) >= 3, `on ring against the surface: ${ratio(on.ring, surface).toFixed(2)}`);
+  });
+
+  test(`the passed "na żądanie" tag holds 4.5:1 on a selected row, ${name} theme`, () => {
+    const src = read("components/ui/RequestStopTag.svelte");
+    const dimClasses = /\{dim\s*\?\s*'([^']*)'/.exec(src)?.[1];
+    assert.ok(dimClasses != null, "the dim branch of RequestStopTag");
+    assert.ok(!/\bbg-/.test(dimClasses), `no fill under the dim tag: "${dimClasses}"`);
+    for (const under of [surface, selectedRow]) {
+      const fg = dimClasses.split(/\s+/).map((k) => paint(theme, k, "text", under)).find((x) => x != null);
+      assert.ok(fg, `a text token in "${dimClasses}"`);
+      assert.ok(ratio(fg, under) >= 4.5, `dim tag: ${ratio(fg, under).toFixed(2)}`);
+    }
   });
 }
+
+test("the sheets dim information with text tokens, never with opacity", () => {
+  // opacity-0 hides an input over a chip; disabled controls are exempt from contrast
+  const dimming = /(?<![\w:-])opacity-(?!0\b)\d+/g;
+  for (const file of [
+    "components/StopView.svelte",
+    "components/TripView.svelte",
+    "components/JourneyView.svelte",
+    "components/ui/RequestStopTag.svelte",
+  ]) {
+    assert.deepEqual(read(file).match(dimming), null, file);
+  }
+});
