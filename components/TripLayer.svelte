@@ -384,7 +384,9 @@
             .on("click", () => onSelectStop(s)),
         (m) => {
           m.setLatLng(center).setStyle(style).getTooltip()?.setContent(tip);
-          m.getElement()?.classList.toggle("route-stop-selected", selected);
+          // Leaflet applies className only on creation: resync the three state classes from the style it was created with
+          const classes = style.className?.split(" ") ?? [];
+          for (const c of ["route-stop", "route-station", "route-stop-selected"]) m.getElement()?.classList.toggle(c, classes.includes(c));
         },
       );
       setRouteColor(stop, color);
