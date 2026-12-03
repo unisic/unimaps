@@ -2,7 +2,7 @@
   import L from "leaflet";
   import { onDestroy, untrack } from "svelte";
 
-  import { el, KeyedLayers, RAIL_TIES, ROUTE_CASING, routeLine, routeStation, routeStop } from "@/components/leafletLayers";
+  import { el, KeyedLayers, RAIL_TIES, ROUTE_CASING, routeLine, routeStation, routeStop, setRouteColor } from "@/components/leafletLayers";
   import { getTrafficSpeed, isTrafficOff } from "@/lib/client/api";
   import { CITY, cityOfId } from "@/lib/client/city";
   import { lineAgency } from "@/lib/shared/cities";
@@ -339,6 +339,7 @@
           if (changed) l.setLatLngs(pts).setStyle(line);
         },
       );
+      setRouteColor(route, color);
       const ties = rail
         ? layers.put(
             "ties",
@@ -375,7 +376,7 @@
         return el("span", "", `${displayStopName(t.stop_name)} · ${t.departure_time}${platform ? ` (${platform})` : ""}`);
       };
       const key = `${gen}-${t.index}-${s.id}`;
-      layers.put(
+      const stop = layers.put(
         key,
         () =>
           L.circleMarker(center, style)
@@ -386,6 +387,7 @@
           m.getElement()?.classList.toggle("route-stop-selected", selected);
         },
       );
+      setRouteColor(stop, color);
       const label = layers.put(
         `${key}-name`,
         () =>

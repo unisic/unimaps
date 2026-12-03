@@ -3,7 +3,7 @@
   import { onDestroy } from "svelte";
 
   import { ArrowRightIcon } from "@/components/icon-paths";
-  import { el, KeyedLayers, RAIL_TIES, ROUTE_CASING, routeLine, svgIcon } from "@/components/leafletLayers";
+  import { el, KeyedLayers, RAIL_TIES, ROUTE_CASING, routeLine, setRouteColor, svgIcon } from "@/components/leafletLayers";
   import { walkRoute, walkRouteNow } from "@/lib/client/api";
   import { CITY } from "@/lib/client/city";
   import { displayStopName } from "@/lib/client/format";
@@ -161,6 +161,7 @@
       // a selected leg at an opened trip's weights, well over the other routes of the search (JourneyAltLayer)
       const casing = line(`journey-leg-${lIdx}-casing`, pts, isLegSelected ? ROUTE_CASING : { ...ROUTE_CASING, weight: 6, opacity: 0.35 });
       const route = line(`journey-leg-${lIdx}`, pts, isLegSelected ? routeLine(color) : { ...routeLine(color), weight: 3.5, opacity: 0.4 });
+      setRouteColor(route, color);
       const ties = isRail
         ? line(`journey-leg-${lIdx}-ties`, pts, isLegSelected ? RAIL_TIES : { ...RAIL_TIES, opacity: 0.35 })
         : null;
@@ -242,6 +243,7 @@
             ),
         );
         if (enter) arrive(stop.getElement(), slot.at + slot.ms * reach((sIdx + 1) / (stops.length - 1)), false);
+        setRouteColor(stop, color);
       });
     });
 

@@ -2,7 +2,7 @@
   import L from "leaflet";
   import { onDestroy, untrack } from "svelte";
 
-  import { el, KeyedLayers, RAIL_TIES, ROUTE_CASING, routeLine, routeStation, routeStop } from "@/components/leafletLayers";
+  import { el, KeyedLayers, RAIL_TIES, ROUTE_CASING, routeLine, routeStation, routeStop, setRouteColor } from "@/components/leafletLayers";
   import type { City } from "@/lib/client/city";
   import { displayStopName, operatorColor } from "@/lib/client/format";
   import { prefersReducedMotion } from "@/lib/client/motion";
@@ -182,6 +182,7 @@
         () => L.polyline(path, route),
         (l) => l.setLatLngs(path).setStyle(route),
       );
+      setRouteColor(trunk, color);
       const ties = rail
         ? layers.put(
             "ties",
@@ -197,13 +198,13 @@
       const dashed: L.PolylineOptions = { ...routeLine(color), weight: 4, opacity: 0.9, dashArray: "6 9" };
       branchLines.forEach((run, i) => {
         // under the trunk and the circles, with a contrast casing so light colours stay legible on bright basemaps
-        layers
-          .put(
-            `branch-${i}`,
-            () => L.polyline(run, dashed),
-            (l) => l.setLatLngs(run).setStyle(dashed),
-          )
-          .bringToBack();
+        const branch = layers.put(
+          `branch-${i}`,
+          () => L.polyline(run, dashed),
+          (l) => l.setLatLngs(run).setStyle(dashed),
+        );
+        setRouteColor(branch, color);
+        branch.bringToBack();
         layers
           .put(
             `branch-casing-${i}`,
@@ -218,7 +219,7 @@
         const style = rail ? routeStation(i === 0 || i === stops.length - 1) : routeStop(color);
         const center = stopAt[i];
         const tip = () => el("span", "", displayStopName(s.name));
-        layers.put(
+        const stop = layers.put(
           `${s.id}-${i}`,
           () =>
             L.circleMarker(center, style)
@@ -229,6 +230,7 @@
               }),
           (m) => m.setLatLng(center).setStyle(style).getTooltip()?.setContent(tip),
         );
+        setRouteColor(stop, color);
       });
     }
     layers.sweep();

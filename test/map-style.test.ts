@@ -9,6 +9,7 @@ import { describe, it } from "node:test";
 
 import type { LayerSpecification } from "maplibre-gl";
 
+import { routeLine, routeStop } from "../components/leafletLayers";
 import { BRAND_GZM, BRAND_KB, BRAND_MZK } from "../lib/client/format";
 import { buildMapStyle, PALETTE } from "../lib/client/mapStyle";
 import { ZB_CITIES } from "../lib/shared/cities";
@@ -225,6 +226,7 @@ describe("map tokens in app/globals.css", () => {
     const block = rule(".leaflet-control-attribution");
     const pct = Number(block.match(/color-mix\(in srgb, var\(--map-bg\) (\d+)%, transparent\)/)?.[1]);
     assert.equal(prop(block, "color"), "var(--map-mute) !important");
+    assert.equal(prop(rule(".leaflet-control-attribution a"), "color"), "var(--map-text) !important");
     for (const [id, worst] of [["kb", "#000000"], ["dark", "#ffffff"]] as const) {
       const t = mapTokens(id);
       const under = mix(t.bg, pct / 100, worst);
@@ -241,26 +243,25 @@ describe("operator and line colours over the basemap", () => {
     for (const a of Object.values(c.agencies ?? {})) if (a.color) colours.add(a.color);
     for (const l of Object.values(c.lineColors ?? {})) colours.add(l);
   }
-  const lifted = new Map(
-    [...css.matchAll(/&\[stroke="(#[0-9a-f]{6})" i\] \{ stroke: color-mix\(in srgb, (#[0-9a-f]{6}) (\d+)%, white\); \}/g)].map((m) => {
-      assert.equal(m[1], m[2], "a rule mixes the colour it matches");
-      return [m[1], mix(m[2], Number(m[3]) / 100, "#ffffff")];
-    }),
+  const lift = css.match(
+    /@supports \(color: color-mix\(in srgb, red, blue\)\) \{\s*\.leaflet-container\[data-basemap="dark"\] \.leaflet-overlay-pane :is\(\.route-line, \.route-stop\) \{\s*stroke: color-mix\(in srgb, var\(--route-c, var\(--map-text\)\) (\d+)%, white\);/,
   );
 
   it("reach 3:1 as a line on the light ground", () => {
     for (const c of colours) assert.ok(contrast(c, PALETTE.kb.ground) >= 3, `${c}: ${contrast(c, PALETTE.kb.ground).toFixed(2)}`);
   });
 
-  it("reach 3:1 on the dark ground, lifted toward white exactly where they would not", () => {
+  it("reach 3:1 on the dark ground, every one lifted toward white by the one guarded rule", () => {
+    assert.ok(lift, "the dark basemap's lift rule");
+    const pct = Number(lift[1]) / 100;
     for (const c of colours) {
-      const drawn = lifted.get(c) ?? c;
+      const drawn = mix(c, pct, "#ffffff");
       assert.ok(contrast(drawn, PALETTE.dark.ground) >= 3, `${c} drawn ${drawn}: ${contrast(drawn, PALETTE.dark.ground).toFixed(2)}`);
     }
-    for (const c of lifted.keys()) {
-      assert.ok(colours.has(c), `${c} is no operator or line colour`);
-      assert.ok(contrast(c, PALETTE.dark.ground) < 3, `${c} needs no lift`);
-    }
-    assert.ok(lifted.size > 0);
+  });
+
+  it("route lines and stop rings carry the classes the rule matches", () => {
+    assert.equal(routeLine("#205fa6").className, "route-line");
+    assert.equal(routeStop("#205fa6").className, "route-stop");
   });
 });

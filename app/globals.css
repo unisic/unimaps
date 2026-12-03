@@ -339,30 +339,6 @@ button,
   70%, 100% { transform: scale(1.8); opacity: 0; }
 }
 
-/* ---------- bus-stop markers (higher zoom only) ----------
-   Shape carries the kind (circle = stop, rounded square = bus station, like
-   the road sign), colour carries the operator, carets carry the direction. */
-
-/* one wrapper per bearing, rotating about the icon centre (17px = half of 34) */
-.stop-dir {
-  position: absolute; inset: 0;
-  transform-origin: 17px 17px;
-  pointer-events: none;
-  z-index: 1;
-}
-.stop-dir-ptr {
-  position: absolute; top: 1.5px; left: 50%;
-  transform: translateX(-50%);
-  width: 10px; height: 7px;
-  display: flex; justify-content: center; align-items: center;
-}
-.stop-arrow-svg {
-  width: 10px; height: 7px; display: block; overflow: visible;
-  fill: currentColor;
-  stroke: #fff; stroke-width: 44px; stroke-linejoin: round;
-  paint-order: stroke;
-}
-
 /* selected stop: solid core + one expanding ring in the operator colour */
 .stop-ping-marker { color: var(--color-kb); }
 .stop-ping-marker.is-mzk { color: var(--color-mzk); }
@@ -422,50 +398,13 @@ button,
    stations the symbol's ground-filled ring in the map's text colour */
 .leaflet-overlay-pane .route-rail-ties { stroke: var(--map-bg); }
 .leaflet-overlay-pane .route-station { stroke: var(--map-text); fill: var(--map-bg); }
-/* a line colour under 3:1 on the dark ground is lifted 30 % toward white there, as the stop names are: matched on
-   the stroke Leaflet writes (a CSS stroke beats it); test/map-style.test.ts keeps the list equal to the colours of
-   lib/shared/cities.json that need it */
-.leaflet-container[data-basemap="dark"] .leaflet-overlay-pane path:not(.journey-alt) {
-  &[stroke="#0060a9" i] { stroke: color-mix(in srgb, #0060a9 70%, white); }
-  &[stroke="#0061a4" i] { stroke: color-mix(in srgb, #0061a4 70%, white); }
-  &[stroke="#00629e" i] { stroke: color-mix(in srgb, #00629e 70%, white); }
-  &[stroke="#00658b" i] { stroke: color-mix(in srgb, #00658b 70%, white); }
-  &[stroke="#00658f" i] { stroke: color-mix(in srgb, #00658f 70%, white); }
-  &[stroke="#00677d" i] { stroke: color-mix(in srgb, #00677d 70%, white); }
-  &[stroke="#006874" i] { stroke: color-mix(in srgb, #006874 70%, white); }
-  &[stroke="#006c45" i] { stroke: color-mix(in srgb, #006c45 70%, white); }
-  &[stroke="#006e2d" i] { stroke: color-mix(in srgb, #006e2d 70%, white); }
-  &[stroke="#006f00" i] { stroke: color-mix(in srgb, #006f00 70%, white); }
-  &[stroke="#013b7e" i] { stroke: color-mix(in srgb, #013b7e 70%, white); }
-  &[stroke="#024ea2" i] { stroke: color-mix(in srgb, #024ea2 70%, white); }
-  &[stroke="#0e2391" i] { stroke: color-mix(in srgb, #0e2391 70%, white); }
-  &[stroke="#0f6d34" i] { stroke: color-mix(in srgb, #0f6d34 70%, white); }
-  &[stroke="#163e6d" i] { stroke: color-mix(in srgb, #163e6d 70%, white); }
-  &[stroke="#1e4784" i] { stroke: color-mix(in srgb, #1e4784 70%, white); }
-  &[stroke="#1e5c94" i] { stroke: color-mix(in srgb, #1e5c94 70%, white); }
-  &[stroke="#1f6497" i] { stroke: color-mix(in srgb, #1f6497 70%, white); }
-  &[stroke="#205fa6" i] { stroke: color-mix(in srgb, #205fa6 70%, white); }
-  &[stroke="#293d9b" i] { stroke: color-mix(in srgb, #293d9b 70%, white); }
-  &[stroke="#2b449b" i] { stroke: color-mix(in srgb, #2b449b 70%, white); }
-  &[stroke="#322a5b" i] { stroke: color-mix(in srgb, #322a5b 70%, white); }
-  &[stroke="#3b528c" i] { stroke: color-mix(in srgb, #3b528c 70%, white); }
-  &[stroke="#4048e1" i] { stroke: color-mix(in srgb, #4048e1 70%, white); }
-  &[stroke="#4c57a9" i] { stroke: color-mix(in srgb, #4c57a9 70%, white); }
-  &[stroke="#775a00" i] { stroke: color-mix(in srgb, #775a00 70%, white); }
-  &[stroke="#7c5800" i] { stroke: color-mix(in srgb, #7c5800 70%, white); }
-  &[stroke="#8a1a12" i] { stroke: color-mix(in srgb, #8a1a12 70%, white); }
-  &[stroke="#934b00" i] { stroke: color-mix(in srgb, #934b00 70%, white); }
-  &[stroke="#943993" i] { stroke: color-mix(in srgb, #943993 70%, white); }
-  &[stroke="#9a4600" i] { stroke: color-mix(in srgb, #9a4600 70%, white); }
-  &[stroke="#9b4500" i] { stroke: color-mix(in srgb, #9b4500 70%, white); }
-  &[stroke="#a1229f" i] { stroke: color-mix(in srgb, #a1229f 70%, white); }
-  &[stroke="#a5316e" i] { stroke: color-mix(in srgb, #a5316e 70%, white); }
-  &[stroke="#b02d28" i] { stroke: color-mix(in srgb, #b02d28 70%, white); }
-  &[stroke="#b80068" i] { stroke: color-mix(in srgb, #b80068 70%, white); }
-  &[stroke="#ba0059" i] { stroke: color-mix(in srgb, #ba0059 70%, white); }
-  &[stroke="#bf0017" i] { stroke: color-mix(in srgb, #bf0017 70%, white); }
-  &[stroke="#bf0603" i] { stroke: color-mix(in srgb, #bf0603 70%, white); }
-  &[stroke="#c10000" i] { stroke: color-mix(in srgb, #c10000 70%, white); }
+/* the dark basemap lifts every route line and stop ring 30 % toward white, as the stop names are lifted: a dark
+   operator colour would sink into the ground. --route-c is set per path (setRouteColor in components/leafletLayers.ts);
+   guarded because with a var() the declaration parses everywhere and would compute to no stroke without color-mix */
+@supports (color: color-mix(in srgb, red, blue)) {
+  .leaflet-container[data-basemap="dark"] .leaflet-overlay-pane :is(.route-line, .route-stop) {
+    stroke: color-mix(in srgb, var(--route-c, var(--map-text)) 70%, white);
+  }
 }
 /* the other routes of a search under the chosen one: each leg a paler version of its own line colour (--alt-c, set
    on the path), the map's muted text colour where color-mix is missing; a hover brightens it */
