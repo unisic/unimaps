@@ -116,13 +116,6 @@
   const lineOrg = $derived(new Map(vehicles.map((v) => [v.lineName, lineAgency(city, sideAgency(city, v.sideNumber), v.lineName)])));
   const quiet = $derived(vehicles.length > 0 && !vehicles.some((v) => v.status === "active"));
 
-  // bars grow on mount only: a poll or a sort moves rows in the DOM, which would replay a CSS animation
-  let fresh = $state(true);
-  $effect(() => {
-    const t = setTimeout(() => (fresh = false), 700);
-    return () => clearTimeout(t);
-  });
-
   const histogram = $derived.by(() => {
     const delays = vehicles.filter(isRunning).map((v) => v.delaySec as number);
     return { n: delays.length, counts: BINS.map((b) => delays.filter(b.test).length) };
@@ -290,7 +283,7 @@
 {#snippet track(pct: number | null, cls: string)}
   <span class="block h-1.5 overflow-hidden rounded-full {cls}" style:background={TRACK_FILL}>
     {#if pct !== null}
-      <span class="stat-bar block h-full rounded-full" style:width="{pct}%" style:background={SERIES_FILL}></span>
+      <span class="block h-full rounded-full" style:width="{pct}%" style:background={SERIES_FILL}></span>
     {/if}
   </span>
 {/snippet}
@@ -311,7 +304,7 @@
   </p>
 {/if}
 
-<div class="stats stagger grid grid-cols-1 gap-x-6 gap-y-7 lg:grid-cols-2" data-fresh={fresh || undefined}>
+<div class="stagger grid grid-cols-1 gap-x-6 gap-y-7 lg:grid-cols-2">
   <section aria-labelledby="sec-timeline" class="{SECTION} lg:col-span-2">
     {@render heading("sec-timeline", "Punktualność w ciągu dnia", null, "próbka co 5 min")}
     <p class={NOTE}>{brand.Vehs} {brand.short} w trasie. Przerwa w wykresie to brak danych (noc albo restart serwera).</p>
@@ -482,20 +475,3 @@
     {/if}
   </section>
 </div>
-
-<style>
-  /* .stagger (globals.css) times six children, this grid has seven */
-  .stats > section:nth-child(7) {
-    animation-delay: 0.2s;
-  }
-  .stats[data-fresh] :global(.stat-bar) {
-    transform-origin: left;
-    animation: bar-grow 0.3s var(--ease-out-soft) 0.15s backwards;
-  }
-  @keyframes bar-grow {
-    from {
-      opacity: 0;
-      transform: scaleX(0.4);
-    }
-  }
-</style>
