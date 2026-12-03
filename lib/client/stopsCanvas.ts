@@ -4,9 +4,9 @@
  * Replaces up to ~460 DOM `L.Marker`s (~4,600 DOM nodes, 460 GPU composited layers) and an O(N) scan
  * over 7,500+ stops per pan with:
  *  - A `SpatialGrid` for O(visible) viewport queries (~0.03 ms);
- *  - An LRU offscreen sprite cache keyed by stop visual appearance (operator color / split KB+MZK,
- *    direction carets with white halo stroke, rounded-square station sign, `/rail-station.svg`, and
- *    zbiorkom pole number badge);
+ *  - A byte-bounded LRU offscreen sprite cache keyed by stop visual appearance (operator color / split
+ *    KB+MZK, rounded-square station sign, `/rail-station.svg`, and zbiorkom pole number badge), built in
+ *    device pixels and blitted 1:1; direction carets with white halo stroke are drawn per stop;
  *  - One single `<canvas>` in pane `stopsCanvas` (z-index 590, just under `markerPane` 600 and
  *    `fleetVehicles` 610), moving at GPU speed during pans with 0 ms JS;
  *  - Accurate click/tap, desktop hover highlight + `kb-tooltip`, and long-press suppression.
@@ -17,7 +17,8 @@ import L from "leaflet";
 
 import { registerCanvasHitLayer } from "./canvasHit";
 import { CITY, cityOfId, getPageCity } from "./city";
-import { getDevicePerf } from "./devicePerf";
+import { blitOrigin, SpriteLru, spriteBox } from "./canvasSprite";
+import { getDevicePerf, onPixelRatioChange } from "./devicePerf";
 import { BRAND_GZM, BRAND_KB, BRAND_MZK, displayStopName, isBusStation } from "./format";
 import { PH_BUS_FILL, PH_CARET_UP_FILL } from "./leafletIcons";
 import { mercatorScale, projectMercator, type PixelPoint } from "./mercator";
@@ -35,11 +36,13 @@ const FONT_STACK = '"Geist", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-
 
 interface StopSprite {
   canvas: HTMLCanvasElement;
-  w: number;
-  h: number;
-  anchorX: number;
-  anchorY: number;
+  /** disc centre inside the sprite (device px) */
+  ax: number;
+  ay: number;
   hitR: number;
+  color: string;
+  /** a regular stop: its `dirs` carets are drawn around the disc */
+  carets: boolean;
 }
 
 interface DrawnStop {
@@ -87,6 +90,28 @@ function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: n
   ctx.closePath();
 }
 
+/** Direction carets around a disc centred at device px (x, y); per stop, as a bearing list in the sprite key gave nearly every pole its own sprite. */
+function drawCarets(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, dirs: readonly number[], color: string): void {
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 44;
+  ctx.strokeStyle = "#ffffff";
+  ctx.fillStyle = color;
+  for (const deg of dirs) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(r, r);
+    ctx.rotate(deg * DEG2RAD);
+    // Position caret flush outside the 9 px disc
+    ctx.translate(-5, -15.5);
+    // viewBox="32 60 192 116" into 10x7 px
+    ctx.scale(10 / 192, 7 / 116);
+    ctx.translate(-32, -60);
+    ctx.stroke(caretPath!);
+    ctx.fill(caretPath!);
+    ctx.restore();
+  }
+}
+
 function stopColor(op: Stop["operator"], agency?: string): string {
   if (op === "BOTH") return "#3f4a57";
   if (op === "MZK") return BRAND_MZK;
@@ -115,7 +140,7 @@ export class StopsCanvasRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly measureCtx: CanvasRenderingContext2D | null;
-  private readonly sprites = new Map<string, StopSprite>();
+  private readonly sprites = new SpriteLru<StopSprite>(this.perf.spriteCacheBytes);
   private readonly pt: PixelPoint = { x: 0, y: 0 };
 
   private grid: SpatialGrid<Stop> = buildSpatialGrid([]);
@@ -129,6 +154,8 @@ export class StopsCanvasRenderer {
   private cssH = 0;
   private padPxX = 0;
   private padPxY = 0;
+  /** pixel ratio of the backing store and of every cached sprite */
+  private ratio = 0;
   private zooming = false;
   private dirtyRaf = 0;
   private hoverStopId: string | null = null;
@@ -136,6 +163,7 @@ export class StopsCanvasRenderer {
   private disposed = false;
 
   private readonly unsubHit: () => void;
+  private readonly unsubDpr: () => void;
   private readonly onAssetReady: () => void;
 
   constructor(map: L.Map) {
@@ -186,6 +214,7 @@ export class StopsCanvasRenderer {
     map.on("zoom", this.onZoom);
     map.on("zoomanim", this.onZoomAnim);
     map.on("zoomend", this.onZoomEnd);
+    this.unsubDpr = onPixelRatioChange(this.onViewChange);
 
     this.unsubHit = registerCanvasHitLayer(map, {
       priority: 10,
@@ -229,17 +258,24 @@ export class StopsCanvasRenderer {
     const padY = Math.round(size.y * pad);
     const cssW = size.x + padX * 2;
     const cssH = size.y + padY * 2;
-    const dpr = this.perf.canvasPixelRatio;
+    const r = getDevicePerf().canvasPixelRatio;
 
     this.padPxX = padX;
     this.padPxY = padY;
-    if (cssW !== this.cssW || cssH !== this.cssH) {
+    if (cssW !== this.cssW || cssH !== this.cssH || r !== this.ratio) {
+      if (r !== this.ratio) {
+        this.ratio = r;
+        this.sprites.clear();
+      }
       this.cssW = cssW;
       this.cssH = cssH;
-      this.canvas.width = Math.max(1, Math.round(cssW * dpr));
-      this.canvas.height = Math.max(1, Math.round(cssH * dpr));
-      this.canvas.style.width = `${cssW}px`;
-      this.canvas.style.height = `${cssH}px`;
+      const bw = Math.max(1, Math.round(cssW * r));
+      const bh = Math.max(1, Math.round(cssH * r));
+      this.canvas.width = bw;
+      this.canvas.height = bh;
+      // CSS size = backing / ratio, as MapLibre sizes its canvas: the compositor never resamples it
+      this.canvas.style.width = `${bw / r}px`;
+      this.canvas.style.height = `${bh / r}px`;
     }
     this.topLeft = this.map.containerPointToLayerPoint([0, 0]).subtract([padX, padY]).round();
     L.DomUtil.setPosition(this.canvas, this.topLeft);
@@ -303,35 +339,31 @@ export class StopsCanvasRenderer {
   private getSprite(s: Stop): StopSprite {
     const rail = !!s.rail;
     const isStation = rail || isBusStation(s.name, s);
-    const dirs = isStation ? [] : (s.dirs ?? []);
     const op = s.operator ?? "KB";
     const pole = op === "GZM" && !rail ? s.name.slice(gzmStopKey(s.name).length).trim() : "";
-    const key = rail
-      ? "rail"
-      : `${isStation ? "stn" : "stop"}|${op}|${s.agency ?? ""}|${dirs.length ? dirs.join(",") : "-"}|${pole}`;
+    const key = rail ? "rail" : `${isStation ? "stn" : "stop"}|${op}|${s.agency ?? ""}|${pole}`;
 
     const hit = this.sprites.get(key);
-    if (hit) {
-      this.sprites.delete(key);
-      this.sprites.set(key, hit);
-      return hit;
-    }
+    if (hit) return hit;
 
-    const dpr = this.perf.canvasPixelRatio;
+    const r = this.ratio;
+    const color = stopColor(op, s.agency);
     const hasPole = pole.length > 0;
     const w = 44;
     const topExtra = hasPole ? 14 : 0;
     const h = 44 + topExtra;
     const anchorX = w / 2;
     const anchorY = 22 + topExtra;
+    const box = spriteBox(w, h, anchorX, anchorY, r);
 
     const c = document.createElement("canvas");
-    c.width = Math.round(w * dpr);
-    c.height = Math.round(h * dpr);
+    c.width = box.W;
+    c.height = box.H;
     const g = c.getContext("2d");
 
     if (g) {
-      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      // the anchor lands on device pixel (ax, ay), so a whole-pixel blit puts the disc centre on a pixel
+      g.setTransform(r, 0, 0, r, box.ax - anchorX * r, box.ay - anchorY * r);
 
       if (rail) {
         const img = ensureRailStationImg();
@@ -353,32 +385,7 @@ export class StopsCanvasRenderer {
         }
         g.restore();
       } else {
-        const color = stopColor(op, s.agency);
-
-        // 1. Direction carets around the disc (regular stops only)
-        if (!isStation && dirs.length > 0) {
-          for (const deg of dirs) {
-            g.save();
-            g.translate(anchorX, anchorY);
-            g.rotate(deg * DEG2RAD);
-            // Position caret flush outside the 9 px disc (matches `.stop-dir-ptr` top: 1.5px in 34px box)
-            g.translate(-5, -15.5);
-            // viewBox="32 60 192 116" into 10x7 px
-            const sx = 10 / 192;
-            const sy = 7 / 116;
-            g.scale(sx, sy);
-            g.translate(-32, -60);
-            g.lineJoin = "round";
-            g.lineWidth = 44;
-            g.strokeStyle = "#ffffff";
-            g.stroke(caretPath!);
-            g.fillStyle = color;
-            g.fill(caretPath!);
-            g.restore();
-          }
-        }
-
-        // 2. Central disc or rounded-square station sign
+        // 1. Central disc or rounded-square station sign
         if (isStation) {
           g.save();
           g.shadowColor = "rgba(0, 0, 0, 0.4)";
@@ -440,7 +447,7 @@ export class StopsCanvasRenderer {
           g.restore();
         }
 
-        // 3. Optional zbiorkom pole number badge above marker
+        // 2. Optional zbiorkom pole number badge above marker
         if (hasPole) {
           const font = `700 10px ${FONT_STACK}`;
           let tw = pole.length * 6;
@@ -476,11 +483,14 @@ export class StopsCanvasRenderer {
       }
     }
 
-    const sprite: StopSprite = { canvas: c, w, h, anchorX, anchorY, hitR: rail ? 15 : isStation ? 13 : 11 };
-    if (this.sprites.size >= this.perf.spriteCacheLimit) {
-      const oldest = this.sprites.keys().next().value;
-      if (oldest !== undefined) this.sprites.delete(oldest);
-    }
+    const sprite: StopSprite = {
+      canvas: c,
+      ax: box.ax,
+      ay: box.ay,
+      hitR: rail ? 15 : isStation ? 13 : 11,
+      color,
+      carets: !isStation,
+    };
     this.sprites.set(key, sprite);
     return sprite;
   }
@@ -490,9 +500,10 @@ export class StopsCanvasRenderer {
   private draw(): void {
     const ctx = this.ctx;
     if (!ctx || this.disposed) return;
-    const dpr = this.perf.canvasPixelRatio;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, this.cssW, this.cssH);
+    const r = this.ratio;
+    // device pixels throughout: sprites are blitted 1:1 at whole pixels
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     this.drawnCount = 0;
 
     const zoom = this.map.getZoom();
@@ -524,23 +535,28 @@ export class StopsCanvasRenderer {
     for (let i = 0; i < inView.length; i++) {
       const s = inView[i];
       projectMercator(s.lat, s.lon, scale, originX, originY, pt);
-      const cx = Math.round(pt.x);
-      const cy = Math.round(pt.y);
+      const cx = pt.x;
+      const cy = pt.y;
       const sprite = this.getSprite(s);
       if (s.id === this.hoverStopId) {
         hovered = { stop: s, cx, cy, hitR: sprite.hitR, sprite };
         continue;
       }
       this.pushDrawn(s, cx, cy, sprite.hitR, sprite);
-      ctx.drawImage(sprite.canvas, cx - sprite.anchorX, cy - sprite.anchorY, sprite.w, sprite.h);
+      const ox = blitOrigin(cx, sprite.ax, r);
+      const oy = blitOrigin(cy, sprite.ay, r);
+      if (sprite.carets && s.dirs?.length) drawCarets(ctx, ox + sprite.ax, oy + sprite.ay, r, s.dirs, sprite.color);
+      ctx.drawImage(sprite.canvas, ox, oy);
     }
 
     if (hovered) {
-      this.pushDrawn(hovered.stop, hovered.cx, hovered.cy, hovered.hitR, hovered.sprite);
+      const { stop, sprite } = hovered;
+      this.pushDrawn(stop, hovered.cx, hovered.cy, hovered.hitR, sprite);
       ctx.save();
-      ctx.translate(hovered.cx, hovered.cy);
+      ctx.translate(blitOrigin(hovered.cx, 0, r), blitOrigin(hovered.cy, 0, r));
       ctx.scale(1.15, 1.15);
-      ctx.drawImage(hovered.sprite.canvas, -hovered.sprite.anchorX, -hovered.sprite.anchorY, hovered.sprite.w, hovered.sprite.h);
+      if (sprite.carets && stop.dirs?.length) drawCarets(ctx, 0, 0, r, stop.dirs, sprite.color);
+      ctx.drawImage(sprite.canvas, -sprite.ax, -sprite.ay);
       ctx.restore();
       this.syncHoverTooltip(hovered.stop);
     } else if (this.hoverStopId !== null) {
@@ -628,6 +644,7 @@ export class StopsCanvasRenderer {
     if (this.dirtyRaf) cancelAnimationFrame(this.dirtyRaf);
     this.closeHoverTooltip();
     this.unsubHit();
+    this.unsubDpr();
     railImgWaiters.delete(this.onAssetReady);
     this.map.off("move", this.onMove);
     this.map.off("moveend viewreset resize", this.onViewChange);

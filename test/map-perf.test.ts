@@ -1,6 +1,6 @@
 /**
  * Pure unit tests for the low-end map rendering optimizations:
- *  - device capability tier budgets (devicePerf.ts)
+ *  - device budgets, pixel ratios and the DPR watcher (devicePerf.ts)
  *  - pre-commit MapLibre vector style optimizer (styleOptimize.ts)
  *  - spatial hash grid for viewport stop culling (spatialGrid.ts)
  *  - zero-allocation EPSG:3857 Mercator projection (mercator.ts)
@@ -9,49 +9,161 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { detectDevicePerf } from "../lib/client/devicePerf";
+import { detectDevicePerf, isSoftwareWebGL, onPixelRatioChange } from "../lib/client/devicePerf";
 import { fleetMarkers, PILL_FORCE_ZOOM, PILL_MIN_ZOOM, shouldUseDots } from "../lib/client/fleetMarkers";
 import { mercatorScale, projectMercator } from "../lib/client/mercator";
 import { buildSpatialGrid } from "../lib/client/spatialGrid";
 import { optimizeVectorStyle, polishLabelExpr, type VectorStyleSpec } from "../lib/client/styleOptimize";
 
 describe("device performance profiling", () => {
-  it("classifies a low-RAM budget phone into the low tier with tight DPR, tile cache, and pruning", () => {
+  it("gives weak hardware hints (<= 2 GB, <= 2 cores, saveData) small budgets but full pixel ratios", () => {
     const p = detectDevicePerf({ cores: 4, memoryGb: 2, dpr: 3, coarsePointer: true });
-    assert.equal(p.tier, "low");
-    assert.equal(p.glPixelRatio, 1);
+    assert.equal(p.glPixelRatio, 2);
+    assert.equal(p.canvasPixelRatio, 3);
     assert.equal(p.maxTileCacheSize, 48);
     assert.equal(p.glUpdateIntervalMs, 32);
     assert.equal(p.pruneDetailLayers, true);
     assert.equal(p.glPowerPreference, "low-power");
     assert.equal(p.minFleetFrameMs, 66);
     assert.equal(p.rasterUpdateWhenIdle, true);
-  });
+    assert.equal(p.spriteCacheBytes, 8 * 1024 * 1024);
+    assert.equal(p.canvasPad, 0.15);
 
-  it("caps DPR and prunes detail layers on a 4-core 4 GB Android phone or saveData mode", () => {
-    const phone = detectDevicePerf({ cores: 4, memoryGb: 4, dpr: 2.75, coarsePointer: true });
-    assert.equal(phone.tier, "low");
-    assert.equal(phone.glPixelRatio, 1.5);
-    assert.equal(phone.maxTileCacheSize, 64);
+    const twoCores = detectDevicePerf({ cores: 2, dpr: 1 });
+    assert.equal(twoCores.pruneDetailLayers, true);
+    assert.equal(twoCores.glWorkerCount, 1);
 
     const saved = detectDevicePerf({ cores: 8, memoryGb: 8, dpr: 2, saveData: true });
-    assert.equal(saved.tier, "low");
-    assert.equal(saved.glPixelRatio, 1);
+    assert.equal(saved.glPixelRatio, 2);
+    assert.equal(saved.canvasPixelRatio, 2);
+    assert.equal(saved.pruneDetailLayers, true);
+    assert.equal(saved.glWorkerCount, 1);
   });
 
-  it("assigns modern high-spec phones to mid tier and multi-core desktops to high tier", () => {
-    const phone = detectDevicePerf({ cores: 8, memoryGb: 8, dpr: 3, coarsePointer: true });
-    assert.equal(phone.tier, "mid");
-    assert.equal(phone.glPixelRatio, 1.75);
+  it("keeps a 4-core 4 GB Android phone at full quality with a touch-sized tile cache", () => {
+    const phone = detectDevicePerf({ cores: 4, memoryGb: 4, dpr: 2.75, coarsePointer: true });
+    assert.equal(phone.glPixelRatio, 2);
+    assert.equal(phone.canvasPixelRatio, 2.75);
     assert.equal(phone.maxTileCacheSize, 128);
+    assert.equal(phone.pruneDetailLayers, false);
+    assert.equal(phone.glPowerPreference, "default");
+  });
+
+  it("gives an iPhone (WebKit reports 4 cores, no deviceMemory) GL 2 and canvas 3, not the weak budgets", () => {
+    const iphone = detectDevicePerf({ cores: 4, dpr: 3, coarsePointer: true });
+    assert.equal(iphone.glPixelRatio, 2);
+    assert.equal(iphone.canvasPixelRatio, 3);
+    assert.equal(iphone.pruneDetailLayers, false);
+    assert.equal(iphone.glPowerPreference, "default");
+    assert.equal(iphone.glUpdateIntervalMs, 16);
+    assert.equal(iphone.minFleetFrameMs, 33);
+    assert.equal(iphone.spriteCacheBytes, 16 * 1024 * 1024);
+    assert.equal(iphone.maxTileCacheSize, 128);
+    assert.equal(iphone.glWorkerCount, 1);
+  });
+
+  it("never lowers a pixel ratio because of a coarse pointer alone", () => {
+    for (const dpr of [1, 1.25, 1.5, 2, 2.625, 3, 4]) {
+      for (const hints of [{}, { cores: 4 }, { cores: 8, memoryGb: 8 }, { cores: 2 }]) {
+        const fine = detectDevicePerf({ ...hints, dpr, coarsePointer: false });
+        const coarse = detectDevicePerf({ ...hints, dpr, coarsePointer: true });
+        assert.equal(coarse.glPixelRatio, fine.glPixelRatio, `GL at dpr ${dpr} ${JSON.stringify(hints)}`);
+        assert.equal(coarse.canvasPixelRatio, fine.canvasPixelRatio, `canvas at dpr ${dpr} ${JSON.stringify(hints)}`);
+        assert.equal(coarse.glPixelRatio, Math.min(dpr, 2));
+        assert.equal(coarse.canvasPixelRatio, Math.min(dpr, 3));
+      }
+    }
+  });
+
+  it("assigns modern phones the touch tile cache and multi-core desktops two workers", () => {
+    const phone = detectDevicePerf({ cores: 8, memoryGb: 8, dpr: 3, coarsePointer: true });
+    assert.equal(phone.glPixelRatio, 2);
+    assert.equal(phone.maxTileCacheSize, 128);
+    assert.equal(phone.glWorkerCount, 1);
     assert.equal(phone.pruneDetailLayers, false);
 
     const desktop = detectDevicePerf({ cores: 8, memoryGb: 16, dpr: 2, coarsePointer: false });
-    assert.equal(desktop.tier, "high");
     assert.equal(desktop.glPixelRatio, 2);
     assert.equal(desktop.maxTileCacheSize, 512);
     assert.equal(desktop.glWorkerCount, 2);
     assert.equal(desktop.pruneDetailLayers, false);
+    assert.equal(desktop.canvasPad, 0.2);
+  });
+
+  it("falls back to ratio 1 for a missing or invalid devicePixelRatio", () => {
+    assert.equal(detectDevicePerf({}).glPixelRatio, 1);
+    assert.equal(detectDevicePerf({ dpr: Number.NaN }).canvasPixelRatio, 1);
+    assert.equal(detectDevicePerf({ dpr: 0 }).canvasPixelRatio, 1);
+  });
+});
+
+describe("onPixelRatioChange", () => {
+  it("keeps exactly one resolution listener, re-armed at the new ratio, removed on unsubscribe", () => {
+    type Listener = () => void;
+    const queries: { media: string; listeners: Set<Listener> }[] = [];
+    const fakeWindow = {
+      devicePixelRatio: 2,
+      matchMedia(media: string) {
+        const q = { media, listeners: new Set<Listener>() };
+        queries.push(q);
+        return {
+          addEventListener: (_: string, fn: Listener, opts?: { once?: boolean }) => {
+            assert.equal(opts?.once, true);
+            q.listeners.add(fn);
+          },
+          removeEventListener: (_: string, fn: Listener) => q.listeners.delete(fn),
+        };
+      },
+    };
+    const g = globalThis as { window?: unknown };
+    const prev = g.window;
+    g.window = fakeWindow;
+    try {
+      let calls = 0;
+      const off = onPixelRatioChange(() => calls++);
+      assert.equal(queries.length, 1);
+      assert.equal(queries[0].media, "(resolution: 2dppx)");
+
+      fakeWindow.devicePixelRatio = 1.5;
+      const [fire] = queries[0].listeners;
+      queries[0].listeners.delete(fire); // a once-listener is gone after it fires
+      fire();
+      assert.equal(calls, 1);
+      assert.equal(queries.length, 2);
+      assert.equal(queries[1].media, "(resolution: 1.5dppx)");
+      assert.equal(queries.reduce((n, q) => n + q.listeners.size, 0), 1);
+
+      off();
+      assert.equal(queries.reduce((n, q) => n + q.listeners.size, 0), 0);
+    } finally {
+      g.window = prev;
+    }
+  });
+});
+
+describe("isSoftwareWebGL", () => {
+  const fakeGl = (renderer: string, useDebug = true) =>
+    ({
+      RENDERER: 0x1f01,
+      getExtension: (name: string) =>
+        useDebug && name === "WEBGL_debug_renderer_info" ? { UNMASKED_RENDERER_WEBGL: 0x9246 } : null,
+      getParameter: (param: number) => (param === 0x9246 || param === 0x1f01 ? renderer : null),
+    }) as unknown as WebGLRenderingContext;
+
+  it("returns false for null context", () => {
+    assert.equal(isSoftwareWebGL(null), false);
+  });
+
+  it("detects SwiftShader, llvmpipe, and Microsoft Basic Render Driver", () => {
+    assert.equal(isSoftwareWebGL(fakeGl("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))")), true);
+    assert.equal(isSoftwareWebGL(fakeGl("llvmpipe (LLVM 15.0.7, 256 bits)")), true);
+    assert.equal(isSoftwareWebGL(fakeGl("Microsoft Basic Render Driver", false)), true);
+  });
+
+  it("returns false for hardware GPUs", () => {
+    assert.equal(isSoftwareWebGL(fakeGl("Apple GPU")), false);
+    assert.equal(isSoftwareWebGL(fakeGl("ANGLE (NVIDIA, NVIDIA GeForce RTX 4070)")), false);
+    assert.equal(isSoftwareWebGL(fakeGl("Adreno (TM) 740")), false);
   });
 });
 

@@ -1,10 +1,10 @@
 /**
- * Adaptive device-tier budgets for map tiles, WebGL, and canvas marker rendering.
- * Pure `detectDevicePerf(env)` takes explicit hardware hints so node:test can pin every tier;
- * `getDevicePerf()` caches the browser's profile once per page load.
+ * Device budgets for map tiles, WebGL, and canvas marker rendering.
+ * Pure `detectDevicePerf(env)` takes explicit hardware hints so node:test can pin every value;
+ * `getDevicePerf()` caches the browser's hints once per page load and reads the pixel ratio live.
+ * Only weak hardware hints (Save-Data, <= 2 GB, <= 2 cores) trade quality for cost; a coarse
+ * pointer sizes memory budgets but never lowers a pixel ratio.
  */
-
-export type PerfTier = "low" | "mid" | "high";
 
 export interface DeviceEnv {
   /** navigator.hardwareConcurrency (logical CPU cores); undefined when unavailable */
@@ -17,32 +17,29 @@ export interface DeviceEnv {
   coarsePointer?: boolean;
   /** navigator.connection?.saveData */
   saveData?: boolean;
-  /** navigator.connection?.effectiveType ("slow-2g" | "2g" | "3g" | "4g") */
-  effectiveType?: string;
 }
 
 export interface DevicePerfProfile {
-  tier: PerfTier;
-  /** WebGL basemap pixelRatio (caps GPU fill rate on high-DPR phones and weak GPUs) */
+  /** WebGL basemap pixelRatio: min(dpr, 2) on every device (a software renderer gets 1 in VectorBaseLayer) */
   glPixelRatio: number;
-  /** 2D canvas pixelRatio for vehicle & stop layers */
+  /** 2D canvas pixelRatio for vehicle & stop layers and their sprites */
   canvasPixelRatio: number;
   /** MapLibre maxTileCacheSize (keeps GPU/RAM bounded on low-memory devices) */
   maxTileCacheSize: number;
   /** maplibre-gl-leaflet updateInterval during drags (ms) */
   glUpdateIntervalMs: number;
-  /** MapLibre Web Worker count (1 on low/mid to save ~20 MB RAM/worker; 2 on desktop high) */
+  /** MapLibre Web Worker count (2 only on a desktop with >= 6 cores: ~20 MB RAM per worker) */
   glWorkerCount: number;
   /** WebGL powerPreference hint */
   glPowerPreference: "low-power" | "default";
   /** Strip heavy decorative basemap layers (minor POIs, footpath labels, park outlines) */
   pruneDetailLayers: boolean;
-  /** Minimum interval (ms) between fleet animation frames (~15 Hz low, ~30 Hz mid/high) */
+  /** Minimum interval (ms) between fleet animation frames (~15 Hz weak, ~30 Hz otherwise) */
   minFleetFrameMs: number;
   /** Above this many vehicles in view below zoom 14.5, render dots instead of overlapping pills */
   maxPillsInView: number;
-  /** LRU cap for cached offscreen pill & stop sprites */
-  spriteCacheLimit: number;
+  /** LRU budget in bytes (width * height * 4) for each renderer's offscreen pill & stop sprites */
+  spriteCacheBytes: number;
   /** Raster fallback: defer tile loads until pan ends on low-end devices */
   rasterUpdateWhenIdle: boolean;
   /** Raster fallback: tiles kept beyond viewport edge */
@@ -51,103 +48,112 @@ export interface DevicePerfProfile {
   canvasPad: number;
 }
 
+const MB = 1024 * 1024;
+
 export function detectDevicePerf(env: DeviceEnv): DevicePerfProfile {
-  const dpr = Math.max(1, Number.isFinite(env.dpr) ? (env.dpr as number) : 1);
+  // a browser zoomed out reports dpr < 1: render at it rather than oversample
+  const dpr = env.dpr !== undefined && Number.isFinite(env.dpr) && env.dpr > 0 ? env.dpr : 1;
   const cores = env.cores;
   const mem = env.memoryGb;
   const coarse = env.coarsePointer === true;
-  const saveData = env.saveData === true;
-  const slowNet = env.effectiveType === "slow-2g" || env.effectiveType === "2g" || env.effectiveType === "3g";
+  const glPixelRatio = Math.min(dpr, 2);
+  const canvasPixelRatio = Math.min(dpr, 3);
 
-  const veryLow =
-    saveData ||
-    (mem !== undefined && mem <= 2) ||
-    (cores !== undefined && cores <= 2);
+  const weak = env.saveData === true || (mem !== undefined && mem <= 2) || (cores !== undefined && cores <= 2);
 
-  const isLow =
-    veryLow ||
-    slowNet ||
-    (mem !== undefined && mem <= 4 && (coarse || (cores !== undefined && cores <= 4))) ||
-    (cores !== undefined && cores <= 4 && coarse);
-
-  const tier: PerfTier = isLow ? "low" : coarse || (cores !== undefined && cores <= 4) || (mem !== undefined && mem <= 4) ? "mid" : "high";
-
-  if (tier === "low") {
+  if (weak) {
     return {
-      tier,
-      glPixelRatio: Math.min(dpr, veryLow ? 1 : 1.5),
-      canvasPixelRatio: Math.min(dpr, veryLow ? 1.25 : 1.5),
-      maxTileCacheSize: veryLow ? 48 : 64,
+      glPixelRatio,
+      canvasPixelRatio,
+      maxTileCacheSize: 48,
       glUpdateIntervalMs: 32,
       glWorkerCount: 1,
       glPowerPreference: "low-power",
       pruneDetailLayers: true,
       minFleetFrameMs: 66,
       maxPillsInView: 120,
-      spriteCacheLimit: 128,
+      spriteCacheBytes: 8 * MB,
       rasterUpdateWhenIdle: true,
       rasterKeepBuffer: 1,
       canvasPad: 0.15,
     };
   }
 
-  if (tier === "mid") {
-    return {
-      tier,
-      glPixelRatio: Math.min(dpr, 1.75),
-      canvasPixelRatio: Math.min(dpr, 2),
-      maxTileCacheSize: 128,
-      glUpdateIntervalMs: 16,
-      glWorkerCount: 1,
-      glPowerPreference: "default",
-      pruneDetailLayers: false,
-      minFleetFrameMs: 33,
-      maxPillsInView: 180,
-      spriteCacheLimit: 256,
-      rasterUpdateWhenIdle: false,
-      rasterKeepBuffer: 2,
-      canvasPad: 0.18,
-    };
-  }
-
   return {
-    tier,
-    glPixelRatio: Math.min(dpr, 2),
-    canvasPixelRatio: Math.min(dpr, 2),
-    maxTileCacheSize: 512,
+    glPixelRatio,
+    canvasPixelRatio,
+    maxTileCacheSize: coarse ? 128 : 512,
     glUpdateIntervalMs: 16,
-    glWorkerCount: cores !== undefined && cores >= 6 ? 2 : 1,
+    glWorkerCount: !coarse && cores !== undefined && cores >= 6 ? 2 : 1,
     glPowerPreference: "default",
     pruneDetailLayers: false,
     minFleetFrameMs: 33,
     maxPillsInView: 280,
-    spriteCacheLimit: 512,
+    spriteCacheBytes: 16 * MB,
     rasterUpdateWhenIdle: false,
     rasterKeepBuffer: 2,
     canvasPad: 0.2,
   };
 }
 
+let hints: DeviceEnv | null = null;
 let cached: DevicePerfProfile | null = null;
+let cachedDpr = Number.NaN;
 
-/** Browser profile, resolved once and reused across basemap, canvas layers, and animator. */
+/** Browser profile. Re-read the pixel ratios after `onPixelRatioChange`: they follow the live devicePixelRatio. */
 export function getDevicePerf(): DevicePerfProfile {
-  if (cached) return cached;
   if (typeof window === "undefined" || typeof navigator === "undefined") {
-    cached = detectDevicePerf({});
+    cached ??= detectDevicePerf({});
     return cached;
   }
-  const nav = navigator as Navigator & {
-    deviceMemory?: number;
-    connection?: { saveData?: boolean; effectiveType?: string };
-  };
-  cached = detectDevicePerf({
-    cores: typeof nav.hardwareConcurrency === "number" ? nav.hardwareConcurrency : undefined,
-    memoryGb: typeof nav.deviceMemory === "number" ? nav.deviceMemory : undefined,
-    dpr: window.devicePixelRatio,
-    coarsePointer: typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches,
-    saveData: nav.connection?.saveData,
-    effectiveType: nav.connection?.effectiveType,
-  });
+  if (!hints) {
+    const nav = navigator as Navigator & {
+      deviceMemory?: number;
+      connection?: { saveData?: boolean };
+    };
+    hints = {
+      cores: typeof nav.hardwareConcurrency === "number" ? nav.hardwareConcurrency : undefined,
+      memoryGb: typeof nav.deviceMemory === "number" ? nav.deviceMemory : undefined,
+      coarsePointer: typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches,
+      saveData: nav.connection?.saveData,
+    };
+  }
+  const dpr = window.devicePixelRatio;
+  if (!cached || dpr !== cachedDpr) {
+    cached = detectDevicePerf({ ...hints, dpr });
+    cachedDpr = dpr;
+  }
   return cached;
+}
+
+/**
+ * Calls `fn` after every devicePixelRatio change (another monitor, browser zoom, leaving device
+ * emulation). One `(resolution)` query listener at a time, re-armed at the new ratio after each
+ * change; the returned function removes it.
+ */
+export function onPixelRatioChange(fn: () => void): () => void {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
+  let mq: MediaQueryList;
+  const onChange = (): void => {
+    arm();
+    fn();
+  };
+  const arm = (): void => {
+    mq = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+    mq.addEventListener("change", onChange, { once: true });
+  };
+  arm();
+  return () => mq.removeEventListener("change", onChange);
+}
+
+/** Detect whether the given WebGL context uses a slow software rasterizer. */
+export function isSoftwareWebGL(gl: WebGLRenderingContext | WebGL2RenderingContext | null): boolean {
+  if (!gl) return false;
+  try {
+    const ext = gl.getExtension("WEBGL_debug_renderer_info");
+    const renderer = String(ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER) ?? "");
+    return /swiftshader|llvmpipe|softpipe|mesa offscreen|microsoft basic render/i.test(renderer);
+  } catch {
+    return false;
+  }
 }
