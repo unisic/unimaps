@@ -7,7 +7,7 @@
  *  - Controls, popups, tooltips, and DOM markers in higher panes (`tripVehicle`, journey pins/callouts)
  *    are never intercepted;
  *  - Drags and pinch-zooms never fire accidental taps;
- *  - Only a mouse hovers: touch and pen pointer moves do no hover work.
+ *  - Mouse and pen hover; touch pointer moves do no hover work.
  */
 import type L from "leaflet";
 
@@ -18,7 +18,7 @@ export interface CanvasHitLayer {
   hitTest(cx: number, cy: number, touch: boolean): boolean;
   /** Handle a confirmed tap/click at `(cx, cy)`. Return true if handled. */
   onClick(cx: number, cy: number, touch: boolean): boolean;
-  /** Mouse-only hover update. Return true if this layer claims hover at `(cx, cy)` (pass NaN to clear). */
+  /** Mouse or pen hover update. Return true if this layer claims hover at `(cx, cy)` (pass NaN to clear). */
   onHover?(cx: number, cy: number): boolean;
 }
 
@@ -152,7 +152,7 @@ function getOrCreate(map: L.Map): MapCoordinator {
 
   // per event, not per device: a 2-in-1 or a page loaded under touch emulation also has a mouse
   const onHoverMove = (e: PointerEvent) => {
-    if (e.pointerType !== "mouse" || activePointerIds.size > 0 || shouldIgnoreTarget(e.target)) {
+    if (e.pointerType === "touch" || activePointerIds.size > 0 || shouldIgnoreTarget(e.target)) {
       if (hoverClaimed) clearHover();
       return;
     }
