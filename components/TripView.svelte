@@ -780,7 +780,7 @@
                 menuAt = null;
                 onOpenVehicleCard(side);
               }}
-              class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5"
+              class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5 active:bg-tint/8"
             >
               <Icon icon={CardsIcon} class="text-[17px] text-text-mute" />
               <span class="min-w-0 flex-1">
@@ -802,7 +802,7 @@
                 menuAt = null;
                 onOpenAlerts(alertsCtx);
               }}
-              class="tap-row flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text hover:bg-tint/5"
+              class="tap-row flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text hover:bg-tint/5 active:bg-tint/8"
             >
               <Icon icon={WarningCircleIcon} class="text-[17px] {ownAlerts.length ? 'text-late' : 'text-text-mute'}" />
               <span class="min-w-0 flex-1">Utrudnienia</span>
