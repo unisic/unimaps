@@ -17,8 +17,11 @@
     lead?: Snippet<[T]>;
   } = $props();
   const at = $derived(options.findIndex((o) => o.id === value));
+  /** a switch made from the keyboard moves the thumb without a slide; a pointer press brings the slide back */
+  let instant = $state(false);
 
   function onKeyDown(e: KeyboardEvent, idx: number) {
+    instant = true;
     let next = -1;
     if (e.key === "ArrowRight" || e.key === "ArrowDown") next = (idx + 1) % options.length;
     else if (e.key === "ArrowLeft" || e.key === "ArrowUp") next = (idx - 1 + options.length) % options.length;
@@ -37,10 +40,11 @@
 <div class="relative flex rounded-full bg-tint/5 p-1" role="radiogroup" aria-label={label}>
   {#if at >= 0}
     <span
-      class="absolute inset-y-1 left-1 rounded-full bg-surface-3 shadow-sm transition-transform duration-300"
+      class="absolute inset-y-1 left-1 rounded-full bg-surface-3 shadow-sm transition-transform ease-spring {instant
+        ? 'duration-0'
+        : 'duration-200'}"
       style:width="calc((100% - 8px) / {options.length})"
       style:transform="translateX({at * 100}%)"
-      style:transition-timing-function="var(--ease-spring)"
       aria-hidden="true"
     ></span>
   {/if}
@@ -52,6 +56,7 @@
       tabindex={on || (at < 0 && idx === 0) ? 0 : -1}
       aria-checked={on}
       title={o.title}
+      onpointerdown={() => (instant = false)}
       onclick={() => onChange(o.id)}
       onkeydown={(e) => onKeyDown(e, idx)}
       class="tap relative inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-1.5 text-[12.5px] after:absolute after:inset-x-0 after:-inset-y-1 {on

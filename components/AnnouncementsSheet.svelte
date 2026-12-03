@@ -85,7 +85,7 @@
     </header>
   {/snippet}
   <div
-    class="kb-scroll h-full overflow-y-auto px-4 animate-fade"
+    class="kb-scroll h-full overflow-y-auto px-4"
     style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)"
   >
     {#if showPush}

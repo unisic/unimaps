@@ -1,6 +1,10 @@
 <script lang="ts">
+  import { quintOut } from "svelte/easing";
+  import { fly } from "svelte/transition";
+
   import Icon from "@/components/Icon.svelte";
   import { XIcon } from "@/components/icon-paths";
+  import { prefersReducedMotion } from "@/lib/client/motion";
 
   /** Small floating notification under the TopBar. Presentational only: the
    *  owner decides persistence (PwaRegister: sticky; MapApp: 6 s auto-clear). */
@@ -25,8 +29,10 @@
   const syncPause = () => onPause?.(hovered || focusedWithin);
 </script>
 
-<!-- on a phone it keeps clear of MapApp's floating buttons at the same height (right-3, 44 px wide): 12 + 44 + 12 + 12 = 80 -->
+<!-- on a phone it keeps clear of MapApp's floating buttons at the same height (right-3, 44 px wide): 12 + 44 + 12 + 12 = 80.
+     The exit is global: the owner's {#if} unmounts it, not a block inside -->
 <div
+  out:fly|global={{ y: prefersReducedMotion() ? 0 : -6, duration: 150, easing: quintOut }}
   role="status"
   aria-live="polite"
   onpointerenter={() => {
