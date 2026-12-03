@@ -13,6 +13,12 @@ export const PILL_MIN_ZOOM = 13;
 /** from this zoom up, pills are always shown regardless of count (vehicles are physically spread out) */
 export const PILL_FORCE_ZOOM = 14.5;
 
+/** Shared dot-vs-pill boundary decision used by both fleetMarkers() and VehicleCanvasRenderer. */
+export function shouldUseDots(zoom: number, visibleCount: number, maxPills = Infinity): boolean {
+  if (zoom < PILL_MIN_ZOOM) return true;
+  return zoom < PILL_FORCE_ZOOM && visibleCount > maxPills;
+}
+
 export function fleetMarkers<T extends { lat: number; lon: number }>(
   shown: T[],
   zoom: number,
@@ -22,6 +28,6 @@ export function fleetMarkers<T extends { lat: number; lon: number }>(
 ): { dots: boolean; list: T[] } {
   if (zoom < PILL_MIN_ZOOM) return { dots: true, list: shown };
   const inBox = shown.filter((v) => v.lat >= box.s && v.lat <= box.n && v.lon >= box.w && v.lon <= box.e);
-  if (zoom < PILL_FORCE_ZOOM && inBox.length > maxPills) return { dots: true, list: inBox };
+  if (shouldUseDots(zoom, inBox.length, maxPills)) return { dots: true, list: inBox };
   return { dots: false, list: inBox };
 }

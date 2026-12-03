@@ -132,7 +132,6 @@
     // the caller's handler reads its own state: tracked here, it would re-create the layer
     untrack(() => report?.("loading"));
     const gl = layer.getMaplibreMap(); // _glMap exists synchronously after addTo
-    const canvas = gl.getCanvas();
     let settled = false;
     let contextLostTimer = 0;
 
@@ -189,10 +188,10 @@
     gl.on("styleimagemissing", onImageMissing);
     gl.on("error", onErr);
 
-    // Low-RAM mobile GPUs can evict the WebGL context in background: ask to restore cleanly,
-    // and fall back to raster tiles if it does not come back — never reload and wipe app state.
-    const onContextLost = (e: Event) => {
-      e.preventDefault();
+    // Low-RAM mobile GPUs can evict the WebGL context in background: clear the fallback timer only
+    // when MapLibre itself confirms painter recovery via its map-level webglcontextrestored event.
+    const onContextLost = (e: { originalEvent?: Event }) => {
+      e.originalEvent?.preventDefault();
       window.clearTimeout(contextLostTimer);
       contextLostTimer = window.setTimeout(() => {
         report?.("failed");
@@ -202,8 +201,8 @@
       window.clearTimeout(contextLostTimer);
       gl.triggerRepaint();
     };
-    canvas.addEventListener("webglcontextlost", onContextLost);
-    canvas.addEventListener("webglcontextrestored", onContextRestored);
+    gl.on("webglcontextlost", onContextLost);
+    gl.on("webglcontextrestored", onContextRestored);
 
     /* re-measure once layout settles (dvh on mobile): a canvas created from a
        stale container size renders a mis-sized patch until something resizes */
@@ -216,8 +215,8 @@
       cancelAnimationFrame(raf);
       window.clearTimeout(timer);
       window.clearTimeout(contextLostTimer);
-      canvas.removeEventListener("webglcontextlost", onContextLost);
-      canvas.removeEventListener("webglcontextrestored", onContextRestored);
+      gl.off("webglcontextlost", onContextLost);
+      gl.off("webglcontextrestored", onContextRestored);
       gl.off("styleimagemissing", onImageMissing);
       gl.off("idle", onIdle);
       gl.off("render", onRender);
