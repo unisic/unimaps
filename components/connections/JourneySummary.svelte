@@ -11,13 +11,14 @@
 
   /** One journey at a glance; spans only, so it fits inside a button: the clock times and the wait to leave, the
    *  journey as a strip (rides in their line colours, walks, waits; widths by minutes), the totals. The result card and
-   *  JourneyView's header share it. */
+   *  JourneyView's header share it; JourneyView drops the strip where its leg tabs carry the same lines and minutes. */
   let {
     it,
     delays,
     now,
     live,
     dayLabel,
+    strip = true,
   }: {
     it: ConnectionItinerary;
     /** each leg's live delay (s, null = none) */
@@ -27,6 +28,7 @@
     /** the journey runs today, so a countdown means something */
     live: boolean;
     dayLabel?: string;
+    strip?: boolean;
   } = $props();
 
   const legs = $derived(it.legs);
@@ -67,26 +69,28 @@
   </span>
 
   <!-- the strip draws in left to right, the way the journey goes (.journey-strip) -->
-  <span class="journey-strip mt-2.5 flex h-[22px] gap-[3px] overflow-hidden rounded-md">
-    {#each segments as s, i (i)}
-      {#if s.kind === "ride"}
-        <span
-          class="flex min-w-[34px] items-center justify-center overflow-hidden rounded-md px-1 text-[12px] font-semibold tabular-nums text-white"
-          style:flex-grow={s.mins}
-          style:background={operatorColor(s.leg.operator, s.leg.line, legCity(s.leg), s.leg.agency)}
-          title="Linia {s.leg.line}, {s.mins} min">{s.leg.line}</span
-        >
-      {:else if s.kind === "walk"}
-        <span
-          class="flex min-w-[20px] items-center justify-center rounded-md bg-tint/8 text-[12px] text-text-mute"
-          style:flex-grow={s.mins}
-          title="Pieszo {s.mins} min"><Icon icon={PersonSimpleWalkIcon} /></span
-        >
-      {:else}
-        <span class="min-w-1 rounded-md bg-tint/4" style:flex-grow={s.mins} title="Czekasz {s.mins} min"></span>
-      {/if}
-    {/each}
-  </span>
+  {#if strip}
+    <span class="journey-strip mt-2.5 flex h-[22px] gap-[3px] overflow-hidden rounded-md">
+      {#each segments as s, i (i)}
+        {#if s.kind === "ride"}
+          <span
+            class="flex min-w-[34px] items-center justify-center overflow-hidden rounded-md px-1 text-[12px] font-semibold tabular-nums text-white"
+            style:flex-grow={s.mins}
+            style:background={operatorColor(s.leg.operator, s.leg.line, legCity(s.leg), s.leg.agency)}
+            title="Linia {s.leg.line}, {s.mins} min">{s.leg.line}</span
+          >
+        {:else if s.kind === "walk"}
+          <span
+            class="flex min-w-[20px] items-center justify-center rounded-md bg-tint/8 text-[12px] text-text-mute"
+            style:flex-grow={s.mins}
+            title="Pieszo {s.mins} min"><Icon icon={PersonSimpleWalkIcon} /></span
+          >
+        {:else}
+          <span class="min-w-1 rounded-md bg-tint/4" style:flex-grow={s.mins} title="Czekasz {s.mins} min"></span>
+        {/if}
+      {/each}
+    </span>
+  {/if}
 
   <span class="mt-2 flex items-center gap-1.5 text-[12px] tabular-nums text-text-mute">
     <span class="font-medium text-text">{it.totalDurationMins} min</span>

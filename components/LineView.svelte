@@ -172,7 +172,7 @@
       <div class="flex items-center gap-3">
         <LineBadge line={line.name} operator={line.operator} {city} agency={line.agency} big />
         <div class="min-w-0 flex-1">
-          <h2 class="flex min-w-0 items-center gap-1 text-[17px] font-semibold leading-tight tracking-tight text-text">
+          <h2 class="flex min-w-0 items-center gap-1 text-[16px] font-semibold leading-tight tracking-tight text-text">
             {#if dir}<Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" /><span class="sr-only">kierunek</span>{/if}
             <span class="truncate">{dir ? displayStopName(dir.headsign) : `Linia ${line.name}`}</span>
           </h2>
@@ -289,7 +289,7 @@
                   <button
                     type="button"
                     onclick={() => onSelectStop(stop)}
-                    class="tap mt-2 inline-flex items-center gap-1 text-[12.5px] font-medium text-primary"
+                    class="tap inline-flex min-h-10 items-center gap-1 text-[12.5px] font-medium text-primary"
                   >
                     Odjazdy wszystkich linii
                     <Icon icon={CaretRightIcon} />

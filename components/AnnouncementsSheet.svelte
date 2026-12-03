@@ -3,7 +3,7 @@
 
   import BottomSheet from "@/components/BottomSheet.svelte";
   import Icon from "@/components/Icon.svelte";
-  import { MegaphoneSimpleIcon, WarningCircleIcon, XIcon } from "@/components/icon-paths";
+  import { WarningCircleIcon, XIcon } from "@/components/icon-paths";
   import EmptyState from "@/components/ui/EmptyState.svelte";
   import ErrorState from "@/components/ui/ErrorState.svelte";
   import IconButton from "@/components/ui/IconButton.svelte";
@@ -71,12 +71,9 @@
 <BottomSheet {desktop} {onClose} ariaLabel="Utrudnienia w ruchu">
   {#snippet header()}
     <header class="px-4 pb-3 pt-2 md:pt-4">
-      <div class="flex items-center gap-3">
-        <span class="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-tint/6 text-[18px] text-text-mute">
-          <Icon icon={MegaphoneSimpleIcon} />
-        </span>
+      <div class="flex items-center gap-2">
         <div class="min-w-0 flex-1">
-          <h2 class="truncate text-[17px] font-semibold leading-tight tracking-tight text-text">Utrudnienia</h2>
+          <h2 class="truncate text-[16px] font-semibold leading-tight tracking-tight text-text">Utrudnienia</h2>
           <p class="mt-0.5 text-[12px] text-text-faint">
             {CITY[network].news ?? CITY[network].name}
           </p>
@@ -118,9 +115,9 @@
       {#if !alerts.length}<EmptyState text="Brak komunikatów o utrudnieniach." />{/if}
     {:else if status === "ready"}
       {#if alerts.length}<h3 class="mb-2 text-[12px] font-medium text-text-faint">Komunikaty przewoźnika</h3>{/if}
-      <ul class="stagger space-y-2">
+      <ul class="stagger divide-y divide-hairline">
         {#each items as a (`${a.id}-${a.rev}`)}
-          <li class="rounded-xl bg-tint/4 px-4 py-3.5">
+          <li class="py-3">
             <!-- upstream marks headlines with markdown **bold**; the odd split parts are the bold runs -->
             <p class="max-w-[65ch] whitespace-pre-line text-[13.5px] leading-relaxed text-text">{#each a.content_markdown.split(/\*\*([\s\S]+?)\*\*/) as part, i (i)}{#if i % 2}<strong class="font-semibold">{part}</strong>{:else}{part}{/if}{/each}</p>
             {#if a.url}
@@ -128,7 +125,7 @@
                 href={a.url}
                 target="_blank"
                 rel="noopener"
-                class="mt-2 inline-block text-[13px] font-medium text-primary hover:underline"
+                class="inline-flex min-h-10 items-center text-[13px] font-medium text-primary hover:underline"
               >
                 Pełna treść
               </a>
