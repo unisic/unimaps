@@ -298,18 +298,18 @@ export async function setFleetWatch(side: string, on: boolean, city: City = "bb"
   const key = fleetKey(side, city);
   try {
     const sub = await pushSubscription(on);
-    const ok =
-      !!sub &&
-      (
-        await fetch("/api/push/fleet", {
+    const res = sub
+      ? await fetch("/api/push/fleet", {
           method: on ? "POST" : "DELETE",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ subscription: sub.toJSON(), side, ...(key === side ? {} : { city }) }),
           signal: AbortSignal.timeout(10_000),
         })
-      ).ok;
-    // an unsubscribe the server refused (429, 5xx) keeps the watch: the server still pushes
-    if (ok || (!on && !sub)) writeFleetWatch(key, on && ok);
+      : null;
+    const ok = !!res?.ok;
+    // an unsubscribe the server refused (429, 5xx) keeps the watch: the server still pushes;
+    // 400 (a side it no longer takes) and 404 (push off) mean it holds none
+    if (ok || (!on && (!res || res.status === 400 || res.status === 404))) writeFleetWatch(key, on && ok);
     return ok;
   } catch {
     return false;
