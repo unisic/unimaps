@@ -175,6 +175,23 @@ describe("PWA Specification and Assets Verification", () => {
       assert.equal(await (await sw.dispatch("/other", "navigate"))!.text(), "map");
     });
 
+    it("a navigation the network does not answer in time gets the cached page, online answers clear their timer", async () => {
+      const sw = loadSw({ "/": "map", "/brygady": "brygady" });
+      assert.equal(await (await sw.dispatch("/brygady", "navigate"))!.text(), "brygady");
+      await sw.dispatch("/", "navigate");
+      assert.equal(sw.pendingTimers(), 0);
+      sw.stalled = true;
+      const slow = sw.dispatch("/brygady", "navigate")!;
+      await new Promise((r) => setImmediate(r));
+      assert.equal(sw.pendingTimers(), 1);
+      sw.fireTimers();
+      assert.equal(await (await slow).text(), "brygady");
+      const slowNew = sw.dispatch("/other", "navigate")!;
+      await new Promise((r) => setImmediate(r));
+      sw.fireTimers();
+      assert.equal(await (await slowNew).text(), "map");
+    });
+
     it("icons are stale-while-revalidate: a changed file replaces the cached copy behind the scenes", async () => {
       const sw = loadSw({ "/brand.svg": "v1" });
       assert.equal(await (await sw.dispatch("/brand.svg"))!.text(), "v1");
@@ -200,9 +217,20 @@ function loadSw(files: Record<string, string>, query = "") {
     match: async (r: Request | string) => store.get(key(r))?.clone(),
     put: async (r: Request | string, resp: Response) => void store.set(key(r), resp),
   };
+  const timers = new Map<number, () => void>();
+  let timerId = 0;
   const h = {
     files,
     offline: false,
+    /** the network accepts requests and never answers */
+    stalled: false,
+    /** runs the pending timers (the SW's setTimeout is fake) */
+    fireTimers(): void {
+      const due = [...timers.values()];
+      timers.clear();
+      due.forEach((fn) => fn());
+    },
+    pendingTimers: () => timers.size,
     dispatch(p: string, mode = "no-cors"): Promise<Response> | null {
       let answer: Promise<Response> | null = null;
       listeners.get("fetch")!({
@@ -232,6 +260,7 @@ function loadSw(files: Record<string, string>, query = "") {
   };
   const fakeFetch = async (r: Request | string): Promise<Response> => {
     if (h.offline) throw new TypeError("offline");
+    if (h.stalled) return new Promise<Response>(() => {});
     const body = files[new URL(key(r)).pathname];
     return body == null ? new Response("nf", { status: 404 }) : new Response(body);
   };
@@ -259,6 +288,11 @@ function loadSw(files: Record<string, string>, query = "") {
     fetch: fakeFetch,
     URL,
     Response,
+    setTimeout: (fn: (...a: unknown[]) => void, _ms: number, ...args: unknown[]) => {
+      timers.set(++timerId, () => fn(...args));
+      return timerId;
+    },
+    clearTimeout: (id: number) => void timers.delete(id),
   });
   return h;
 }
