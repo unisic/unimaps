@@ -109,9 +109,10 @@ async function runBenchmark() {
   // --- 2. Map & Vector Basemap Latency ---
   console.log(`[2/4] Testing Map & Basemap Latency (OpenFreeMap & Fallback)...`);
   try {
-    const ofmStyle = await timedFetch("https://tiles.openfreemap.org/styles/liberty");
+    // the TileJSON lib/client/mapStyle.ts points its source at: the app builds its style in code
+    const ofmStyle = await timedFetch("https://tiles.openfreemap.org/planet");
     metrics.push({
-      name: "OpenFreeMap Liberty Style",
+      name: "OpenFreeMap TileJSON",
       category: "Map",
       ttfbMs: ofmStyle.ttfbMs,
       totalMs: ofmStyle.totalMs,
@@ -121,7 +122,7 @@ async function runBenchmark() {
     });
   } catch {
     metrics.push({
-      name: "OpenFreeMap Liberty Style",
+      name: "OpenFreeMap TileJSON",
       category: "Map",
       ttfbMs: 0,
       totalMs: 0,

@@ -1,76 +1,133 @@
-<div align="center">
-
-<img src="public/favicon.svg" width="120" height="120" alt="Unimaps" />
-
 # Unimaps
 
-Live public transport map for Bielsko-Biała, Metropolia GZM and 53 other Polish cities.
+Unimaps is a live public-transit map: every running bus, tram, trolleybus and Koleje Śląskie train on one map,
+with departure boards, timetables and a connection search. It runs at https://map.unisic.app.
 
-**[map.unisic.app](https://map.unisic.app)**
+This repository is the frontend. It is an independent project, not affiliated with any operator.
 
-</div>
+## Coverage
 
-<img width="1600" height="1000" alt="Unimaps: live buses in Bielsko-Biała" src="docs/screenshot.png" />
+The page offers three regions, picked on first visit and switchable from the menu:
 
-One server (closed source) serves the map (this repo: a static Svelte 5 build), the JSON API and a GTFS-Realtime
-feed, and runs the pollers.
+- **Bielsko-Biała**: Komunikacja Beskidzka (KiedyPrzyjedzie) and MZK Bielsko-Biała (OnTime, rozklady.bielsko.pl).
+- **Metropolia GZM**: ZTM / Metropolia GZM timetables and vehicle positions (CC BY) through zbiorkom, plus GZM's
+  SDIP positions.
+- **Rybnik, Jastrzębie-Zdrój i Żory**: KM Rybnik, MZK Jastrzębie-Zdrój and BKM Żory through zbiorkom; lines of
+  Komunikacja gminna Pawłowice and Świerklany carry their organiser's colour.
 
-## What it does
+Koleje Śląskie trains and stations (zbiorkom's rail feed) are drawn over the map of every region.
 
-- **Live map.** Every running vehicle with its delay, moving along the road between two position fixes.
-- **Stops and trips.** Departure boards, day timetables, and a trip's timeline with its route on road geometry.
-- **Connection search.** From a stop, an address or a point on the map, with transfers, live delays, walking
-  times along footpaths and the alternative routes drawn on the map.
-- **Line view.** A line's two directions as a stop diagram with its vehicles on it.
-- **Fleet (`/brygady`).** Vehicles of MZK Bielsko-Biała and Metropolia GZM by model, punctuality through the
-  day, each vehicle's past courses.
+The city registry (`lib/shared/cities.json`) lists more zbiorkom cities and the server answers for all of them,
+but the page hides every city that is not finished: `PAGE_CITIES` in `lib/client/city.ts` is the list, and a link
+that names a hidden city loses that part when the page loads.
 
-| | |
-|---|---|
-| <img alt="A trip: timeline and route with stop names" src="docs/trip.png" /> | <img alt="Connection search with the routes on the map" src="docs/connections.png" /> |
-| <img alt="Line view: stop diagram and the line on the map" src="docs/line.png" /> | <img alt="Fleet page: punctuality through the day" src="docs/fleet.png" /> |
+## Features
 
-## Run
+- Live map: vehicle positions with delays, moving along the road between two position fixes; a light and a dark
+  map style.
+- Stops: live departure board and the day's timetable; favourite stops.
+- Trip view: the course's timeline with live and recorded times, its route on the map and the tracked vehicle.
+- Line view: a line's directions as a stop diagram with its vehicles on it.
+- Connection search from a stop, an address or a point on the map: departure or arrival time, a transfer cap,
+  lines and modes to avoid, walking distance; saved places and routes.
+- Alerts: "Utrudnienia" (service notices) on the trips they concern, push notifications for new notices, a
+  notification a chosen number of minutes before a departure, and one when a chosen vehicle starts a course.
+- Stop announcements in Metropolia GZM: when switched on, ZTM's recorded stop names play on a live trip.
+- `/brygady`: the fleet of MZK Bielsko-Biała, Metropolia GZM, the Rybnik region and Koleje Śląskie: vehicles,
+  punctuality through the day, each vehicle's card and past courses.
+- `/status`: whether live positions arrive from each region and source now, 90 days of uptime history and the
+  incidents.
+- Installable as a PWA. The service worker serves its cached copy of a page when the network fails or has not
+  answered within 4 s; the last stop list and today's and tomorrow's timetables of up to 10 favourite stops are
+  kept for use without a network.
 
-Needs Node.js 24+.
+## How it is built
+
+Svelte 5 (runes) and TypeScript, Tailwind CSS 4, Leaflet with a MapLibre GL vector basemap, built by Vite into
+static files in `out/`. Everything runs in the browser; there is no server-side rendering.
+
+The server is a separate, private repository (`unimaps-backend`, Rust). One process serves `out/`, the JSON API
+under `/api` and a GTFS-Realtime feed, and polls the upstream sources. Its own README covers running and deploying
+it.
+
+Some logic exists on both sides: the departure, alert, detour, city and fleet logic in `lib/shared/` has a Rust
+twin on the server, and
+`test/rust-vectors.test.ts` and `test/status-vector.test.ts` read the server's golden vectors (copied into
+`test/fixtures/vectors/`) through the TypeScript side. A change to that logic needs the same change on the server.
+A few JSON data files (`lib/shared/cities.json`, `lib/shared/detours.json`, `lib/shared/mytabor-lines.json`,
+`lib/mzk-fleet.json`, `lib/phototrans.json`, `lib/mytabor.json`) are also compiled into the server; an edit goes
+into both copies.
+
+## Requirements
+
+Node.js 24 or newer (`engines` in `package.json`) and npm.
+
+## Develop
 
 ```bash
 npm install
-npm run dev                      # map on :8080 (Vite), /api proxied to map.unisic.app (KB_API_URL)
-npm run build                    # static build in out/
+npm run dev
 ```
 
-Checks: `npm run typecheck && npm run lint && npm test`.
+`npm run dev` (`scripts/dev.mjs`) starts Vite's dev server on `0.0.0.0:8080` and proxies `/api` to a server:
 
-## API
+- with a server checkout in `../unimaps-backend` (or `KB_BACKEND_DIR`), it also starts that server with
+  `cargo run --release` on `127.0.0.1:8081` (`KB_API_PORT`), which needs a Rust toolchain;
+- without one, it proxies to `KB_API_URL`, by default the production site https://map.unisic.app.
 
-| Endpoint | |
-|---|---|
-| `/api/vehicles` | live vehicles with delays |
-| `/api/gtfs-rt.pb` | GTFS-Realtime VehiclePositions (Bielsko-Biała) |
-| `/api/stops` | stop list |
-| `/api/stop/:id/departures`, `/api/stop/:id/timetable` | departures, day timetable |
-| `/api/line?name=` | a line's stop patterns and departures |
-| `/api/connections?from=&to=` | connection search |
-| `/api/fleet`, `/api/fleet/:side` | fleet list, one vehicle's card |
-| `/api/health` | status and scan counters |
+Set `PORT` when 8080 is taken.
 
-List endpoints take `?city=<slug>` (`gzm`, `warsaw`, …, see `lib/shared/cities.json`); without it they answer
-for Bielsko-Biała.
+Checks, the same as CI (`.github/workflows/ci.yml`) runs:
 
-## Data
+```bash
+npm run typecheck   # svelte-check
+npm run lint        # eslint
+npm test            # node:test over test/**/*.test.ts
+npm run build
+```
 
-Independent project, not affiliated with any operator.
+`scripts/http-contract.test.ts` tests the HTTP behaviour of a running server and is not part of `npm test`:
+`BASE_URL=http://127.0.0.1:8080 node --import tsx --test scripts/http-contract.test.ts`.
 
-- Komunikacja Beskidzka: [komunikacjabeskidzka.kiedyprzyjedzie.pl](https://komunikacjabeskidzka.kiedyprzyjedzie.pl)
-- MZK Bielsko-Biała: [rozklady.bielsko.pl](https://rozklady.bielsko.pl)
-- Metropolia GZM: ZTM / Metropolia GZM (CC BY), plus SDIP
-- Other cities: each operator's GTFS and vehicle positions, via zbiorkom
-- Map: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, tiles by [OpenFreeMap](https://openfreemap.org); routing: [OSRM](https://project-osrm.org); address search: [Photon](https://photon.komoot.io)
-- Vehicle specs: [phototrans.eu](https://phototrans.eu)
+## Build and deploy
 
-What the app keeps about you: `/prywatnosc` (Polish).
+`npm run build` writes the static site to `out/`, with a `.br` and a `.gz` copy of every file that compresses
+smaller (`scripts/compress-static.mjs`). Production builds this repository's `main` inside the server's Docker
+image and serves `out/` from the server; see the server repository's README.
 
-## License
+## Project layout
 
-GPLv3 or later. See [LICENSE](LICENSE).
+- `app/`: one HTML file and one entry script per page (`/`, `/brygady`, `/status`, `/prywatnosc`, the 404 page),
+  the shared `<head>` (`head.ts`), global CSS and the UI font.
+- `components/`: Svelte components; `MapApp.svelte` is the map page's root.
+- `lib/client/`: browser code (API clients, map renderers, vehicle motion, stores).
+- `lib/shared/`: logic and data shared with the server; `lib/*.json` and `lib/*.ts`: fleet data and its parsers.
+- `public/`: static files copied as they are (service worker, icons, operator logos).
+- `scripts/`: the dev launcher, build steps, data builders (`npm run build:phototrans`, `npm run build:mytabor`)
+  and the HTTP contract test.
+- `test/`: unit tests and fixtures.
+- `docs/`: notes such as the logo sources.
+
+## Data and attribution
+
+- Transit data: Komunikacja Beskidzka (KiedyPrzyjedzie), MZK Bielsko-Biała (rozklady.bielsko.pl), ZTM /
+  Metropolia GZM (CC BY) and its SDIP, KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory and Koleje Śląskie through
+  [zbiorkom](https://zbiorkom.live). The server fetches all of it; the browser only talks to the server.
+- Map: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, vector tiles and label glyphs from
+  [OpenFreeMap](https://openfreemap.org) (© OpenMapTiles), with the map style itself written in
+  `lib/client/mapStyle.ts`; raster tiles from tile.openstreetmap.org when the vector map cannot start.
+- Routing: road shapes from [OSRM](https://project-osrm.org); walking paths of a transfer from the FOSSGIS foot
+  router (routing.openstreetmap.de); address search through [Photon](https://photon.komoot.io).
+- Vehicle details: [phototrans.eu](https://phototrans.eu) (Bielsko-Biała, Metropolia GZM) and
+  [mytabor.pl](https://rozklad.mytabor.pl) (Rybnik region).
+- Operator logos: sources and licences in [docs/LOGO_SOURCES.md](docs/LOGO_SOURCES.md).
+- Font: Geist (SIL Open Font License, `app/fonts/OFL.txt`). Icons: Phosphor (MIT).
+
+## Privacy
+
+No accounts, cookies, analytics or ads. What the app sends and keeps is described on
+[/prywatnosc](https://map.unisic.app/prywatnosc) (Polish).
+
+## Licence
+
+GPL-3.0-or-later. See [LICENSE](LICENSE).

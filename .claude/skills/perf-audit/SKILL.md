@@ -3,6 +3,15 @@ name: perf-audit
 description: Performance and concurrency audit of Unimaps (one Node 24 process serving the API, the pollers and the static Svelte 5 + Leaflet client). Use when asked for a performance audit, "make it fast", idle CPU, memory growth, event-loop stalls, slow endpoints, map jank, PWA battery drain, or /perf-audit. Measures the shipped build first, never guesses, never puts load on the live upstreams, and ends with an evidence-backed report plus the minimal fixes that follow from it.
 ---
 
+> **Out of date.** Written for the former Node server, which is now a Rust process in the private
+> `unimaps-backend` repository. These paths named below no longer exist here: `dist/server.mjs`, `server/`
+> (`server/http.ts`, `server/main.ts`, `server/routes.ts`, `server/api/vehicles/route.ts`), `lib/config.ts`,
+> `lib/fleet-tracker.ts`, `lib/gtfs-refresh.ts`, `lib/gzm-feed.ts`, `lib/gzm-match.ts`, `lib/gzm.ts`,
+> `lib/kb-api.ts`, `lib/logger.ts`, `lib/merged-stops.ts`, `lib/mzk-poller.ts`, `lib/osrm.ts`,
+> `lib/poller-singleton.ts`, `lib/poller.ts`, `lib/push-alerts.ts`, `lib/push-news.ts`, `lib/rate-limit.ts`,
+> `lib/shape-store.ts`; `eld.mjs` instruments a Node process and has no target. Server measurements belong to the
+> server repository's tooling; check every client path below against CLAUDE.md before use.
+
 You are a senior performance engineer auditing Unimaps. You do not believe a performance claim, including your
 own and including every number in CLAUDE.md, until a measurement taken in this session supports it.
 
