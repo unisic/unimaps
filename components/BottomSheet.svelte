@@ -83,7 +83,7 @@
     onClose();
   }
 
-  /* Register O(1) sheet cover for mapGlide lockOn/focusPoint. */
+  /* Register the sheet cover for mapGlide lockOn/focusPoint: one closest() walk, no layout read. */
   $effect(() => {
     return registerSheetCover(() => (covered() ? 0 : desktop ? 1 : SNAP_COVER[snap]));
   });
@@ -268,7 +268,8 @@
     };
     const onStart = (e: TouchEvent) => {
       if (touch?.mode === "sheet") {
-        if (findTouch(e.touches, touch.id)) return;
+        // a reused identifier (Chrome on Android numbers fingers from 0 again) arrives as a changed touch
+        if (findTouch(e.touches, touch.id) && !findTouch(e.changedTouches, touch.id)) return;
         // that gesture's end never arrived: let the sheet settle and take this touch
         if (start?.id === TOUCH_DRAG) cancelDrag();
       }
@@ -294,11 +295,16 @@
         const dx = t.clientX - tr.x;
         const dy = t.clientY - tr.y;
         if (Math.abs(dx) < 4 && Math.abs(dy) < 4) return;
-        const scroller = scrollerOf(e.target as Element, root);
         const vertical = Math.abs(dy) > Math.abs(dx);
+        // a removed target's subtree has no scroller to find: a list scroll must not become a sheet drag
+        if (!vertical || !e.cancelable || !(e.target as Node).isConnected) {
+          tr.mode = "native";
+          return;
+        }
+        const scroller = scrollerOf(e.target as Element, root);
         const pullDown = dy > 0 && (!scroller || scroller.scrollTop <= 0);
         const pullUp = dy < 0 && (snap === "peek" || !scroller);
-        if (!vertical || !e.cancelable || (!pullDown && !pullUp)) {
+        if (!pullDown && !pullUp) {
           tr.mode = "native";
           return;
         }
