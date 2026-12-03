@@ -11,7 +11,7 @@
  *    reaches installed PWAs on the next load);
  *  - navigations are network-first, cached per path ("/", "/brygady") with
  *    the "/" shell as the last offline fallback; a network slower than
- *    NAV_TIMEOUT_MS (a tunnel, a bus) gets the cached page instead.
+ *    NAV_TIMEOUT_MS (a tunnel, a bus) gets that path's own cached copy instead.
  */
 // PwaRegister registers /sw.js?v=<build id>: every deploy is a new SW (update toast) whose
 // activate drops the previous deploy's cache, so hashed chunks never pile up
@@ -147,8 +147,12 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       (async () => {
         const cache = await caches.open(CACHE);
+        const fromNet = (resp) => {
+          if (resp.ok) event.waitUntil(cache.put(url.pathname, resp.clone()).catch(() => {}));
+          return resp;
+        };
         const net = fetch(req);
-        // a late answer or failure after the timer won is dropped
+        // a late answer or failure after the timer won with a cached copy is dropped
         net.catch(() => {});
         let timer;
         const slow = new Promise((resolve) => {
@@ -156,17 +160,15 @@ self.addEventListener("fetch", (event) => {
         });
         try {
           const resp = await Promise.race([net, slow]);
-          if (resp) {
-            clearTimeout(timer);
-            if (resp.ok) event.waitUntil(cache.put(url.pathname, resp.clone()).catch(() => {}));
-            return resp;
-          }
-        } catch {
           clearTimeout(timer);
+          if (resp) return fromNet(resp);
+          // only this path's own copy beats a slow network: the map shell must not stand in for /status or the 404 page
+          const hit = await cache.match(url.pathname);
+          return hit ?? fromNet(await net);
+        } catch {
+          const hit = (await cache.match(url.pathname)) ?? (await cache.match(SHELL));
+          return hit ?? Response.error();
         }
-        const hit = (await cache.match(url.pathname)) ?? (await cache.match(SHELL));
-        // nothing cached: the network is the only answer, however slow
-        return hit ?? net.catch(() => Response.error());
       })(),
     );
   }
