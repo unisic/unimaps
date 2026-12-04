@@ -72,7 +72,6 @@
   --ease-spring: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
 
-  --animate-pulse-dot: pulse-dot 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   --animate-shimmer: shimmer 1.4s linear infinite;
   --animate-rise: rise 0.24s var(--ease-spring);
   --animate-drop: drop 0.18s var(--ease-spring);
@@ -84,11 +83,6 @@
   --animate-sheet-in: sheet-in 0.35s var(--ease-spring);
   --animate-scrim: fade 0.35s var(--ease-spring);
 
-  /* opacity only: compositor-friendly, no colour halo */
-  @keyframes pulse-dot {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.35; }
-  }
   @keyframes shimmer {
     0% { transform: translateX(-100%); }
     100% { transform: translateX(100%); }
@@ -364,7 +358,8 @@ button,
   70%, 100% { transform: scale(1.8); opacity: 0; }
 }
 
-/* selected stop: solid core + an expanding ring in the operator colour, three times, then the ring stays still */
+/* selected stop: solid core + a ring in the operator colour (a station's only mark) that pings out three times and
+   fades back in where it rests, the way reduced motion shows it throughout */
 .stop-ping-marker { color: var(--color-kb); }
 .stop-ping-marker.is-mzk { color: var(--color-mzk); }
 .stop-ping-marker.is-gzm { color: var(--color-gzm); }
@@ -386,8 +381,8 @@ button,
   background: linear-gradient(90deg, var(--color-kb) 50%, var(--color-mzk) 50%);
 }
 @keyframes stop-ring {
-  0% { transform: scale(0.7); opacity: 0.9; }
-  75%, 100% { transform: scale(1.9); opacity: 0; }
+  60% { transform: scale(1.9); opacity: 0; }
+  61% { transform: none; opacity: 0; }
 }
 
 /* smooth glide between GPS fixes; frozen during zoom/pan/flyTo movement */
@@ -799,10 +794,11 @@ button,
   .animate-rise, .animate-drop, .animate-pop, .animate-sheet-in { animation-name: fade; }
   .stagger > *:nth-child(n) { animation-name: fade; animation-delay: 0ms; }
   .journey-strip, .leaflet-tooltip.route-stop-label > span { animation: none; }
-  .animate-pulse-dot { animation: none; }
   /* no press scale; transform-only transitions (tab thumbs, switch knobs, carets, rail fills) jump */
   .tap:active { scale: none; }
-  .transition-transform { transition: none; }
+  .transition-transform, .transition-\[top\] { transition: none; }
+  /* Leaflet ends a zoom on transitionend, else on its own 250 ms timer: 1 ms lands it on the next frame */
+  .leaflet-container .leaflet-zoom-anim .leaflet-zoom-animated { transition-duration: 1ms; }
   .journey-node-pin, .journey-trans-pill { transition: none; }
   .journey-callout { transition-property: background-color, color, border-color; }
   .journey-callout-marker:active .journey-callout { transform: none; }

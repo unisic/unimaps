@@ -1061,7 +1061,13 @@
 {/snippet}
 
 <div class="fixed inset-0 z-[2000] flex items-end justify-center md:items-center md:p-6">
-  <div class="absolute inset-0 animate-scrim bg-black/65 md:animate-fade" onclick={onClose} aria-hidden="true"></div>
+  <div
+    class="absolute inset-0 animate-scrim bg-black/65 md:animate-fade"
+    style:opacity={away === "leave" ? 0 : undefined}
+    style:transition={away === "leave" ? `opacity ${travelMs}ms var(--ease-spring)` : undefined}
+    onclick={onClose}
+    aria-hidden="true"
+  ></div>
   <!-- on a phone the second shadow is 24 px of the panel's ground under it: a pull up lifts it off the screen's edge -->
   <div
     bind:this={panel}

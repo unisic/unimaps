@@ -7,6 +7,7 @@
     handoffFrom,
     PEEK,
     registerSheetCover,
+    releaseVelocity,
     rubberband,
     settleMs,
     SNAP_COVER,
@@ -62,7 +63,7 @@
   /** the swapped-in sheet's content fades in; the surface stays */
   const swapFade = from != null ? "animate-swap" : "";
   /** the sheet's translate while it is not at its snap: entering (reduced motion: none) or swiped away */
-  let parked = $state<string | null>(prefersReducedMotion() ? null : from != null ? `${from}px` : "100%");
+  let parked = $state<number | "100%" | null>(prefersReducedMotion() ? null : (from ?? "100%"));
   let winH = $state(typeof window !== "undefined" ? window.innerHeight : 800);
   /** the drag zone (handle and header): the peek shows it, measured by a size binding */
   let dragZone = $state<HTMLElement>();
@@ -134,14 +135,17 @@
     sheet?.focus({ preventScroll: true });
     const release = trackSheet(
       () => sheet,
-      () => (parked == null ? settledOffset : sheetFullPx() + BLEED),
+      // translate(100%) is the section's own height, the bleed included
+      () => (parked == null ? settledOffset : parked === "100%" ? sheetFullPx() + BLEED : parked),
     );
     return () => {
       release();
       clearLanding();
-      // gone (a remounted list) or the page body (the opener went inert under this sheet): the sheet left on top
-      const to = restore?.isConnected && restore !== document.body ? restore : topSheet();
-      to?.focus({ preventScroll: true });
+      if (restore?.isConnected && restore !== document.body) restore.focus?.({ preventScroll: true });
+      // the opener is gone or inert and focus went down with this sheet's DOM (removed before this teardown runs):
+      // the sheet left on top; focus that moved elsewhere (the search field on a browser back) stays there
+      else if (!document.activeElement || document.activeElement === document.body)
+        topSheet()?.focus({ preventScroll: true });
     };
   });
 
@@ -265,14 +269,7 @@
       return;
     }
 
-    // Release velocity (px/s, positive = downward)
-    let releaseVel = 0;
-    if (moves.length >= 2) {
-      const first = moves[0];
-      const last = moves[moves.length - 1];
-      const dt = (last.t - first.t) / 1000;
-      if (dt > 0.008) releaseVel = (last.y - first.y) / dt;
-    }
+    const releaseVel = releaseVelocity(moves, t);
 
     const fullH = sheetFullPx();
     const curVisibleH = fullH - dragOffset;
@@ -442,7 +439,7 @@
     style:bottom="-{BLEED}px"
     style:padding-bottom="{BLEED}px"
     style:height="calc(min(75dvh, 100dvh - env(safe-area-inset-top, 0px) - 3.5rem) + {BLEED}px)"
-    style:transform={`translate3d(0, ${parked ?? `${settledOffset}px`}, 0)`}
+    style:transform={`translate3d(0, ${parked === "100%" ? parked : `${parked ?? settledOffset}px`}, 0)`}
     style:will-change={isDragging ? "transform" : undefined}
     style:box-shadow="var(--shadow-sheet)"
     ontransitionend={(e) => e.target === sheet && e.propertyName === "transform" && land()}
