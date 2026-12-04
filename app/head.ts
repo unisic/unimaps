@@ -23,7 +23,7 @@ export const PAGES: Record<string, Page> = {
     path: "/brygady",
     title: "Brygady i tabor MZK Bielsko-Biała | Unimaps",
     description:
-      "Autobusy MZK Bielsko-Biała na żywo: gdzie jest każdy pojazd, dzisiejsze kursy, przejechane kilometry, opóźnienia i statystyki punktualności floty.",
+      "Tabor MZK Bielsko-Biała, Metropolii GZM, Rybnika, Jastrzębia-Zdroju i Żor oraz Kolei Śląskich na żywo: gdzie jest każdy pojazd, dzisiejsze kursy, przejechane kilometry, opóźnienia i punktualność floty.",
   },
   "prywatnosc.html": {
     path: "/prywatnosc",
