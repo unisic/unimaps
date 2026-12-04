@@ -43,6 +43,7 @@
     ArrowRightIcon,
     BugIcon,
     CardsIcon,
+    ClockCounterClockwiseIcon,
     CaretDownIcon,
     DownloadSimpleIcon,
     HeartIcon,
@@ -328,6 +329,14 @@
         >
           <Icon icon={CardsIcon} class="text-[17px] text-text-mute" />
           <span class="flex-1">Karty brygad i tabor na żywo</span>
+          {@render arrow()}
+        </a>
+        <a
+          href="/archiwum{withCity('', city)}"
+          class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5 active:bg-tint/8"
+        >
+          <Icon icon={ClockCounterClockwiseIcon} class="text-[17px] text-text-mute" />
+          <span class="flex-1">Archiwum przejazdów</span>
           {@render arrow()}
         </a>
       {/if}
