@@ -4,6 +4,8 @@
   import "@/lib/client/install";
 
   const DEPLOY_CHECK_MS = 60 * 60_000;
+  /* how long after a launch or a return to the tab the page still counts as being opened */
+  const OPENING_MS = 3_000;
 
   /**
    * Registers the service worker (production only: dev HMR and a SW cache fight each other) and keeps the page on
@@ -18,6 +20,8 @@
   let refreshing = false;
   /* a tap or key since the page was last shown: a reload now could eat a half-typed search or an open sheet */
   let touched = false;
+  /* when the page was last shown: a visible page reloads only while it is still being opened */
+  let shownAt = performance.now();
 
   $effect(() => {
     if (process.env.NODE_ENV !== "production") return;
@@ -46,6 +50,7 @@
         return;
       }
       touched = false;
+      shownAt = performance.now();
       reloadWhenSafe();
       // a standalone PWA rarely navigates, so it would never load a new deploy's page: look for one when the tab
       // returns after a while (one small HTML request at most once an hour)
@@ -116,10 +121,12 @@
     }
   }
 
-  /** Reload a stale page while it is hidden, or before the user has touched it since it was shown (a launch, a return
-   *  to the tab): the URL keeps the open stop, trip and view, so such a reload loses nothing. Else at the next hide. */
+  /** Reload a stale page only on the way in or out, never while it is used: while it is hidden, or within
+   *  `OPENING_MS` of being shown (a launch, a return to the tab) and untouched; the URL keeps the open stop, trip and
+   *  view. Otherwise at the next hide, so the next visit opens the new build. */
   function reloadWhenSafe(): void {
-    if (!stale || refreshing || (!document.hidden && touched)) return;
+    if (!stale || refreshing) return;
+    if (!document.hidden && (touched || performance.now() - shownAt > OPENING_MS)) return;
     refreshing = true;
     window.location.reload();
   }
