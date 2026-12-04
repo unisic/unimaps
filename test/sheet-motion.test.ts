@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { handoffFrom, rubberband, settleMs, topSheet, trackSheet } from "../components/sheet";
+import { handoffFrom, releaseVelocity, rubberband, settleMs, topSheet, trackSheet } from "../components/sheet";
 import { easeSpring } from "../lib/client/motion";
 
 describe("sheet settle duration", () => {
@@ -24,8 +24,33 @@ describe("sheet settle duration", () => {
   it("falls back to 350 ms without a meaningful velocity toward the target", () => {
     assert.equal(settleMs(200, 0), 350);
     assert.equal(settleMs(200, 49), 350);
+    // 50 px/s and up counts: a slow push past the threshold takes the slow end of the clamp
+    assert.equal(settleMs(200, 50), 450);
+    assert.equal(settleMs(200, 60), 450);
     assert.equal(settleMs(200, -1500), 350);
     assert.equal(settleMs(0, 1500), 350);
+  });
+});
+
+describe("sheet release velocity", () => {
+  // 1500 px/s downward: 15 px every 10 ms
+  const flick = Array.from({ length: 10 }, (_, i) => ({ y: 100 + 15 * i, t: 1000 + 10 * i }));
+  const lastT = flick[flick.length - 1].t;
+
+  it("is the speed over the last 80 ms before the release", () => {
+    assert.equal(Math.round(releaseVelocity(flick, lastT)), 1500);
+    assert.equal(Math.round(releaseVelocity(flick, lastT + 40)), 1500);
+  });
+
+  it("is 0 after a drag, a hold and a release", () => {
+    assert.equal(releaseVelocity(flick, lastT + 400), 0);
+    assert.equal(releaseVelocity(flick, lastT + 81), 0);
+  });
+
+  it("is 0 without two samples 8 ms apart", () => {
+    assert.equal(releaseVelocity([], 0), 0);
+    assert.equal(releaseVelocity([{ y: 0, t: 0 }], 0), 0);
+    assert.equal(releaseVelocity([{ y: 0, t: 0 }, { y: 30, t: 5 }], 5), 0);
   });
 });
 
@@ -63,11 +88,10 @@ describe("sheet handoff", () => {
     assert.equal(topSheet(), undefined);
   });
 
-  it("starts from a sheet unmounted under 100 ms ago, from below after that", () => {
-    const release = trackSheet(() => a, () => 300);
-    release();
-    const gone = performance.now();
-    assert.equal(handoffFrom(gone + 50), 300);
-    assert.equal(handoffFrom(gone + 150), null);
+  it("starts from a sheet unmounted under 100 ms ago, from below after that", (t) => {
+    t.mock.method(performance, "now", () => 5000);
+    trackSheet(() => a, () => 217)();
+    assert.equal(handoffFrom(5099), 217);
+    assert.equal(handoffFrom(5100), null);
   });
 });

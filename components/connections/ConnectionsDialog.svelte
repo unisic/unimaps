@@ -1528,7 +1528,7 @@
                   }}
                   onmouseenter={() => (hovered = conn)}
                   onfocus={() => (hovered = conn)}
-                  class="block w-full rounded-xl bg-tint/4 p-3.5 text-left transition-[background-color,scale] duration-150 [transition-timing-function:var(--ease-spring)] hover:bg-tint/8 active:scale-[0.985] active:bg-tint/10
+                  class="block w-full rounded-xl bg-tint/4 p-3.5 text-left transition-[background-color,scale] duration-150 [transition-timing-function:var(--ease-spring)] hover:bg-tint/8 active:scale-[0.985] motion-reduce:active:scale-100 active:bg-tint/10
                     {previewConn === conn ? 'ring-1 ring-primary/50' : ''}"
                 >
                   <JourneySummary
