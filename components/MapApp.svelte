@@ -168,13 +168,14 @@
     note: string | null,
     execId: string | null,
     tripId: string | number | null = null,
+    line = "…",
   ): TripView {
     return {
       gen,
       isLive,
       status: "loading",
       note,
-      line: "…",
+      line,
       direction: "",
       rawTimes: [],
       stops: [],
@@ -697,7 +698,10 @@
     }
     lastReq = { kind: "live", execId, tripId, stop };
     const gen = ++tripSeq;
-    trip = loadingTrip(gen, true, stop, null, execId, tripId);
+    /* the bus's own line while its course loads: the pill and the header keep the number the fleet marker showed
+       (an opened-without-times trip adopts the answer's line, so this is no evidence against it in courseStep) */
+    const known = vehicles.find((v) => v.id === execId)?.line;
+    trip = loadingTrip(gen, true, stop, null, execId, tripId, known || undefined);
     tripExecAbort?.abort();
     const ac = new AbortController();
     tripExecAbort = ac;
