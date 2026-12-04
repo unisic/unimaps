@@ -6,7 +6,7 @@
   import { foldText } from "@/lib/shared/fleet";
 
   import { clockFromSecs, fmtInt, fmtKm, LINK, MORE_BUTTON, PILL } from "../brygady/common";
-  import { coursesWord, downloadCsv, fmtDuration, span, vehicleName, vehiclesWord } from "./common";
+  import { courseDuration, coursesWord, downloadCsv, fmtDuration, span, vehicleName, vehiclesWord } from "./common";
   import CourseTable from "./CourseTable.svelte";
 
   /**
@@ -62,7 +62,7 @@
           c.tripName ?? c.brigade ?? "",
           clockFromSecs(c.startSecs),
           clockFromSecs(end),
-          fmtDuration(end - c.startSecs),
+          fmtDuration(courseDuration(c)),
           c.from,
           c.to,
           c.km.toLocaleString("pl-PL"),

@@ -50,7 +50,8 @@
   const side = $derived(params.get("tabor")?.trim().slice(0, 40) || null);
   const op = $derived(params.get("przewoznik")?.trim().slice(0, 80) || null);
   const line = $derived(params.get("linia")?.trim().slice(0, 20) || null);
-  const initialTime = parseTime(new URLSearchParams(location.search).get("t"));
+  /** the replay time in the URL now: a map opened again starts where the last one stopped */
+  const replayTime = $derived(parseTime(params.get("t")));
 
   const days = useArchiveDays(() => city);
   const day = useArchiveDay(
@@ -104,7 +105,8 @@
   const setTab = (t: ArchiveTab) =>
     go(
       (p) => {
-        if (t === "przeglad") p.delete("widok");
+        // with a detail in the URL an absent `widok` reads as the courses view, so the overview is named
+        if (t === "przeglad" && !p.has("tabor") && !p.has("przewoznik") && !p.has("linia")) p.delete("widok");
         else p.set("widok", t);
       },
       false,
@@ -301,7 +303,7 @@
               vehicles={vehicles.data?.vehicles}
               {limited}
               hasTracks={entry?.hasTracks ?? date === today}
-              {initialTime}
+              initialTime={replayTime}
               onTimeChange={setReplayTime}
               onOpenVehicle={openVehicle}
             />

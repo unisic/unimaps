@@ -47,7 +47,8 @@
       }
       return slots;
     }
-    return day.hours.flatMap((h) => Array(12).fill(h.inServiceMax || null));
+    // an hour with nothing on the road is a 0, not a gap
+    return day.hours.flatMap((h) => Array(12).fill(h.inServiceMax));
   });
   const toMin = (v: number | null) => (v === null ? null : Math.round((v / 60) * 10) / 10);
 
@@ -69,7 +70,8 @@
       courses: (r) => r.courses,
       km: (r) => r.km,
       delay: (r) => r.delayMeanSec ?? -1e9,
-      punct: (r) => r.onTimePct ?? -1,
+      // the value the cell shows: segments when the line has them, else courses
+      punct: (r) => (r.segments && r.segments.total > 0 ? (r.segments.onTime / r.segments.total) * 100 : (r.onTimePct ?? -1)),
     };
     rows.sort((a, b) => (lineSort === "line" ? compareLineNames(a.line, b.line) : key[lineSort](b) - key[lineSort](a)) || compareLineNames(a.line, b.line));
     return lineDesc ? rows.reverse() : rows;
@@ -101,9 +103,11 @@
 {/snippet}
 
 {#snippet sortTh(k: LineSort, text: string, num = true)}
-  <th class="{TH} {num ? NUM : ''}" aria-sort={lineSort === k ? (lineDesc ? "ascending" : "descending") : "none"}>
+  <!-- line names sort ascending first, the numbers descending -->
+  {@const asc = (k === "line") !== lineDesc}
+  <th class="{TH} {num ? NUM : ''}" aria-sort={lineSort === k ? (asc ? "ascending" : "descending") : "none"}>
     <button type="button" class="inline-flex items-center gap-1 hover:text-text" onclick={() => sortBy(k)}>
-      {text}{#if lineSort === k}<span aria-hidden="true">{lineDesc ? "↑" : "↓"}</span>{/if}
+      {text}{#if lineSort === k}<span aria-hidden="true">{asc ? "↑" : "↓"}</span>{/if}
     </button>
   </th>
 {/snippet}
