@@ -348,7 +348,7 @@
           <span class="flex flex-col gap-0.5">
             <span>Zainstaluj aplikację</span>
             <span class="text-[12px] leading-snug text-text-mute">
-              {IOS_INSTALL_HINT}. Powiadomienia o odjazdach działają tylko w zainstalowanej aplikacji.
+              {IOS_INSTALL_HINT}. Powiadomienia działają tylko w zainstalowanej aplikacji.
             </span>
           </span>
         </div>

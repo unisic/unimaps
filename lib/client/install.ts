@@ -1,7 +1,7 @@
 /**
  * "Zainstaluj aplikację": Chromium's deferred `beforeinstallprompt` (Android, desktop) or, on iOS,
- * the Share-sheet instructions. iOS matters most: Safari exposes `Notification` (so "Powiadom mnie"
- * and web push) only to a web app on the Home Screen, so an iPhone in the browser gets no alerts.
+ * the Share-sheet instructions. iOS matters most: Safari exposes `Notification` and web push
+ * only to a web app on the Home Screen, so an iPhone in the browser gets no notifications.
  * A module-level store like favorites.ts; the listeners are attached at import time (from PwaRegister,
  * the root bundle) because Chrome fires `beforeinstallprompt` once, soon after load, before the map
  * tree's chunk mounts.

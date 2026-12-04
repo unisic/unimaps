@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, untrack } from "svelte";
+  import { untrack } from "svelte";
 
   import BottomSheet from "@/components/BottomSheet.svelte";
   import { useNow } from "@/components/hooks.svelte";
@@ -8,14 +8,12 @@
     ArrowRightIcon,
     ArrowsClockwiseIcon,
     ArrowsHorizontalIcon,
-    BellIcon,
     CardsIcon,
     CaretLeftIcon,
     ClockIcon,
     CrosshairIcon,
     DotsThreeVerticalIcon,
     DropIcon,
-    FlagIcon,
     LeafIcon,
     LightningIcon,
     SnowflakeIcon,
@@ -31,18 +29,6 @@
   import ModeIcon from "@/components/ui/ModeIcon.svelte";
   import RequestStopTag from "@/components/ui/RequestStopTag.svelte";
   import ShareLink from "@/components/ui/ShareLink.svelte";
-  import {
-    ALERT_LEADS,
-    MAX_ALERTS,
-    addAlert,
-    alertUntil,
-    alerts,
-    notify,
-    removeAlert,
-    tripAlertKey,
-  } from "@/lib/client/alerts";
-  import { currentInstallKind, IOS_INSTALL_HINT } from "@/lib/client/install";
-  import { holdWakeLock } from "@/lib/client/wakeLock";
   import {
     clockActiveStop,
     computeEta,
@@ -152,12 +138,6 @@
   /** the travelled rail: opaque (it covers the line-coloured rail underneath) */
   const RAIL_DONE = "color-mix(in srgb, var(--color-tint) 16%, var(--color-surface))";
   const SAFE_PAD = "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)";
-  const alertsPlural = (n: number) => (n === 1 ? "powiadomienie" : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? "powiadomienia" : "powiadomień");
-
-  let alive = true;
-  onDestroy(() => {
-    alive = false;
-  });
 
   const clock = useNow();
   const now = $derived(clock.current);
@@ -166,10 +146,6 @@
     void now;
     return serverNowSec();
   });
-  const alertByKey = $derived(new Map(alerts.current.map((a) => [a.key, a])));
-  /** alert key of the stop row whose 3/5/10 min picker is open */
-  let alertMenu = $state<string | null>(null);
-  let alertTriggerEl: HTMLButtonElement | null = null;
   /* the ⋮ menu's anchor (viewport px) while it is open, flipped upward if near the bottom */
   let menuAt = $state.raw<{ top?: number; bottom?: number; right: number; maxH: number } | null>(null);
   let menuBtn: HTMLButtonElement | undefined = $state();
@@ -257,7 +233,7 @@
      and per-stop times are a placeholder (now - scheduled start): show the schedule,
      "czeka na odjazd" and never a delay (backend/src/mzk_state.rs) */
   const notStarted = $derived(isLiveWithLoc && currentVeh?.not_started === true);
-  /* a metro train placed by the timetable (`scheduled`): its position is no fix, so neither "Na żywo" nor the alight flag */
+  /* a metro train placed by the timetable (`scheduled`): its position is no fix, so no "Na żywo" */
   const liveMark = $derived(tripMark(trip.canceled, currentVeh, isLiveWithLoc, predicted));
 
   /* time since the app got the shown position (in the ⋮ menu), ticking each second while the menu is open. A new
@@ -386,45 +362,6 @@
   });
   $effect(() => endAnnouncement);
 
-  /* "Wysiadam tu": one notification when the bus stands at the stop before the chosen one or has left it.
-     Page-only (needs the poll), so the screen stays on while armed; the sheet is keyed by trip.gen, a new
-     trip starts clean. The effect below fires it once per arm */
-  let alight = $state.raw<{ idx: number; name: string; fired: boolean } | null>(null);
-  let alightSeq = 0;
-  const armed = $derived(alight != null && !alight.fired);
-  $effect(() => {
-    const a = alight;
-    if (!a || a.fired || !isLiveWithLoc || !(vti >= a.idx || (vti === a.idx - 1 && isAtStop))) return;
-    alight = { ...a, fired: true };
-    untrack(() => {
-      void notify(`Wysiadasz: ${a.name}`, `Linia ${trip.line}, następn${rail ? "a stacja" : "y przystanek"}`, `alight:${trip.gen}`, `${location.pathname}${location.search}`);
-      navigator.vibrate?.([300, 150, 300]);
-      onShowToast(`${rail ? "Następna stacja" : "Następny przystanek"}: ${a.name}. Wysiadasz.`);
-    });
-  });
-  $effect(() => {
-    if (armed) return holdWakeLock();
-  });
-  /* runs from a tap, so the permission prompt is allowed; without permission the toast and vibration still fire */
-  async function pickAlight(idx: number) {
-    const seq = ++alightSeq;
-    if (armed && alight?.idx === idx) {
-      alight = null;
-      return onShowToast("Alarm wysiadania wyłączony.");
-    }
-    const name = displayStopName(rawTimes[idx].stop_name);
-    alight = { idx, name, fired: false };
-    if (typeof Notification !== "undefined" && Notification.permission === "default") {
-      try {
-        await Notification.requestPermission();
-      } catch {
-        /* ignore permission errors */
-      }
-    }
-    if (!alive || seq !== alightSeq || !armed || alight?.idx !== idx) return;
-    onShowToast(`Powiadomię przed ${rail ? "stacją" : "przystankiem"} ${name}. Zostaw aplikację otwartą.`);
-  }
-
   const activeProgress = $derived(Math.max(0, Math.min(1, activeStop.progress ?? (isAtStop ? 1 : 0.5))));
   /* the vehicle on the rail in stop units: k = at stop k, k + p = between stops k and k + 1 */
   const railPos = $derived(Math.min(rawTimes.length - 1, Math.max(-0.5, isAtStop ? vti : vti - 1 + activeProgress)));
@@ -510,32 +447,6 @@
     };
   });
 
-  /* close the inline alert lead-time picker on Escape or outside click */
-  $effect(() => {
-    if (!alertMenu) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      const trigger = alertTriggerEl;
-      alertMenu = null;
-      alertTriggerEl = null;
-      if (trigger?.isConnected) trigger.focus();
-    };
-    const onDown = (e: PointerEvent) => {
-      const target = e.target as Element | null;
-      if (!target?.closest?.("[data-alert-picker]")) {
-        alertMenu = null;
-        alertTriggerEl = null;
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    document.addEventListener("pointerdown", onDown);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      document.removeEventListener("pointerdown", onDown);
-    };
-  });
-
   function menuPos(): { top?: number; bottom?: number; right: number; maxH: number } | null {
     const r = menuBtn?.getBoundingClientRect();
     if (!r) return null;
@@ -558,34 +469,6 @@
   );
   const hasDetails = $derived(!loading && !failed);
 
-  /* runs from a tap, so the permission prompt is allowed (browsers drop it without a user gesture) */
-  async function pickAlert(key: string, stop: Stop, planned: number, leadMin: number) {
-    alertMenu = null;
-    if (typeof Notification === "undefined")
-      return onShowToast(
-        currentInstallKind() === "ios"
-          ? `Na iPhonie powiadomienia działają w zainstalowanej aplikacji: ${IOS_INSTALL_HINT}.`
-          : "Ta przeglądarka nie obsługuje powiadomień.",
-      );
-    const perm = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
-    if (!alive) return;
-    if (perm !== "granted") return onShowToast("Powiadomienia są zablokowane. Włącz je w ustawieniach przeglądarki.");
-    const ok = addAlert({
-      key,
-      designator: stop.designator,
-      stopName: displayStopName(stop.name),
-      line: trip.line,
-      dest: direction ? displayStopName(direction) : `Linia ${trip.line}`,
-      leadMin,
-      until: alertUntil(planned),
-    });
-    onShowToast(
-      ok
-        ? `Powiadomię ${leadMin} min przed odjazdem linii ${trip.line}.`
-        : `Najwyżej ${MAX_ALERTS} ${alertsPlural(MAX_ALERTS)} naraz. Wyłącz któreś dzwonkiem.`,
-    );
-  }
-
   /** One stop row's figures (the tsx computed them inline in the list). */
   function rowOf(t: TripTime, idx: number) {
     const passed = idx < vti;
@@ -606,11 +489,6 @@
     const coord = stopByIndex.get(t.index);
     const selected = !!trip.stop && tripTimeMatchesStop(t, trip.stop);
     const last = idx === rawTimes.length - 1;
-    /* the bell sits only on the stop the trip was opened from: the board there is what the alert watches.
-       Not on the last stop: a loop ending where it started arrives there, it never departs */
-    const ak = selected && trip.execId ? tripAlertKey(trip.execId, t.index, trip.tripId || currentVeh?.trip_id) : null;
-    const al = ak ? alertByKey.get(ak) : undefined;
-    const canAlert = al != null || (ak != null && !passed && !last && !canceled && planned != null);
     return {
       isCurrent: idx === vti,
       passed,
@@ -627,12 +505,6 @@
       selected,
       first: idx === 0,
       last,
-      ak,
-      al,
-      canAlert,
-      /* the alight flag on every stop still ahead of a live bus (the bell row keeps its bell) */
-      canAlight: liveMark === "live" && !canceled && idx > vti && !(canAlert && ak),
-      alighting: armed && alight?.idx === idx,
     };
   }
 </script>
@@ -990,77 +862,7 @@
                   </span>
                 {/if}
               </button>
-              {#if r.canAlert && r.ak}
-                {@const ak = r.ak}
-                {@const al = r.al}
-                <button
-                  type="button"
-                  data-alert-picker
-                  aria-label={al ? `Wyłącz powiadomienie ${al.leadMin} min przed` : "Powiadom przed odjazdem"}
-                  aria-expanded={al ? undefined : alertMenu === ak}
-                  onclick={(e) => {
-                    if (al) {
-                      removeAlert(ak);
-                    } else if (alertMenu === ak) {
-                      alertMenu = null;
-                      alertTriggerEl = null;
-                    } else {
-                      alertTriggerEl = e.currentTarget;
-                      alertMenu = ak;
-                    }
-                  }}
-                  class="tap grid h-11 w-10 shrink-0 place-items-center rounded-xl text-[17px] hover:bg-tint/5 {al
-                    ? 'text-primary'
-                    : 'text-text-mute hover:text-text'}"
-                >
-                  <Icon icon={BellIcon} weight={al ? "fill" : "bold"} />
-                </button>
-              {/if}
-              {#if r.canAlight}
-                <button
-                  type="button"
-                  aria-pressed={r.alighting}
-                  aria-label={r.alighting
-                    ? "Wyłącz alarm wysiadania"
-                    : `Powiadom przed ${rail ? "tą stacją" : "tym przystankiem"}`}
-                  onclick={() => void pickAlight(idx)}
-                  class="tap grid h-11 w-10 shrink-0 place-items-center rounded-xl text-[16px] hover:bg-tint/5 {r.alighting
-                    ? 'text-primary'
-                    : 'text-text-faint hover:text-text'}"
-                >
-                  <Icon icon={FlagIcon} weight={r.alighting ? "fill" : "bold"} />
-                </button>
-              {/if}
             </div>
-            {#if r.ak && !r.al && alertMenu === r.ak && trip.stop && r.planned != null}
-              {@const ak = r.ak}
-              {@const stop = trip.stop}
-              {@const planned = r.planned}
-              <!-- aligned with the stop names, the rail runs on beside it -->
-              <div data-alert-picker class="flex items-stretch gap-3">
-                <span class="w-12 shrink-0" aria-hidden="true"></span>
-                <span class="relative w-6 shrink-0" aria-hidden="true">
-                  {#if !r.last}
-                    <span class="absolute inset-y-0 left-1/2 w-1.5 -translate-x-1/2" style:background={lineColor}></span>
-                  {/if}
-                </span>
-                <div
-                  role="group"
-                  aria-label="Powiadom przed odjazdem"
-                  class="flex min-w-0 flex-1 flex-wrap items-center gap-2 py-2 text-[12px]"
-                >
-                  {#each ALERT_LEADS as m (m)}
-                    <button
-                      type="button"
-                      onclick={() => void pickAlert(ak, stop, planned, m)}
-                      class="tap min-h-10 rounded-full bg-tint/8 px-3 font-medium text-text hover:bg-tint/12"
-                    >
-                      {m} min przed
-                    </button>
-                  {/each}
-                </div>
-              </div>
-            {/if}
           </li>
         {/each}
       </ol>

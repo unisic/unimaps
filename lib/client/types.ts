@@ -83,6 +83,8 @@ export interface Stop {
   showPlatforms?: boolean;
   /** a railway station: one stop for all its platforms (rail networks only) */
   rail?: boolean;
+  /** a tram calls here (zbiorkom cities only) */
+  tram?: boolean;
   operator?: "KB" | "MZK" | "GZM" | "BOTH";
   /** a merged city's other operator: its zbiorkom agency id (cities.json `agencies`); absent = the city's own */
   agency?: string;

@@ -1,13 +1,12 @@
 /**
  * The server's golden vectors (a copy in test/fixtures/vectors/), read back through the TS: the browser keeps its own
- * copy of the shared departure, alert and detour logic, so a change to it fails here until the server is changed the
+ * copy of the shared departure and detour logic, so a change to it fails here until the server is changed the
  * same way and both vector copies are updated by hand.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
 
-import { alertAction, alertMessage, type Alert } from "@/lib/shared/alerts";
 import {
   enrichKbRow,
   hhmm,
@@ -45,14 +44,6 @@ test("board_rows vectors: KB/MZK normalisers and rowKey", () => {
   for (const [b, local, want] of v.anchor) assert.equal(kbAnchorTs(b, local), want);
   for (const c of v.mzk) assert.equal(json(mzkWireFields(c.d)), json(c.out));
   for (const [row, want] of v.keys) assert.equal(rowKey(row), want);
-});
-
-test("alerts vectors: alertAction and alertMessage", () => {
-  for (const c of read("alerts")) {
-    const action = alertAction(c.alert as Alert, c.rows as TimingRow[], c.now);
-    assert.deepEqual(action, c.action);
-    assert.equal(json(alertMessage(c.alert as Alert, action)), json(c.message));
-  }
 });
 
 test("shape_patterns vectors: injectDetourPoints", () => {

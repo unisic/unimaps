@@ -12,7 +12,7 @@
   import { holdWakeLock } from "@/lib/client/wakeLock";
   import { adjustStopRoutePoint, injectDetourPoints } from "@/lib/client/detours";
   import { arrivedSecs, displayStopName, operatorColor, tripTimeMatchesStop } from "@/lib/client/format";
-  import { makeJourneyPinIcon, makeStopPingIcon, makeUserLocationIcon } from "@/lib/client/leafletIcons";
+  import { makeJourneyPinIcon, makeUserLocationIcon } from "@/lib/client/leafletIcons";
   import { hasCanvasHitAt } from "@/lib/client/canvasHit";
   import { getDevicePerf } from "@/lib/client/devicePerf";
   import { panMotion } from "@/lib/client/motion";
@@ -26,7 +26,7 @@
   import { indexVehicles, legBus } from "@/lib/client/vehicleIndex";
   import type { LinePattern } from "@/lib/client/lineRoute";
   import { gzmStopKey } from "@/lib/shared/gzm-stop-key";
-  import { startAlertWatchers } from "@/lib/client/alerts";
+  import { resumeNewsPush } from "@/lib/client/alerts";
   import { CITY, GZM_LOADING, cityOfId, cityToOffer, declineOffer, getPageCity, offerDeclined, switchCity, withCity, type City } from "@/lib/client/city";
   import { isForeignAgency } from "@/lib/shared/cities";
   import { isFleetCity } from "@/lib/client/fleet";
@@ -205,9 +205,8 @@
     const t = setTimeout(run, 3000);
     return () => clearTimeout(t);
   });
-  /* alerts set before a reload keep watching their stops */
   onMount(() => {
-    startAlertWatchers(city);
+    resumeNewsPush(city);
   });
   /* the rail overlay (lib/client/railOverlay.ts): its stations once per page (ETag-revalidated like the page's),
      its trains every 10 s while the view, padded by a quarter, touches the network in a shown tab */
@@ -280,6 +279,16 @@
     prevJourneyBuses = ids;
     return ids;
   });
+  /* an open stop's buses (its board's departures still ahead, StopView): the only fleet drawn while it is open;
+     empty until its board loads, null with no stop open; keeps the Set identity while unchanged */
+  const EMPTY_IDS: ReadonlySet<string> = new Set();
+  /* one state for both, so `stopOnly` always depends on it (a plain stop id read first left it subscribed to nothing) */
+  let stopBuses = $state.raw<{ stop: string; ids: ReadonlySet<string> } | null>(null);
+  function setStopBuses(stop: string, ids: ReadonlySet<string>): void {
+    const cur = stopBuses;
+    if (cur && cur.stop === stop && cur.ids.size === ids.size && [...ids].every((id) => cur.ids.has(id))) return;
+    stopBuses = { stop, ids };
+  }
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   /* the last search's results: every distinct route is drawn muted under the chosen one (desktop search panel, an
      opened journey), a click on one opens it */
@@ -314,7 +323,7 @@
   let annOpen = $state(false);
   /* the trip "Utrudnienia" was opened from: its own alerts and its network */
   let annCtx = $state.raw<TripAlerts | null>(null);
-  /* a sheet over the trip or the journey: they stay mounted under it (alarms, wake locks), hidden and inert */
+  /* a sheet over the trip or the journey: they stay mounted under it (the trip's announcer), hidden and inert */
   const tripCovered = $derived(annOpen && annCtx != null);
   const journeyCovered = $derived(tripCovered || trip != null);
   /* "W pobliżu": the bottom of the sheet stack. A stop, trip or journey opened from it covers it
@@ -421,8 +430,13 @@
      open stop follows its fresh record (by id, the designator changes when a stop becomes BOTH), so its
      badges and departure sources update; identical to `selectedStop` while the list is unchanged */
   const liveStop = $derived(selectedStop ? (stopsMaps.byId.get(selectedStop.id) ?? selectedStop) : null);
-  const pingOperator = $derived(liveStop?.operator);
-  const stopPingIcon = $derived(makeStopPingIcon(pingOperator, liveStop?.agency, liveStop?.rail));
+  /* an open stop (its sheet on screen, no journey over it) is the only stop the map draws */
+  const stopFocus = $derived(!journey && !journeyCovered ? liveStop : null);
+  const stopOnly = $derived.by(() => {
+    const buses = stopBuses;
+    if (!stopFocus) return null;
+    return buses?.stop === stopFocus.id ? buses.ids : EMPTY_IDS;
+  });
   const placePinIcon = makeJourneyPinIcon("end");
   /* walking distance shown in the stop sheet; rounded so a GPS fix moving a few meters keeps the
      stop sheet unchanged, dropped past 3 km where walking stops being the plan */
@@ -1525,8 +1539,6 @@
       if (moveEndTimer) clearTimeout(moveEndTimer);
       if (urlTimer) clearTimeout(urlTimer);
       if (previewTimer) clearTimeout(previewTimer);
-      pingMarker?.remove();
-      pingMarker = null;
       placeMarkerRef?.remove();
       placeMarkerRef = null;
       userMarker?.remove();
@@ -1595,10 +1607,6 @@
     };
   });
 
-  let pingMarker: L.Marker | null = null;
-  $effect(() => {
-    if (map) pingMarker = placeMarker(map, pingMarker, liveStop && [liveStop.lat, liveStop.lon], stopPingIcon);
-  });
   let placeMarkerRef: L.Marker | null = null;
   $effect(() => {
     if (map) {
@@ -1846,7 +1854,13 @@
       {/key}
     {/if}
     <!-- an open trip or line shows only its own stops (TripLayer's / LineLayer's circles open them) -->
-    <StopsLayer {map} stops={mapStops} visible={stopsVisible && trip == null && openLine == null} onSelect={handleSelectStop} />
+    <StopsLayer
+      {map}
+      stops={mapStops}
+      visible={stopsVisible && trip == null && openLine == null}
+      only={stopFocus}
+      onSelect={handleSelectStop}
+    />
     <TripLayer {map} {trip} {desktop} {vehMeta} liveVehicle={liveTripVeh} onSelectStop={handleSelectStop} />
     <JourneyAltLayer
       {map}
@@ -1876,7 +1890,7 @@
       hidden={trip != null || preview != null || (journey != null && journeyBuses == null)}
       line={openLine}
       lineCity={openLineCity}
-      only={journeyBuses}
+      only={journeyBuses ?? stopOnly}
       {operatorFilter}
     />
     <!-- the rail overlay's trains: their own markers, fed to the animator with the page's fleet above -->
@@ -1888,7 +1902,7 @@
       hidden={trip != null || preview != null || (journey != null && journeyBuses == null)}
       line={openLine}
       lineCity={openLineCity}
-      only={journeyBuses}
+      only={journeyBuses ?? stopOnly}
       {operatorFilter}
     />
   {/if}
@@ -2001,7 +2015,7 @@
 
   <!-- one sheet shown at a time: announcements over trip over journey over stop over nearby or
        line; closing the top one returns to whichever sheet was underneath. A covered trip or journey stays mounted
-       (its alarm, wake lock and announcer live on), hidden and inert; a covered stop, nearby or line unmounts -->
+       (the trip's announcer lives on), hidden and inert; a covered stop, nearby or line unmounts -->
   {#if journey}
     <div class="contents" inert={journeyCovered} style:visibility={journeyCovered ? "hidden" : null}>
       {#key journey.gen}
@@ -2013,7 +2027,6 @@
           onSelectLeg={handleSelectJourneyLeg}
           onFocusStop={handleFocusJourneyStop}
           {vehicles}
-          onShowToast={showToast}
         />
       {/key}
     </div>
@@ -2053,6 +2066,7 @@
           onShowStatic={handleShowStatic}
           onPlanRoute={handlePlanRoute}
           {walkM}
+          onBoardVehicles={setStopBuses}
         />
       {/key}
     {:else if nearbyOpen}

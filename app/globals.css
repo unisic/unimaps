@@ -358,33 +358,6 @@ button,
   70%, 100% { transform: scale(1.8); opacity: 0; }
 }
 
-/* selected stop: solid core + a ring in the operator colour (a station's only mark) that pings out three times and
-   fades back in where it rests, the way reduced motion shows it throughout */
-.stop-ping-marker { color: var(--color-kb); }
-.stop-ping-marker.is-mzk { color: var(--color-mzk); }
-.stop-ping-marker.is-gzm { color: var(--color-gzm); }
-.stop-ping-marker.is-both { color: #3f4a57; }
-.stop-ping { position: relative; width: 20px; height: 20px; }
-/* the station is ink on either basemap: its ring takes the map's text tone, so it shows on the dark one too */
-.stop-ping.is-rail { width: 34px; height: 34px; color: var(--map-text); }
-.stop-ping .ring {
-  position: absolute; inset: 0; border-radius: 999px;
-  border: 2px solid currentColor;
-  animation: stop-ring 2s var(--ease-out-soft) 3;
-}
-.stop-ping .core {
-  position: absolute; inset: 4px; border-radius: 999px;
-  background: currentColor;
-  box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(0, 0, 0, 0.45);
-}
-.stop-ping-marker.is-both .stop-ping .core {
-  background: linear-gradient(90deg, var(--color-kb) 50%, var(--color-mzk) 50%);
-}
-@keyframes stop-ring {
-  60% { transform: scale(1.9); opacity: 0; }
-  61% { transform: none; opacity: 0; }
-}
-
 /* smooth glide between GPS fixes; frozen during zoom/pan/flyTo movement */
 .leaflet-marker-icon.veh-marker { transition: transform 0.9s linear; }
 .leaflet-zoom-anim .leaflet-marker-icon,
@@ -806,7 +779,7 @@ button,
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .leaflet-marker-icon.veh-marker { transition: none; }
-  .veh-wrap, .stop-ping .ring, .user-loc-pulse { animation: none; }
+  .veh-wrap, .user-loc-pulse { animation: none; }
   .veh-arrow, .veh-pill { transition: none; }
   .xmas-bulb { animation: none; }
   .skeleton::after { animation: none; display: none; }

@@ -62,6 +62,11 @@ export const ACCENT_MZK = "#3b82f6";
 /** Metropolia GZM brand amber (apart from KB red and MZK blue). */
 export const BRAND_GZM = "#a16207";
 
+/** Every stop of every operator on the map: the brand violet (`--color-brand`), white glyph at 5.7:1. */
+export const STOP_COLOR = "#6153d0";
+/** A stop a tram calls at: teal, apart from the violet stops and the amber GZM vehicles, white glyph at 5.5:1. */
+export const TRAM_STOP_COLOR = "#0f766e";
+
 /** Check if a line or operator belongs to MZK Bielsko-Biała. */
 export function isMzk(operator?: string | null, line?: string | null): boolean {
   if (operator === "MZK") return true;
