@@ -343,8 +343,8 @@
         input?.blur();
       }
     };
-    document.addEventListener("pointerdown", onPointerDown);
-    return () => document.removeEventListener("pointerdown", onPointerDown);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
   });
 
   // Pre-normalized stop and line indexes: lazy until search is first focused
@@ -771,7 +771,8 @@
   bind:this={wrap}
   onfocusout={(e) => {
     const next = e.relatedTarget as Node | null;
-    if (!next || (!wrap?.contains(next) && !dropdown?.contains(next))) isFocused = false;
+    // relatedTarget is null on mobile touch taps and virtual-keyboard dismiss; outside taps are handled by pointerdown
+    if (next && !wrap?.contains(next) && !dropdown?.contains(next)) isFocused = false;
   }}
   class="flex h-full min-w-0 flex-1 items-center gap-2"
 >
@@ -851,16 +852,17 @@
                 {@const itemIndex = offsets[si] + j}
                 {@const isSelected = itemIndex === hiIdx}
                 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
-                <!-- keys reach the options through the input's aria-activedescendant; the press keeps focus in the input -->
+                <!-- keys reach the options through the input's aria-activedescendant; mousedown keeps focus in the input without cancelling touch taps -->
                 <div
                   id={optionId(itemIndex)}
                   role="option"
                   aria-selected={isSelected}
                   onmouseenter={() => (hiKey = itemKey(it))}
-                  onpointerdown={(e) => {
+                  onmousedown={(e) => {
                     e.preventDefault();
                   }}
                   onclick={() => pick(it)}
+                  class="cursor-pointer"
                 >
                   <span
                     class="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-[13px] {isSelected
