@@ -104,6 +104,7 @@
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import ShareLink from "@/components/ui/ShareLink.svelte";
   import type { FleetCity } from "@/lib/client/fleet";
+  import { isXmasFleet, xmasLightsSvg } from "@/lib/client/festive";
   import { trainLabel } from "@/lib/client/rail";
   import { foldText } from "@/lib/shared/fleet";
   import { lineAgency, sideAgency } from "@/lib/shared/cities";
@@ -428,7 +429,7 @@
     aria-label={`${hash}${labelOf(v)}, ${[v.model, v.company, statusText(v), s === "active" && v.direction ? `kierunek ${v.direction}` : ""]
       .filter(Boolean)
       .join(", ")}`}
-    class="flex min-w-0 flex-col overflow-hidden border border-hairline bg-surface text-left transition-[background-color,border-color] hover:border-tint/15 hover:bg-surface-2 {desktop
+    class="relative flex min-w-0 flex-col overflow-hidden border border-hairline bg-surface text-left transition-[background-color,border-color] hover:border-tint/15 hover:bg-surface-2 {desktop
       ? 'rounded-2xl'
       : 'rounded-[14px]'} {cls}"
   >
@@ -457,6 +458,8 @@
         <span class="truncate text-[12px] text-text-mute">{s === "waiting" ? waitText(v) : depotText(v)}</span>
       {/if}
     </span>
+    <!-- constant markup from numbers (lib/client/festive.ts) -->
+    {#if isXmasFleet(city, v.sideNumber)}{@html xmasLightsSvg(desktop ? 12 : 10, 10, 5, -4)}{/if}
   </button>
 {/snippet}
 

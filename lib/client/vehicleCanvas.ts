@@ -19,6 +19,7 @@ import { registerCanvasHitLayer } from "./canvasHit";
 import { CITY, cityOfId, getPageCity, type City } from "./city";
 import { blitOrigin, snapPad, SpriteLru, spriteBox } from "./canvasSprite";
 import { getDevicePerf, onPixelRatioChange } from "./devicePerf";
+import { isXmasVehicle, stadiumPoints, XMAS_BULBS, XMAS_STEP_MS, XMAS_WIRE } from "./festive";
 import { shouldUseDots } from "./fleetMarkers";
 import { delayClass, delayTxt, displayStopName, transitMode, vehColor, type TransitMode } from "./format";
 import { PH_BUS_FILL, PH_NAV_ARROW_FILL, PH_SUBWAY_FILL, PH_TRAIN_FILL, PH_TRAM_FILL } from "./leafletIcons";
@@ -580,9 +581,11 @@ export class VehicleCanvasRenderer {
     scheduled: boolean,
     net: City,
     mobile: boolean,
+    /** the Christmas light string's chase step (0..2), -1 = no lights */
+    xmasPhase: number,
   ): PillSprite {
     const rail = CITY[net].rail === true;
-    const key = `${line}|${color}|${operator ?? ""}|${agency ?? ""}|${mode}|${hasHeading ? 1 : 0}|${scheduled ? 1 : 0}|${rail ? 1 : 0}|${mobile ? 1 : 0}`;
+    const key = `${line}|${color}|${operator ?? ""}|${agency ?? ""}|${mode}|${hasHeading ? 1 : 0}|${scheduled ? 1 : 0}|${rail ? 1 : 0}|${mobile ? 1 : 0}|${xmasPhase}`;
     const hit = this.sprites.get(key);
     if (hit) return hit;
 
@@ -671,6 +674,23 @@ export class VehicleCanvasRenderer {
       roundRectPath(g, px - 0.75, py - 0.75, pillW + 1.5, pillH + 1.5, (pillH + 1.5) / 2);
       g.stroke();
       g.restore();
+
+      // 2b. Christmas lights: a wire 2 px outside the ring, bulbs on it (the margins hold their 1.75 px radius)
+      if (xmasPhase >= 0) {
+        g.save();
+        g.strokeStyle = XMAS_WIRE;
+        g.lineWidth = 1;
+        roundRectPath(g, px - 2, py - 2, pillW + 4, pillH + 4, (pillH + 4) / 2);
+        g.stroke();
+        const pts = stadiumPoints(px - 2, py - 2, pillW + 4, pillH + 4, 6);
+        for (let i = 0; i < pts.length; i++) {
+          g.fillStyle = XMAS_BULBS[(i + 3 - xmasPhase) % 3];
+          g.beginPath();
+          g.arc(pts[i].x, pts[i].y, 1.75, 0, TAU);
+          g.fill();
+        }
+        g.restore();
+      }
 
       let curX = px + padL;
       if (hasHeading) curX += arrowSize + gap;
@@ -805,6 +825,8 @@ export class VehicleCanvasRenderer {
 
     const useDots = shouldUseDots(zoom, this.resolvedCount, this.perf.maxPillsInView, alwaysPills);
     const mobile = this.map.getSize().x < 768;
+    // the lights chase on the frames the fleet draws anyway (~4 Hz at city zoom); still under reduced motion
+    const xmasPhase = prefersReducedMotion() ? 0 : Math.floor(performance.now() / XMAS_STEP_MS) % 3;
 
     if (useDots) {
       // Batched dot mode: group visible resolved items by fill color (~3–6 draw calls total)
@@ -840,6 +862,20 @@ export class VehicleCanvasRenderer {
         ctx.fillStyle = color;
         ctx.fill();
         ctx.stroke();
+      }
+
+      // a Christmas vehicle's dot: its white ring split into the three bulb colours, turning with the chase
+      ctx.lineWidth = 2;
+      for (let i = 0; i < this.resolvedCount; i++) {
+        const item = this.resolved[i];
+        if (item.vehicle.id === this.hoverId || !isXmasVehicle(item.vehicle, cityOfId(item.vehicle.id))) continue;
+        for (let k = 0; k < 3; k++) {
+          const a = ((k + xmasPhase) * TAU) / 3 - Math.PI / 2;
+          ctx.beginPath();
+          ctx.arc(item.cx, item.cy, DOT_RADIUS + 1, a, a + TAU / 3);
+          ctx.strokeStyle = XMAS_BULBS[k];
+          ctx.stroke();
+        }
       }
 
       // Hovered dot drawn last AND recorded last so hit-test always matches top-most paint order
@@ -884,7 +920,8 @@ export class VehicleCanvasRenderer {
       const hasHeading = item.heading !== null || this.anim.headingKnown(v.id) || v.bearing != null;
       const mode = transitMode(v.operator, v.vehicle_type);
       const net = cityOfId(v.id);
-      const sprite = this.getPillSprite(v.line, item.color, v.operator, v.agency, mode, hasHeading, !!v.scheduled, net, mobile);
+      const xmas = isXmasVehicle(v, net) ? xmasPhase : -1;
+      const sprite = this.getPillSprite(v.line, item.color, v.operator, v.agency, mode, hasHeading, !!v.scheduled, net, mobile, xmas);
 
       if (v.id === this.hoverId) {
         hoveredItem = item;

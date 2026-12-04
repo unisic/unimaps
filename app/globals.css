@@ -397,6 +397,25 @@ button,
 .veh-motion .leaflet-marker-icon.veh-marker { transition: none; }
 .veh-motion .veh-arrow { transition: none; }
 
+/* Christmas livery (lib/client/festive.ts): a light string around a box, its bulbs chasing in three steps.
+   The tracked map pill and the /brygady card wear this one, the fleet canvas draws its own (vehicleCanvas.ts);
+   1650 ms = 3 x XMAS_STEP_MS, the wire is XMAS_WIRE. */
+.xmas-lights {
+  position: absolute; pointer-events: none; overflow: visible;
+  top: calc(var(--o) * -1); left: calc(var(--o) * -1);
+  width: calc(100% + 2 * var(--o)); height: calc(100% + 2 * var(--o));
+}
+.xmas-wire { fill: none; stroke: #1f3d2b; stroke-width: 1px; }
+.xmas-bulb {
+  fill: none; stroke-width: var(--b); stroke-linecap: round;
+  stroke-dasharray: 0 calc(var(--g) * 3);
+  stroke-dashoffset: calc(var(--g) * var(--i) * -1);
+  animation: xmas-chase 1650ms steps(3) infinite;
+}
+@keyframes xmas-chase {
+  to { stroke-dashoffset: calc(var(--g) * (var(--i) + 3) * -1); }
+}
+
 /* ---------- leaflet skin (both themes) ---------- */
 
 /* what is drawn on the map contrasts with the basemap, and the basemap is its own choice (kb:baseLayer), not the
@@ -789,6 +808,7 @@ button,
   .leaflet-marker-icon.veh-marker { transition: none; }
   .veh-wrap, .stop-ping .ring, .user-loc-pulse { animation: none; }
   .veh-arrow, .veh-pill { transition: none; }
+  .xmas-bulb { animation: none; }
   .skeleton::after { animation: none; display: none; }
   /* entrances fade on their own timing; a list's rows together (:nth-child(n): the delays' specificity, later) */
   .animate-rise, .animate-drop, .animate-pop, .animate-sheet-in { animation-name: fade; }

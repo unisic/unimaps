@@ -7,6 +7,7 @@
   import { CITY, cityOfId } from "@/lib/client/city";
   import { lineAgency } from "@/lib/shared/cities";
   import { displayStopName, formatPlatform, isBusStation, isMzk, operatorColor, transitMode, withoutRequestTail } from "@/lib/client/format";
+  import { isXmasVehicle } from "@/lib/client/festive";
   import { makeVehicleIcon } from "@/lib/client/leafletIcons";
   import { prefersReducedMotion } from "@/lib/client/motion";
   import { RAIL_SMOOTH_M, RAIL_SNAP_M } from "@/lib/client/rail";
@@ -82,8 +83,10 @@
   });
   const sched = $derived(lastLive?.scheduled === true);
   const mode = $derived(transitMode(op, (lastLive ?? vehMeta)?.vehicle_type));
+  const xmasVeh = $derived(lastLive ?? vehMeta);
+  const xmas = $derived(xmasVeh != null && isXmasVehicle(xmasVeh, cityOfId(xmasVeh.id)));
   const iconKey = $derived(
-    iconLine === null ? null : `${iconLine}|${lineColor}|${op}|${tripAgency ?? ""}|${mode}|${iconHeading ? 1 : 0}|${sched ? 1 : 0}|${city}`,
+    iconLine === null ? null : `${iconLine}|${lineColor}|${op}|${tripAgency ?? ""}|${mode}|${iconHeading ? 1 : 0}|${sched ? 1 : 0}|${city}|${xmas ? 1 : 0}`,
   );
   const staticLat = $derived(trip?.vehicle?.lat ?? (trip?.isLive && vehMeta ? vehMeta.lat : null));
   const staticLon = $derived(trip?.vehicle?.lon ?? (trip?.isLive && vehMeta ? vehMeta.lon : null));
@@ -140,14 +143,14 @@
     let cur = tracked;
     if (!cur) {
       const marker = L.marker(pos, {
-        icon: makeVehicleIcon(iconLine, lineColor, heading, op, mode, sched, tripAgency, city),
+        icon: makeVehicleIcon(iconLine, lineColor, heading, op, mode, sched, tripAgency, city, xmas),
         pane: BUS_PANE,
         keyboard: false,
       }).addTo(map);
       cur = { marker, key: iconKey };
       tracked = cur;
     } else if (cur.key !== iconKey) {
-      cur.marker.setIcon(makeVehicleIcon(iconLine, lineColor, heading, op, mode, sched, tripAgency, city));
+      cur.marker.setIcon(makeVehicleIcon(iconLine, lineColor, heading, op, mode, sched, tripAgency, city, xmas));
       cur.key = iconKey;
       anim.refreshViewDom(TRACKED);
     }

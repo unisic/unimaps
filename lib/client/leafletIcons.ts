@@ -7,6 +7,7 @@
 import L from "leaflet";
 import { CITY, getPageCity, type City } from "@/lib/client/city";
 import { agencyStyle, lineAgency } from "@/lib/shared/cities";
+import { xmasLightsSvg } from "./festive";
 import type { TransitMode } from "./format";
 
 export function escapeHtml(s: string): string {
@@ -90,6 +91,8 @@ export function makeVehicleIcon(
   agency?: string,
   /** the vehicle's network (`cityOfId(v.id)`), when it is not the page's: a rail network's pill shows its mark */
   city?: City,
+  /** Christmas livery (`isXmasVehicle`): the pill wears the light string */
+  xmas = false,
 ): L.DivIcon {
   const hasHeading = bearing != null && Number.isFinite(bearing);
   const arrow = hasHeading
@@ -124,6 +127,7 @@ export function makeVehicleIcon(
       arrow +
       brandIcon +
       `<span class="veh-line">${escapeHtml(line || "?")}</span>` +
+      (xmas ? xmasLightsSvg(13, 6, 3.5, 2) : "") +
       `</div></div>`,
     iconSize: [40, 40],
     iconAnchor: [20, 20],
