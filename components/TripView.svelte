@@ -58,14 +58,17 @@
     isBusStation,
     isMzk,
     notStartedEta,
+    nowSecs,
     operatorColor,
     secsFromHHMM,
     stopClock,
     stopDelay,
+    stopVisitAt,
     stopVisitIndex,
     tripHeaderDelay,
     tripMark,
     untilSecs,
+    wallElapsed,
     wrapDay,
     transitMode,
     tripTimeMatchesStop,
@@ -158,6 +161,11 @@
 
   const clock = useNow();
   const now = $derived(clock.current);
+  /* the epoch on `now`'s tick: an anchored course reads only this one value */
+  const nowTs = $derived.by(() => {
+    void now;
+    return serverNowSec();
+  });
   const alertByKey = $derived(new Map(alerts.current.map((a) => [a.key, a])));
   /** alert key of the stop row whose 3/5/10 min picker is open */
   let alertMenu = $state<string | null>(null);
@@ -283,6 +291,12 @@
 
   /* own deriveds so the work below reruns only when these fields change, not on every new trip object */
   const rawTimes = $derived(trip.rawTimes);
+  /** the visit of the stop row the course was opened from, -1 = none (the clock then guesses the day) */
+  const anchorVisit = $derived(
+    trip.stop && trip.stopPlanTs != null
+      ? stopVisitAt(rawTimes, trip.stop, nowSecs(new Date(trip.stopPlanTs * 1000)))
+      : -1,
+  );
   const tripStops = $derived(trip.stops);
   const shapeId = $derived(trip.shapeId);
   const routed = $derived(trip.routed);
@@ -338,7 +352,9 @@
     // a cancelled course without a vehicle goes nowhere
     if (trip.canceled) return { index: 0, isAtStop: false, progress: 0 };
     // no live GPS fix: by the clock (a predicted train by its per-stop forecasts)
-    return clockActiveStop(times, now, predicted);
+    const plan = trip.stopPlanTs;
+    const anchor = plan != null && anchorVisit >= 0 ? { index: anchorVisit, elapsed: wallElapsed(plan, nowTs) } : undefined;
+    return clockActiveStop(times, now, predicted, anchor);
   });
 
   const vti = $derived(activeStop.index);
@@ -662,7 +678,7 @@
               <span class="shrink-0 text-text-faint">Z rozkładu</span>
             {:else if liveMark === "live"}
               <span class="inline-flex shrink-0 items-center gap-1.5 font-medium text-good">
-                <span class="h-1.5 w-1.5 animate-pulse-dot rounded-full bg-good" aria-hidden="true"></span>
+                <span class="h-1.5 w-1.5 rounded-full bg-good" aria-hidden="true"></span>
                 Na żywo
               </span>
             {:else if liveMark === "predicted"}
@@ -764,7 +780,7 @@
                 menuAt = null;
                 onOpenVehicleCard(side);
               }}
-              class="tap group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text transition-colors hover:bg-tint/5"
+              class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5 active:bg-tint/8"
             >
               <Icon icon={CardsIcon} class="text-[17px] text-text-mute" />
               <span class="min-w-0 flex-1">
@@ -786,7 +802,7 @@
                 menuAt = null;
                 onOpenAlerts(alertsCtx);
               }}
-              class="tap flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text transition-colors hover:bg-tint/5"
+              class="tap-row flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text hover:bg-tint/5 active:bg-tint/8"
             >
               <Icon icon={WarningCircleIcon} class="text-[17px] {ownAlerts.length ? 'text-late' : 'text-text-mute'}" />
               <span class="min-w-0 flex-1">Utrudnienia</span>
