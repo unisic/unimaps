@@ -212,7 +212,10 @@
   let pull = $state.raw<{ id: number; y: number; t: number; from: number } | null>(null);
   let pullY = $state(0);
   /** below the screen: entering (until two frames are painted) or leaving after a dismissing pull */
-  let away = $state<"enter" | "leave" | null>(phone && !prefersReducedMotion() ? "enter" : null);
+  const slides = phone && !prefersReducedMotion();
+  /* the scrim fades with `away` by a transition, not an entrance animation: Chrome starts no transition on a property
+     whose animation is removed in the same style change, so a throw mid-entrance would cut the scrim to 0 */
+  let away = $state<"enter" | "leave" | null>(slides ? "enter" : null);
   let travelMs = $state(350);
   let leaveTimer: ReturnType<typeof setTimeout> | undefined;
   onMount(() => {
@@ -1061,7 +1064,13 @@
 {/snippet}
 
 <div class="fixed inset-0 z-[2000] flex items-end justify-center md:items-center md:p-6">
-  <div class="absolute inset-0 animate-scrim bg-black/65 md:animate-fade" onclick={onClose} aria-hidden="true"></div>
+  <div
+    class="absolute inset-0 bg-black/65 md:animate-fade {slides ? '' : 'animate-scrim'}"
+    style:opacity={away ? 0 : undefined}
+    style:transition="opacity {travelMs}ms var(--ease-spring)"
+    onclick={onClose}
+    aria-hidden="true"
+  ></div>
   <!-- on a phone the second shadow is 24 px of the panel's ground under it: a pull up lifts it off the screen's edge -->
   <div
     bind:this={panel}

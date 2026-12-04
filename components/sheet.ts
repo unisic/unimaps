@@ -93,6 +93,16 @@ export function rubberband(overshoot: number, dimension: number, constant = 0.45
   return (overshoot * dimension * constant) / (dimension + constant * Math.abs(overshoot));
 }
 
+/** Release velocity in px/s (positive = downward): from the oldest drag sample (oldest first) of the last 80 ms
+ *  before the release to the release itself. A finger that slows or holds before lifting reads slower the longer it
+ *  holds, 0 after 80 ms still. */
+export function releaseVelocity(moves: readonly { y: number; t: number }[], release: { y: number; t: number }): number {
+  const first = moves.find((m) => m.t >= release.t - 80);
+  if (!first) return 0;
+  const dt = (release.t - first.t) / 1000;
+  return dt > 0.008 ? (release.y - first.y) / dt : 0;
+}
+
 /** Settle duration (ms) for a sheet released `distance` px from its target (positive = downward) at `velocity` px/s
  *  (same sign convention). 2250 = 1000 x 2.25, the initial slope (0.72 / 0.32) of --ease-spring: the sheet leaves
  *  the finger at the finger's speed, clamped to 200-450 ms. Slower than 50 px/s, or away from the target: 350 ms. */

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { LEVEL_FILL, addDays, backAfterKey, backAt, dayLevel, dayText, fmtDay } from "@/lib/client/statusDays";
+  import { LEVEL_FILL, backAfterKey, backAt, barDay, dayLevel, dayText, fmtDay } from "@/lib/client/statusDays";
   import type { DayTuple } from "@/lib/shared/status";
 
   /* One bar per Warsaw day, today last. One tab stop with slider semantics: the picked day's text is both the
@@ -7,7 +7,7 @@
   let {
     days,
     n,
-    from,
+    today,
     label,
     thin = false,
     extra = () => [],
@@ -15,8 +15,8 @@
     days: DayTuple[];
     /** bars shown, the newest */
     n: number;
-    /** Warsaw date of days[0] */
-    from: string;
+    /** Warsaw date of the last bar */
+    today: string;
     label: string;
     thin?: boolean;
     /** more tooltip lines for a "YYYY-MM-DD" day: its incidents */
@@ -32,7 +32,7 @@
   let width = $state(0);
   let tipWidth = $state(0);
 
-  const day = $derived(addDays(from, days.length - shown.length + pick));
+  const day = $derived(barDay(today, shown.length, pick));
   const lines = $derived(shown.length ? [fmtDay(day, "short"), ...dayText(shown[pick]), ...extra(day)] : []);
   const GAP = 2;
   const MARK = "after:absolute after:inset-x-0 after:-bottom-1 after:h-0.5 after:rounded-full";

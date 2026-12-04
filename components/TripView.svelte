@@ -58,14 +58,17 @@
     isBusStation,
     isMzk,
     notStartedEta,
+    nowSecs,
     operatorColor,
     secsFromHHMM,
     stopClock,
     stopDelay,
+    stopVisitAt,
     stopVisitIndex,
     tripHeaderDelay,
     tripMark,
     untilSecs,
+    wallElapsed,
     wrapDay,
     transitMode,
     tripTimeMatchesStop,
@@ -89,7 +92,6 @@
   } from "@/lib/client/types";
   import { stopToAnnounce, type Announced } from "@/lib/shared/announce";
   import { agencyStyle, lineAgency } from "@/lib/shared/cities";
-  import { warsawDateISO } from "@/lib/shared/departures";
   import { progressFromVehicle, stopAlongFor } from "@/lib/shared/trip-progress";
 
   let {
@@ -159,10 +161,10 @@
 
   const clock = useNow();
   const now = $derived(clock.current);
-  /* the Warsaw date on the same tick as `now`, so the two never straddle midnight apart */
-  const today = $derived.by(() => {
+  /* the epoch on `now`'s tick: an anchored course reads only this one value */
+  const nowTs = $derived.by(() => {
     void now;
-    return warsawDateISO(serverNowSec());
+    return serverNowSec();
   });
   const alertByKey = $derived(new Map(alerts.current.map((a) => [a.key, a])));
   /** alert key of the stop row whose 3/5/10 min picker is open */
@@ -289,6 +291,12 @@
 
   /* own deriveds so the work below reruns only when these fields change, not on every new trip object */
   const rawTimes = $derived(trip.rawTimes);
+  /** the visit of the stop row the course was opened from, -1 = none (the clock then guesses the day) */
+  const anchorVisit = $derived(
+    trip.stop && trip.stopPlanTs != null
+      ? stopVisitAt(rawTimes, trip.stop, nowSecs(new Date(trip.stopPlanTs * 1000)))
+      : -1,
+  );
   const tripStops = $derived(trip.stops);
   const shapeId = $derived(trip.shapeId);
   const routed = $derived(trip.routed);
@@ -344,7 +352,9 @@
     // a cancelled course without a vehicle goes nowhere
     if (trip.canceled) return { index: 0, isAtStop: false, progress: 0 };
     // no live GPS fix: by the clock (a predicted train by its per-stop forecasts)
-    return clockActiveStop(times, now, predicted, trip.serviceDate ? { service: trip.serviceDate, today } : undefined);
+    const plan = trip.stopPlanTs;
+    const anchor = plan != null && anchorVisit >= 0 ? { index: anchorVisit, elapsed: wallElapsed(plan, nowTs) } : undefined;
+    return clockActiveStop(times, now, predicted, anchor);
   });
 
   const vti = $derived(activeStop.index);
@@ -770,7 +780,7 @@
                 menuAt = null;
                 onOpenVehicleCard(side);
               }}
-              class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5"
+              class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5 active:bg-tint/8"
             >
               <Icon icon={CardsIcon} class="text-[17px] text-text-mute" />
               <span class="min-w-0 flex-1">
@@ -792,7 +802,7 @@
                 menuAt = null;
                 onOpenAlerts(alertsCtx);
               }}
-              class="tap-row flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text hover:bg-tint/5"
+              class="tap-row flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text hover:bg-tint/5 active:bg-tint/8"
             >
               <Icon icon={WarningCircleIcon} class="text-[17px] {ownAlerts.length ? 'text-late' : 'text-text-mute'}" />
               <span class="min-w-0 flex-1">Utrudnienia</span>

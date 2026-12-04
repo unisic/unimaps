@@ -32,8 +32,7 @@
         {/if}
       </span>
       <span class="relative flex h-3.5 min-w-[2.5rem] flex-1 items-center" aria-hidden="true">
-        <!-- stat-bar: FleetStatsView grows it once, on mount -->
-        <span class="stat-bar flex h-full overflow-hidden rounded-r" style:width="{Math.max(w, r.value > 0 ? 1 : 0)}%">
+        <span class="flex h-full overflow-hidden rounded-r" style:width="{Math.max(w, r.value > 0 ? 1 : 0)}%">
           {#if r.part === undefined}
             <span class="h-full w-full" style:background={color}></span>
           {:else}

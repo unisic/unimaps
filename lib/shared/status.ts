@@ -83,7 +83,8 @@ export interface StatusBody {
   checked_at: number;
   cities: CityStatus[];
   sample_sec?: number;
-  /** Warsaw date ("YYYY-MM-DD") of `days[0]` */
+  /** Warsaw date ("YYYY-MM-DD") of `days[0]`; the page counts back from `checked_at` instead, so a `days` of another
+   *  length still ends today (test/status-vector.test.ts checks the two agree) */
   days_from?: string;
   /** newest first, at most 50 */
   incidents?: Incident[];

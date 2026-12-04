@@ -465,6 +465,27 @@ export function serviceMinute(date: string, today: string, clockMin: number): nu
   return date === today ? clockMin : date === offsetDateISO(today, -1) ? clockMin + 1440 : null;
 }
 
+/** The visit of `stop` planned to depart at the clock time of `planSecs` (seconds of day): the anchor of a course
+ *  opened from that row; -1 when no visit or more than one has that minute. */
+export function stopVisitAt(times: TripTime[], stop: Stop, planSecs: number): number {
+  const minute = (s: number) => Math.floor(s / 60) % 1440;
+  let found = -1;
+  for (let i = 0; i < times.length; i++) {
+    const s = secsFromHHMM(times[i].departure_time);
+    if (s == null || minute(s) !== minute(planSecs) || !tripTimeMatchesStop(times[i], stop)) continue;
+    if (found >= 0) return -1;
+    found = i;
+  }
+  return found;
+}
+
+/** Seconds from `fromTs` to `toTs` (epoch s) on the Warsaw wall clock, the scale of a course's printed times: the
+ *  elapsed time plus the DST offset change between them (a 01:30 to 03:30 night of 2026-03-29 is 2 h, not 1 h). */
+export function wallElapsed(fromTs: number, toTs: number): number {
+  const off = (ts: number) => Math.round((((nowSecs(new Date(ts * 1000)) - ts) % 86400) + 86400) % 86400 / 3600) * 3600;
+  return toTs - fromTs + off(toTs) - off(fromTs);
+}
+
 /** seconds-of-day difference folded into ±12 h (a post-midnight time against a pre-midnight one) */
 export const wrapDay = (d: number): number => (d > 43200 ? d - 86400 : d < -43200 ? d + 86400 : d);
 
@@ -484,44 +505,46 @@ const DAY_FOLD_MARGIN = 6 * 3600;
  * times run on past 86400 (00:05 after 23:52) and "now" is placed on the course's side of midnight
  * (±12 h around its first stop). Any other course is read on the day of "now", moved a day only when that puts
  * "now" within `DAY_FOLD_MARGIN` of the course: without the service date it cannot tell days further apart.
- * `days` ("YYYY-MM-DD", Warsaw): the course's service day and today, so "now" is read on the course's own day.
+ * `anchor`: the tapped visit's index in `times` and the wall-clock seconds since its planned departure
+ * (`wallElapsed` from the row's planned epoch to now), so "now" is read on the course's own clock with no day guess.
  */
 export function clockActiveStop(
   times: Pick<TripTime, "departure_time" | "estimate">[],
   now: number,
   predicted: boolean,
-  days?: { service: string; today: string },
+  anchor?: { index: number; elapsed: number },
 ): ActiveStopResult {
   if (!times.length) return { index: 0, isAtStop: false, progress: 0 };
   let carry = 0;
   let last: number | null = null;
   const at: Array<number | null> = [];
+  let anchorAt: number | null = null;
   for (const t of times) {
     const s = secsFromHHMM(t.departure_time);
     if (s != null) {
       if (last != null && s + carry < last - 43200) carry += 86400;
       last = s + carry;
+      if (anchor?.index === at.length) anchorAt = last + anchor.elapsed;
     }
     at.push(s == null || last == null ? null : last + (predicted ? (t.estimate?.time_diff ?? 0) : 0));
   }
   const first = at.find((s) => s != null) ?? null;
   const near = (t: number) => first != null && last != null && t >= first - DAY_FOLD_MARGIN && t <= last + DAY_FOLD_MARGIN;
-  // whole days from the service day to today: date-only ISO strings parse as UTC midnight, so DST cannot skew it
-  const shift = days ? (Date.parse(days.today) - Date.parse(days.service)) / 86_400_000 : NaN;
-  // a dated course: "now" on its service day's clock. Undated, a course across midnight: "now" on its side (±12 h
-  // around its first stop); else "now" as it is, unless only a day's shift brings it near the course (a 00:10
-  // course opened at 23:55, a 23:00 one seen at 00:10)
-  const nowU = Number.isInteger(shift)
-    ? now + shift * 86400
-    : carry > 0 && first != null
-      ? first + wrapDay(now - first)
-      : near(now)
-        ? now
-        : near(now + 86400)
-          ? now + 86400
-          : near(now - 86400)
-            ? now - 86400
-            : now;
+  // anchored: "now" on the course's own clock. Else a course across midnight: "now" on its side (±12 h around its
+  // first stop); else "now" as it is, unless only a day's shift brings it near the course (a 00:10 course opened
+  // at 23:55, a 23:00 one seen at 00:10)
+  const nowU =
+    anchorAt != null
+      ? anchorAt
+      : carry > 0 && first != null
+        ? first + wrapDay(now - first)
+        : near(now)
+          ? now
+          : near(now + 86400)
+            ? now + 86400
+            : near(now - 86400)
+              ? now - 86400
+              : now;
   for (let i = 0; i < times.length; i++) {
     const s = at[i];
     if (s != null && s > nowU) {

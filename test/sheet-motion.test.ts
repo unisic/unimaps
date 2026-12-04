@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { handoffFrom, rubberband, settleMs, topSheet, trackSheet } from "../components/sheet";
+import { handoffFrom, releaseVelocity, rubberband, settleMs, topSheet, trackSheet } from "../components/sheet";
 import { easeSpring } from "../lib/client/motion";
 
 describe("sheet settle duration", () => {
@@ -24,8 +24,38 @@ describe("sheet settle duration", () => {
   it("falls back to 350 ms without a meaningful velocity toward the target", () => {
     assert.equal(settleMs(200, 0), 350);
     assert.equal(settleMs(200, 49), 350);
+    // 50 px/s and up counts: a slow push past the threshold takes the slow end of the clamp
+    assert.equal(settleMs(200, 50), 450);
+    assert.equal(settleMs(200, 60), 450);
     assert.equal(settleMs(200, -1500), 350);
     assert.equal(settleMs(0, 1500), 350);
+  });
+});
+
+describe("sheet release velocity", () => {
+  // 1500 px/s downward: 15 px every 10 ms, then the finger holds at y 235 and lifts `hold` ms after the last move
+  const flick = Array.from({ length: 10 }, (_, i) => ({ y: 100 + 15 * i, t: 1000 + 10 * i }));
+  const lift = (hold: number) => releaseVelocity(flick, { y: 235, t: 1090 + hold });
+
+  it("is the speed from the oldest sample of the last 80 ms to the release", () => {
+    assert.equal(lift(0), 1500);
+    // the oldest sample sits exactly 80 ms before the release (t 1050, y 175): it counts
+    assert.equal(lift(40), 750);
+    // the oldest sample in the window is 75 ms before the release (t 1050)
+    assert.equal(lift(35), 800);
+  });
+
+  it("falls to 0 as the finger holds before lifting", () => {
+    assert.deepEqual([0, 20, 40, 60, 79].map(lift), [1500, 1125, 750, 375, 0]);
+    assert.equal(lift(81), 0);
+    assert.equal(lift(400), 0);
+  });
+
+  it("needs one sample in the window, more than 8 ms before the release", () => {
+    assert.equal(releaseVelocity([], { y: 30, t: 20 }), 0);
+    assert.equal(releaseVelocity([{ y: 0, t: 0 }], { y: 30, t: 20 }), 1500);
+    assert.equal(releaseVelocity([{ y: 0, t: 0 }], { y: 15, t: 10 }), 1500);
+    assert.equal(releaseVelocity([{ y: 0, t: 0 }], { y: 10, t: 5 }), 0);
   });
 });
 
@@ -63,11 +93,10 @@ describe("sheet handoff", () => {
     assert.equal(topSheet(), undefined);
   });
 
-  it("starts from a sheet unmounted under 100 ms ago, from below after that", () => {
-    const release = trackSheet(() => a, () => 300);
-    release();
-    const gone = performance.now();
-    assert.equal(handoffFrom(gone + 50), 300);
-    assert.equal(handoffFrom(gone + 150), null);
+  it("starts from a sheet unmounted under 100 ms ago, from below after that", (t) => {
+    t.mock.method(performance, "now", () => 5000);
+    trackSheet(() => a, () => 217)();
+    assert.equal(handoffFrom(5099), 217);
+    assert.equal(handoffFrom(5100), null);
   });
 });
