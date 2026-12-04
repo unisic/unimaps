@@ -61,12 +61,12 @@ const ORGANISERS: Record<string, string> = {
 
 /**
  * zbiorkom agency of the rybnik feed -> the mytabor feeds its lines are in, the deciding one first:
- * short names repeat across mytabor's feeds ("10" is KMR's and Racibórz's), so only these are read,
- * and J-1 / S-1 are in MZK's feed as MZK lines and in Świerklany's as the gmina's own (the gmina wins).
+ * short names repeat across mytabor's feeds ("10" is KMR's and Racibórz's), so only these are read.
+ * J-1 and S-1 belong to MZK Jastrzębie-Zdrój (MZK feed), while L-1..L-7 carry Pawłowice's company.
  */
 const LINE_FEEDS: Record<string, string[]> = {
   default: ["KMR"],
-  JASTRZEBIE: ["SWIERKLANY", "MZK"],
+  JASTRZEBIE: ["MZK"],
   ZORY: ["BKM"],
 };
 
