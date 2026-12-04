@@ -35,6 +35,7 @@
   import { buildSearch, EMPTY_URL_STATE, historyStep, parseUrlState, type UrlState } from "@/lib/client/urlState";
   import { schedTripKey, vehicleTripKey } from "@/lib/shared/departures";
   import type { StatusBody } from "@/lib/shared/status";
+  import { appOutdated, NATIVE, pageUrl } from "@/lib/client/native";
   import { outageText } from "@/lib/client/outage";
   import type {
     ConnectionItinerary,
@@ -471,6 +472,9 @@
     }, 6000);
     return () => clearTimeout(t);
   });
+
+  /* the native app below public/app.json's minBuild (app/native.ts): sticky until closed for this page load */
+  let updateClosed = $state(false);
 
   /* the rider is in another city than the open one: offer the switch, once per page load and never a declined pair */
   let cityOffer = $state<City | null>(null);
@@ -1978,6 +1982,13 @@
 
   {#if toast}
     <Toast text={toast.text} onClose={closeToast} onPause={(p) => (toastPaused = p)} />
+  {:else if NATIVE && appOutdated.current && !updateClosed}
+    <Toast
+      text="Ta wersja aplikacji jest za stara"
+      actionLabel="Zaktualizuj"
+      onAction={() => location.assign("https://play.google.com/store/apps/details?id=app.unisic.map")}
+      onClose={() => (updateClosed = true)}
+    />
   {:else if cityOffer}
     {@const offered = cityOffer}
     <Toast
@@ -1993,7 +2004,7 @@
     <Toast
       text={outage}
       actionLabel="Status"
-      onAction={() => location.assign("/status")}
+      onAction={() => location.assign(pageUrl("/status"))}
       onClose={() => {
         outageClosed = true;
         outage = null;

@@ -6,6 +6,7 @@
   import Icon from "@/components/Icon.svelte";
   import { CheckIcon, ShareNetworkIcon } from "@/components/icon-paths";
   import IconButton from "@/components/ui/IconButton.svelte";
+  import { shareUrl } from "@/lib/client/native";
 
   let { title, path, grouped = false }: { title: string; path?: string; grouped?: boolean } = $props();
   let copied = $state(false);
@@ -17,6 +18,17 @@
 
   async function onShare() {
     const url = path ? new URL(path, window.location.href).href : window.location.href;
+    // the Android WebView has no navigator.share; the app's own page URL is https://localhost/... The literal define,
+    // not NATIVE: behind an imported constant the web build still emits the Capacitor chunk, unreferenced
+    if (process.env.UNIMAPS_NATIVE) {
+      const { Share } = await import("@capacitor/share");
+      try {
+        await Share.share({ title, url: shareUrl(url) });
+      } catch {
+        /* user cancelled the share sheet */
+      }
+      return;
+    }
     if (navigator.share) {
       try {
         await navigator.share({ title, url });

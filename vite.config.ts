@@ -57,40 +57,49 @@ function pages(): Plugin {
   };
 }
 
-export default defineConfig(({ command }) => ({
-  root: at("./app"),
-  publicDir: at("./public"),
-  appType: "mpa",
-  resolve: { alias: { "@": at(".") } },
-  define: {
-    // one service worker per build: PwaRegister registers /sw.js?v=<this>
-    __BUILD_ID__: JSON.stringify(command === "build" ? Date.now().toString(36) : "dev"),
-    "process.env.NODE_ENV": JSON.stringify(command === "build" ? "production" : "development"),
-  },
-  plugins: [svelte({ configFile: at("./svelte.config.mjs") }), pages()],
-  server: {
-    fs: { allow: [at(".")] },
-    host: process.env.HOST || "0.0.0.0",
-    port: Number(process.env.PORT) || 8080,
-    strictPort: true,
-    // /api goes to the server scripts/dev.mjs picked (KB_API_URL); xfwd hands it the client's address
-    proxy: {
-      "^/api(?:[/?]|$)": {
-        target: process.env.KB_API_URL || `http://127.0.0.1:${Number(process.env.KB_API_PORT) || 8081}`,
-        changeOrigin: true,
-        xfwd: true,
+export default defineConfig(({ command, mode }) => {
+  // `vite build --mode native`: the Capacitor app's web assets (capacitor.config.ts webDir), its API on another origin
+  const native = mode === "native";
+  return {
+    root: at("./app"),
+    publicDir: at("./public"),
+    appType: "mpa",
+    resolve: { alias: { "@": at(".") } },
+    define: {
+      // one service worker per build: PwaRegister registers /sw.js?v=<this>
+      __BUILD_ID__: JSON.stringify(command === "build" ? Date.now().toString(36) : "dev"),
+      "process.env.NODE_ENV": JSON.stringify(command === "build" ? "production" : "development"),
+      // lib/client/native.ts: "" on the web, so every native branch is dead code there
+      "process.env.UNIMAPS_NATIVE": JSON.stringify(native ? "1" : ""),
+      "process.env.UNIMAPS_API": JSON.stringify(
+        native ? (process.env.UNIMAPS_API || "https://map.unisic.app").replace(/\/+$/, "") : "",
+      ),
+    },
+    plugins: [svelte({ configFile: at("./svelte.config.mjs") }), pages()],
+    server: {
+      fs: { allow: [at(".")] },
+      host: process.env.HOST || "0.0.0.0",
+      port: Number(process.env.PORT) || 8080,
+      strictPort: true,
+      // /api goes to the server scripts/dev.mjs picked (KB_API_URL); xfwd hands it the client's address
+      proxy: {
+        "^/api(?:[/?]|$)": {
+          target: process.env.KB_API_URL || `http://127.0.0.1:${Number(process.env.KB_API_PORT) || 8081}`,
+          changeOrigin: true,
+          xfwd: true,
+        },
       },
     },
-  },
-  // the map chunk is import()ed after the city pick: found that late, these were optimized in two rounds and the
-  // first round's leaflet chunk no longer matched (SyntaxError on load); maplibre-gl-leaflet patches that one L
-  optimizeDeps: { include: ["leaflet", "maplibre-gl", "@maplibre/maplibre-gl-leaflet"] },
-  build: {
-    outDir: at("./out"),
-    emptyOutDir: true,
-    target: "es2022",
-    rolldownOptions: {
-      input: Object.keys(PAGES).map((f) => at(`./app/${f}`)),
+    // the map chunk is import()ed after the city pick: found that late, these were optimized in two rounds and the
+    // first round's leaflet chunk no longer matched (SyntaxError on load); maplibre-gl-leaflet patches that one L
+    optimizeDeps: { include: ["leaflet", "maplibre-gl", "@maplibre/maplibre-gl-leaflet"] },
+    build: {
+      outDir: at(native ? "./out-native" : "./out"),
+      emptyOutDir: true,
+      target: "es2022",
+      rolldownOptions: {
+        input: Object.keys(PAGES).map((f) => at(`./app/${f}`)),
+      },
     },
-  },
-}));
+  };
+});

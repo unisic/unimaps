@@ -180,6 +180,7 @@
   import { geocode, HttpError } from "@/lib/client/api";
   import { CITY, cityOfId, getPageCity, withCity } from "@/lib/client/city";
   import { isFleetCity } from "@/lib/client/fleet";
+  import { pageUrl } from "@/lib/client/native";
   import { ownFirst, RAIL_NET } from "@/lib/client/railOverlay";
   import { agencyStyle, isForeignAgency, lineAgency } from "@/lib/shared/cities";
   import { favorites } from "@/lib/client/favorites";
@@ -430,7 +431,7 @@
               keywords: "brygady brygada tabor woz wozy flota pojazdy kursy gdzie pojedzie historia",
               icon: BusIcon,
               run: () => {
-                window.location.href = `/brygady${withCity("", city)}`;
+                window.location.href = pageUrl(`/brygady${withCity("", city)}`);
               },
             },
           ]
@@ -666,7 +667,7 @@
       onPickVehicle(it.v);
       isFocused = false;
     } else if (it.kind === "fleet") {
-      window.location.href = `/brygady?tabor=${it.f.sideNumber}`;
+      window.location.href = pageUrl(`/brygady?tabor=${it.f.sideNumber}`);
       isFocused = false;
     } else if (it.kind === "line") {
       onOpenLine(it.l, it.city);

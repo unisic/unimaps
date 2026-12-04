@@ -106,7 +106,8 @@
     const p = new URLSearchParams();
     p.set("city", next);
     if (tab === "statystyki") p.set("widok", "statystyki");
-    window.history.pushState({}, "", `/brygady?${p.toString()}`);
+    // the page's own path: /brygady.html in the native app (a bare /brygady there is the map)
+    window.history.pushState({}, "", `${window.location.pathname}?${p.toString()}`);
     filters = DEFAULT_FILTERS;
     order = [];
     syncSearch();

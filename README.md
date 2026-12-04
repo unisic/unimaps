@@ -99,6 +99,14 @@ pointing at that server.
 smaller (`scripts/compress-static.mjs`). Production builds this repository's `main` inside the server's Docker
 image and serves `out/` from the server; see the server repository's README.
 
+## Android
+
+The Android app is a Capacitor 9 shell around the same pages (`capacitor.config.ts`, app id `app.unisic.map`).
+`npm run build:native` (Node.js 24, the Capacitor CLI requires it) builds the pages into `out-native/`
+(`vite build --mode native`) and copies them into `android/` (`cap sync android`). The app's pages are local
+files; its API is `UNIMAPS_API`, by default https://map.unisic.app; for a local server from the emulator:
+`UNIMAPS_API=http://10.0.2.2:8081 npm run build:native` (plain http also enables cleartext traffic in the app).
+
 ## Project layout
 
 - `app/`: one HTML file per page (`/`, `/brygady`, `/status`, `/prywatnosc`, the 404 page), an entry script for

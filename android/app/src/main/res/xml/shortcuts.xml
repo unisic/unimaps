@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="map"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_map"
+        android:shortcutLongLabel="@string/shortcut_map_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="https://map.unisic.app/"
+            android:targetPackage="app.unisic.map"
+            android:targetClass="app.unisic.map.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="fleet"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_fleet"
+        android:shortcutLongLabel="@string/shortcut_fleet_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="https://map.unisic.app/brygady"
+            android:targetPackage="app.unisic.map"
+            android:targetClass="app.unisic.map.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="status"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_status"
+        android:shortcutLongLabel="@string/shortcut_status_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="https://map.unisic.app/status"
+            android:targetPackage="app.unisic.map"
+            android:targetClass="app.unisic.map.MainActivity" />
+    </shortcut>
+</shortcuts>

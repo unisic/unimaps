@@ -80,6 +80,7 @@
   import ShareLink from "@/components/ui/ShareLink.svelte";
   import { cityOfSide, isNotFound, type FleetCity, type FleetSummaryItem } from "@/lib/client/fleet";
   import { fleetWatches, forgetFleetWatch, setFleetWatch } from "@/lib/client/alerts";
+  import { NATIVE } from "@/lib/client/native";
   import { useVehicleDetail, useVehicleHistory } from "@/lib/client/fleet.svelte";
   import { prefersReducedMotion } from "@/lib/client/motion";
   import { isXmasFleet, xmasLightsSvg } from "@/lib/client/festive";
@@ -661,16 +662,18 @@
         </p>
       </div>
       <div class="flex flex-wrap gap-2">
-        <button
-          type="button"
-          onclick={toggleWatch}
-          aria-pressed={on}
-          aria-disabled={watchBusy}
-          class="{PILL} aria-disabled:opacity-60 {on ? 'bg-primary-dim text-primary' : 'bg-surface-3 text-text hover:bg-tint/12'}"
-        >
-          <Icon icon={BellIcon} size={15} />
-          {on ? "Powiadomię, gdy wyjedzie" : "Powiadom, gdy wyjedzie"}
-        </button>
+        {#if !NATIVE}
+          <button
+            type="button"
+            onclick={toggleWatch}
+            aria-pressed={on}
+            aria-disabled={watchBusy}
+            class="{PILL} aria-disabled:opacity-60 {on ? 'bg-primary-dim text-primary' : 'bg-surface-3 text-text hover:bg-tint/12'}"
+          >
+            <Icon icon={BellIcon} size={15} />
+            {on ? "Powiadomię, gdy wyjedzie" : "Powiadom, gdy wyjedzie"}
+          </button>
+        {/if}
         {#if v.lastSeenAt > 0 && hasCoords && loc}
           <a
             href={mapHref(city, loc.lat, loc.lon)}
@@ -681,13 +684,15 @@
           </a>
         {/if}
       </div>
-      <p class="text-[12px] text-text-faint">
-        {watchHint?.side === v.sideNumber
-          ? watchHint.text
-          : on
-            ? "Dotknij, aby anulować. Powiadomienie wygasa po 24 godzinach."
-            : "Jedno powiadomienie, gdy ruszy w najbliższy kurs, także przy zamkniętej stronie."}
-      </p>
+      {#if !NATIVE}
+        <p class="text-[12px] text-text-faint">
+          {watchHint?.side === v.sideNumber
+            ? watchHint.text
+            : on
+              ? "Dotknij, aby anulować. Powiadomienie wygasa po 24 godzinach."
+              : "Jedno powiadomienie, gdy ruszy w najbliższy kurs, także przy zamkniętej stronie."}
+        </p>
+      {/if}
     </section>
   {/if}
 {/snippet}
