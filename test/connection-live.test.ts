@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { ConnectionLeg, Vehicle } from "../lib/client/types";
-import { alightSoon, indexVehicles, legBus, legVehicle, transferAtRisk } from "../lib/client/vehicleIndex";
+import { indexVehicles, legBus, legVehicle, transferAtRisk } from "../lib/client/vehicleIndex";
 
 const leg = (o: Partial<ConnectionLeg>): ConnectionLeg => ({
   line: "1", tripId: "1", headsign: "", fromStopId: "", fromStopName: "", toStopId: "", toStopName: "",
@@ -75,25 +75,5 @@ describe("transferAtRisk", () => {
     assert.equal(transferAtRisk(legs, [180, null]), false);
     assert.equal(transferAtRisk(legs, [60, -180]), true);
     assert.equal(transferAtRisk(legs, [300, 300]), false, "both late by the same: the next bus waits for nobody but leaves later");
-  });
-});
-
-describe("alightSoon", () => {
-  // the last pole at 49.8, 19.0; the bus's fix is AT_8 = 08:00, the leg arrives 08:10
-  const stop = (lat: number) => ({ stopId: "", stopName: "", arrivalTime: "", departureTime: "", lat, lon: 19 });
-  const l = leg({ arrivalSecs: 8 * 3600 + 600, stops: [stop(49.7), stop(49.8)] });
-  const D = "2026-10-29";
-
-  it("the bus heading for the last pole fires; a twin pole 20 m away does not", () => {
-    assert.equal(alightSoon(l, D, veh({ lat: 49.7, lon: 19, next_stop_lat: 49.8, next_stop_lon: 19 })), true);
-    assert.equal(alightSoon(l, D, veh({ lat: 49.7, lon: 19, next_stop_lat: 49.80018, next_stop_lon: 19 })), false);
-  });
-
-  it("a frozen stop index: near the pole fires only in the last 3 min before the delayed arrival", () => {
-    const near = { lat: 49.798, lon: 19, next_stop_lat: 49.7, next_stop_lon: 19 };
-    assert.equal(alightSoon(l, D, veh({ ...near, delay: 0 })), false, "10 min early: the way out of a loop");
-    assert.equal(alightSoon(l, D, veh({ ...near, delay: -420 })), true);
-    assert.equal(alightSoon(l, D, veh({ ...near, lat: 49.79, delay: -420 })), false, "1.1 km away");
-    assert.equal(alightSoon(l, undefined, veh({ ...near, delay: -420 })), false);
   });
 });

@@ -25,7 +25,7 @@
 </script>
 
 <script lang="ts">
-  import { untrack, type Snippet } from "svelte";
+  import type { Snippet } from "svelte";
 
   import BottomSheet from "@/components/BottomSheet.svelte";
   import JourneySummary from "@/components/connections/JourneySummary.svelte";
@@ -33,7 +33,6 @@
   import {
     ArrowRightIcon,
     ArrowsLeftRightIcon,
-    BellIcon,
     CaretDownIcon,
     CaretLeftIcon,
     DropIcon,
@@ -50,15 +49,12 @@
   import ModeIcon from "@/components/ui/ModeIcon.svelte";
   import { CITY, getPageCity, inRegion } from "@/lib/client/city";
   import { legCity, legMode } from "@/lib/client/journey";
-  import { RAIL_NET } from "@/lib/client/railOverlay";
-  import { notify } from "@/lib/client/alerts";
-  import { holdWakeLock } from "@/lib/client/wakeLock";
   import { useNow } from "@/components/hooks.svelte";
   import { addMinutesToHHMM, delayClass, displayStopName, MODE_LABEL, przystanekPlural, todayISO } from "@/lib/client/format";
   import { agencyStyle } from "@/lib/shared/cities";
   import { delayMinutes } from "@/lib/shared/departures";
   import type { ConnectionLegStop, JourneyView as JourneyViewState, Vehicle, VehicleFeatures } from "@/lib/client/types";
-  import { alightSoon, indexVehicles, legBus, legVehicle, transferAtRisk } from "@/lib/client/vehicleIndex";
+  import { indexVehicles, legBus, legVehicle } from "@/lib/client/vehicleIndex";
 
   let {
     journey,
@@ -68,7 +64,6 @@
     onSelectLeg,
     onFocusStop,
     vehicles,
-    onShowToast,
   }: {
     journey: JourneyViewState;
     desktop: boolean;
@@ -76,9 +71,8 @@
     onBackToSearch: () => void;
     onSelectLeg: (legIdx: number | null) => void;
     onFocusStop: (lat: number, lon: number) => void;
-    /** the live fleet: the alight alarm follows each leg's bus */
+    /** the live fleet: each leg's bus, its delay and features */
     vehicles: readonly Vehicle[];
-    onShowToast: (msg: string) => void;
   } = $props();
 
   /** the bus's features shown as tags under its leg */
@@ -91,70 +85,14 @@
   ];
 
   let expandedLegs = $state<Record<number, boolean>>({});
-  /* "Budzik": a nudge one stop before each alighting, while this sheet is open. ponytail: page JS only
-     (iOS suspends it in the background); server push of the same check if riders need it pocketed */
-  let alarm = $state(false);
-  const fired = new Set<number>();
   const vix = $derived(indexVehicles(vehicles));
-  $effect(() => {
-    if (alarm) return holdWakeLock();
-  });
-  $effect(() => {
-    const ix = alarm ? vix : null;
-    if (!ix) return;
-    const { legs, date } = journey.itinerary;
-    const gen = journey.gen;
-    // notify and the toast write state elsewhere: a read in there must not re-run this check
-    untrack(() => {
-      const buses = legs.map((l) => legVehicle(l, date, ix));
-      const risk = transferAtRisk(legs, buses.map((v) => v?.delay ?? null));
-      buses.forEach((v, i) => {
-        if (!v || fired.has(i) || !alightSoon(legs[i], date, v)) return;
-        fired.add(i);
-        const next = legs[i + 1];
-        const title = `Wysiadasz na następnym: ${displayStopName(legs[i].toStopName)}`;
-        const body = next
-          ? `Przesiadka na linię ${next.line} o ${next.departureTime}${risk ? ". Opóźnienie: możesz nie zdążyć" : ""}`
-          : `Linia ${legs[i].line}, koniec podróży`;
-        void notify(title, body, `alight:${gen}:${i}`, `${location.pathname}${location.search}`);
-        navigator.vibrate?.([300, 150, 300]);
-        onShowToast(title);
-      });
-    });
-  });
   /** a merged city's organiser of the leg (rybnik: KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory, a gmina) */
   const legAgency = (leg: ConnectionLeg): string | undefined => agencyStyle(legCity(leg), leg.agency)?.name;
 
-  async function toggleAlarm() {
-    if (alarm) {
-      alarm = false;
-      fired.clear();
-      return;
-    }
-    // asked from the tap: browsers drop a permission prompt without a user gesture
-    if (typeof Notification !== "undefined" && Notification.permission === "default") {
-      try {
-        await Notification.requestPermission();
-      } catch {
-        /* ignore permission errors */
-      }
-    }
-    fired.clear();
-    alarm = true;
-    onShowToast(
-      foreignLegs
-        ? `Powiadomię przystanek przed wysiadaniem, tylko na odcinkach sieci ${CITY[city].name} i ${CITY[RAIL_NET].name}. Działa, gdy aplikacja jest otwarta.`
-        : "Powiadomię przystanek przed wysiadaniem. Działa, gdy aplikacja jest otwarta.",
-    );
-  }
-
   const itinerary = $derived(journey.itinerary);
   const legs = $derived(itinerary.legs);
-  /* a region journey rides networks whose fleet this page does not load: their legs have no live bus, so no alarm.
-     The rail overlay's trains are in every page's fleet */
   const city = getPageCity();
   const region = inRegion(city);
-  const foreignLegs = $derived(legs.filter((l) => legCity(l) !== city && !CITY[legCity(l)].rail).length);
   const fromTitle = $derived(legs[0]?.fromStopName || "Początek");
   const toTitle = $derived(legs[legs.length - 1]?.toStopName || "Koniec");
   const selectedLegIdx = $derived(journey.selectedLegIdx);
@@ -258,11 +196,6 @@
           <span class="sr-only">do</span>
           <span class="truncate">{displayStopName(toTitle)}</span>
         </h2>
-        {#if foreignLegs < legs.length}
-          <IconButton onClick={() => void toggleAlarm()} label="Budzik: powiadom przed wysiadaniem" pressed={alarm}>
-            <Icon icon={BellIcon} weight={alarm ? "fill" : "bold"} />
-          </IconButton>
-        {/if}
         <IconButton onClick={onClose} label="Zamknij widok trasy">
           <Icon icon={XIcon} />
         </IconButton>

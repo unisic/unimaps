@@ -110,7 +110,6 @@
   import BottomSheet from "@/components/BottomSheet.svelte";
   import Icon from "@/components/Icon.svelte";
   import {
-    BellIcon,
     CalendarBlankIcon,
     CaretDownIcon,
     CaretRightIcon,
@@ -131,7 +130,6 @@
   import ShareLink from "@/components/ui/ShareLink.svelte";
   import SkeletonRows from "@/components/ui/SkeletonRows.svelte";
   import StarIcon from "@/components/ui/StarIcon.svelte";
-  import { alerts, removeAlert } from "@/lib/client/alerts";
   import { fetchJSON, isWarming } from "@/lib/client/api";
   import { CITY, cityOfId, GZM_LOADING } from "@/lib/client/city";
   import { favorites } from "@/lib/client/favorites";
@@ -163,7 +161,6 @@
     nextEarlierHorizon,
     nextLaterHorizon,
     resolveTiming,
-    rowKey,
     schedTiming,
     schedVehicle,
     sortBoard,
@@ -183,6 +180,7 @@
     onShowStatic,
     onPlanRoute,
     walkM,
+    onBoardVehicles,
   }: {
     stop: Stop;
     desktop: boolean;
@@ -194,10 +192,11 @@
     onPlanRoute?: (s: Stop) => void;
     /** straight-line distance from the user's location, rounded to 10 m; null = unknown or too far */
     walkM?: number | null;
+    /** the live buses of the board's departures still ahead: the only fleet the map draws while this stop is open */
+    onBoardVehicles?: (stopId: string, ids: ReadonlySet<string>) => void;
   } = $props();
 
   let tab = $state<Tab>("live");
-  const alertByKey = $derived(new Map(alerts.current.map((a) => [a.key, a])));
 
   const vix = $derived(indexVehicles(vehicles));
 
@@ -502,6 +501,11 @@
     return { board: sorted.map((it, i) => ({ ...it, key: keys[i] })), laterUntil: until };
   });
   const board = $derived(boardState.board);
+  $effect(() => {
+    const ids = new Set<string>();
+    for (const it of board) if (it.veh && !isGone(it.timing, nowTs)) ids.add(it.veh.id);
+    onBoardVehicles?.(stop.id, ids);
+  });
   const laterUntil = $derived(boardState.laterUntil);
   const earlierDone = $derived(
     days.get(day0)?.status === "ok" && (earliestTs == null || (earlier.at != null && earliestTs >= earlier.at)),
@@ -1050,8 +1054,6 @@
                        `directions` map, the live vehicle's headsign is the fallback -->
                   {@const dest = row.direction || veh?.headsign}
                   {@const destText = dest ? displayStopName(dest) : `Linia ${line}`}
-                  {@const ak = rowKey(row)}
-                  {@const al = alertByKey.get(ak)}
                   <li>
                     <div class="flex items-center">
                       <!-- a row matched to its bus by trip carries no exec id: that bus is the exec, so the trip opens live, on it -->
@@ -1078,17 +1080,6 @@
                         {@render timeCell(timing, etaLabel(timing, nowTs, row.time ?? ""), null)}
                         {@render chevron()}
                       </button>
-                      {/if}
-                      <!-- set from the trip view; here only shown and cancelled -->
-                      {#if al}
-                        <button
-                          type="button"
-                          aria-label={`Wyłącz powiadomienie ${al.leadMin} min przed`}
-                          onclick={() => removeAlert(ak)}
-                          class="tap grid h-11 w-10 shrink-0 place-items-center rounded-xl text-[17px] text-primary hover:bg-tint/5"
-                        >
-                          <Icon icon={BellIcon} weight="fill" />
-                        </button>
                       {/if}
                     </div>
                   </li>

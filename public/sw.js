@@ -57,7 +57,7 @@ self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
 });
 
-// a departure alert pushed by the server (backend/src/push_alerts.rs) while no page is open
+// a push from the server (backend/src/push_news.rs, backend/src/push_fleet.rs) while no page is open
 self.addEventListener("push", (event) => {
   let m = null;
   try {
@@ -71,7 +71,7 @@ self.addEventListener("push", (event) => {
   );
 });
 
-// an alert notification (lib/client/alerts.ts) opens its stop: in the app's open tab, else a new one
+// a push notification opens its url: in the app's open tab, else a new one
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const url = new URL((event.notification.data && event.notification.data.url) || "/", self.location.origin);

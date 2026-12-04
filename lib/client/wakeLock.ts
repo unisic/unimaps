@@ -1,5 +1,5 @@
 /**
- * Screen wake lock shared by the features that watch a moving bus (follow, alight alarm): held while at
+ * Screen wake lock for following a moving bus (MapApp's follow mode): held while at
  * least one holder is active, re-acquired when the tab comes back (the browser drops it on hide).
  * No-op where the API is missing (Firefox, older Safari).
  */

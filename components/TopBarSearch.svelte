@@ -183,7 +183,8 @@
   import { ownFirst, RAIL_NET } from "@/lib/client/railOverlay";
   import { agencyStyle, isForeignAgency, lineAgency } from "@/lib/shared/cities";
   import { favorites } from "@/lib/client/favorites";
-  import { delayTxt, displayStopName, pociagPlural, wozPlural } from "@/lib/client/format";
+  import { delayTxt, displayStopName, pociagPlural, STOP_COLOR, TRAM_STOP_COLOR, wozPlural } from "@/lib/client/format";
+  import { BUS_GLYPH, STOP_GLYPH_VIEWBOX, TRAM_GLYPH } from "@/lib/client/stopGlyphs";
   import { formatDistance, haversineMeters } from "@/lib/client/geo";
   import { getAllFleetVehicles } from "@/lib/mzk-fleet";
 
@@ -722,26 +723,18 @@
 {/snippet}
 
 <!-- The map's stop marker in miniature: disc for a stop, rounded square for a station, operator colour. -->
-{#snippet stopGlyph(operator: "KB" | "MZK" | "GZM" | "BOTH", station: boolean, rail = false, agency?: string, net: City = city)}
-  {@const fill =
-    operator === "BOTH"
-      ? "bg-[linear-gradient(90deg,var(--color-kb)_50%,var(--color-mzk)_50%)]"
-      : operator === "MZK"
-        ? "bg-mzk"
-        : operator === "GZM"
-          ? "bg-gzm"
-          : "bg-kb"}
+{#snippet stopGlyph(station: boolean, rail = false, tram = false)}
   <span class="grid h-7 w-9 shrink-0 place-items-center" aria-hidden="true">
     {#if rail}
       <img src="/rail-station.svg" alt="" class="h-[22px] w-[22px]" />
     {:else}
       <span
-        style:background={operator === "GZM" ? (agencyStyle(net, agency)?.color ?? (net !== city ? CITY[net].color : undefined)) : undefined}
-        class="grid place-items-center text-white {fill} {station
-          ? 'h-[22px] w-[22px] rounded-[7px] text-[14px]'
-          : 'h-[20px] w-[20px] rounded-full text-[12px]'}"
+        style:background={tram ? TRAM_STOP_COLOR : STOP_COLOR}
+        class="grid place-items-center text-white {station
+          ? 'h-[22px] w-[22px] rounded-[7px]'
+          : 'h-[20px] w-[20px] rounded-full'}"
       >
-        <Icon icon={BusIcon} weight="fill" />
+        <svg viewBox={STOP_GLYPH_VIEWBOX} fill="currentColor" class={station ? "size-[18px]" : "size-[16px]"}><path d={tram ? TRAM_GLYPH : BUS_GLYPH} /></svg>
       </span>
     {/if}
   </span>
@@ -870,7 +863,7 @@
                       : 'text-text-mute hover:bg-tint/6'}"
                   >
                     {#if it.kind === "stop"}
-                      {@render stopGlyph(it.s.operator ?? "KB", !!it.s.isStation || !!it.s.rail, it.s.rail, it.s.agency, cityOfId(it.s.id))}
+                      {@render stopGlyph(!!it.s.isStation || !!it.s.rail, it.s.rail, it.s.tram)}
                       <span class="flex min-w-0 flex-1 items-baseline gap-1.5">
                         <span class="sr-only">{`${opLabel(it.s.operator ?? "KB", it.s.agency, cityOfId(it.s.id))}: `}</span>
                         <span class="truncate font-medium text-text">{displayStopName(it.s.name)}</span>

@@ -4,8 +4,8 @@
  * Replaces up to ~460 DOM `L.Marker`s (~4,600 DOM nodes, 460 GPU composited layers) and an O(N) scan
  * over 7,500+ stops per pan with:
  *  - A `SpatialGrid` for O(visible) viewport queries (~0.03 ms);
- *  - A byte-bounded LRU offscreen sprite cache keyed by stop visual appearance (operator color / split
- *    KB+MZK, rounded-square station sign, `/rail-station.svg`, and zbiorkom pole number badge), built in
+ *  - A byte-bounded LRU offscreen sprite cache keyed by stop visual appearance (violet bus stop, teal
+ *    tram stop, rounded-square station sign, `/rail-station.svg`, and zbiorkom pole number badge), built in
  *    device pixels and blitted 1:1; direction carets with white halo stroke are drawn per stop;
  *  - One single `<canvas>` in pane `stopsCanvas` (z-index 590, just under `markerPane` 600 and
  *    `fleetVehicles` 610), moving at GPU speed during pans with 0 ms JS;
@@ -16,18 +16,21 @@
 import L from "leaflet";
 
 import { registerCanvasHitLayer } from "./canvasHit";
-import { CITY, cityOfId, getPageCity } from "./city";
+import { CITY, cityOfId } from "./city";
 import { blitOrigin, snapPad, SpriteLru, spriteBox } from "./canvasSprite";
 import { getDevicePerf, onPixelRatioChange } from "./devicePerf";
-import { BRAND_GZM, BRAND_KB, BRAND_MZK, displayStopName, isBusStation } from "./format";
-import { PH_BUS_FILL, PH_CARET_UP_FILL } from "./leafletIcons";
+import { displayStopName, isBusStation, STOP_COLOR, TRAM_STOP_COLOR } from "./format";
+import { PH_CARET_UP_FILL } from "./leafletIcons";
 import { mercatorScale, projectMercator, type PixelPoint } from "./mercator";
 import { buildSpatialGrid, type SpatialGrid } from "./spatialGrid";
+import { BUS_GLYPH, TRAM_GLYPH } from "./stopGlyphs";
 import type { Stop } from "./types";
 import { agencyStyle } from "../shared/cities";
 import { gzmStopKey } from "../shared/gzm-stop-key";
 
 export const STOP_MIN_ZOOM = 15;
+/** zbiorkom pole numbers over the markers from this zoom: below it they bury the stops of a dense centre */
+const POLE_MIN_ZOOM = 17;
 const STOPS_PANE = "stopsCanvas";
 const STOPS_PANE_Z = "590";
 const DEG2RAD = Math.PI / 180;
@@ -53,12 +56,28 @@ interface DrawnStop {
 }
 
 let busPath: Path2D | null = null;
+let tramPath: Path2D | null = null;
 let caretPath: Path2D | null = null;
 
 function ensureStopPaths(): void {
   if (busPath) return;
-  busPath = new Path2D(PH_BUS_FILL);
+  busPath = new Path2D(BUS_GLYPH);
+  tramPath = new Path2D(TRAM_GLYPH);
   caretPath = new Path2D(PH_CARET_UP_FILL);
+}
+
+/** Disc radius of a regular stop (CSS px); its white ring sits just outside. */
+const STOP_R = 10.5;
+
+/** A white stop glyph (`stopGlyphs.ts`, 960-unit box) in a box of `size` CSS px centred on (x, y). */
+function fillGlyph(g: CanvasRenderingContext2D, glyph: Path2D, x: number, y: number, size: number): void {
+  g.save();
+  g.translate(x - size / 2, y - size / 2);
+  g.scale(size / 960, size / 960);
+  g.translate(0, 960);
+  g.fillStyle = "#ffffff";
+  g.fill(glyph);
+  g.restore();
 }
 
 let railImg: HTMLImageElement | null = null;
@@ -89,34 +108,28 @@ function roundRectPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: n
   ctx.closePath();
 }
 
-/** Direction carets around a disc centred at device px (x, y); per stop, as a bearing list in the sprite key gave nearly every pole its own sprite. */
-function drawCarets(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, dirs: readonly number[], color: string): void {
+/** The direction caret beside a disc centred at device px (x, y), `deg` the stop's main bearing (`dirs[0]`: one arrow,
+ *  a second one for the other way's few courses read as clutter); per stop, as a bearing in the sprite key gave nearly
+ *  every pole its own sprite. */
+function drawCaret(ctx: CanvasRenderingContext2D, x: number, y: number, r: number, deg: number, color: string): void {
+  ctx.save();
   ctx.lineJoin = "round";
   ctx.lineWidth = 44;
   ctx.strokeStyle = "#ffffff";
   ctx.fillStyle = color;
-  for (const deg of dirs) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(r, r);
-    ctx.rotate(deg * DEG2RAD);
-    // Position caret flush outside the 9 px disc
-    ctx.translate(-5, -15.5);
-    // viewBox="32 60 192 116" into 10x7 px
-    ctx.scale(10 / 192, 7 / 116);
-    ctx.translate(-32, -60);
-    ctx.stroke(caretPath!);
-    ctx.fill(caretPath!);
-    ctx.restore();
-  }
+  ctx.translate(x, y);
+  ctx.scale(r, r);
+  ctx.rotate(deg * DEG2RAD);
+  // flush outside the disc's ring
+  ctx.translate(-5, -(STOP_R + 1 + 6.5));
+  // viewBox="32 60 192 116" into 10x7 px
+  ctx.scale(10 / 192, 7 / 116);
+  ctx.translate(-32, -60);
+  ctx.stroke(caretPath!);
+  ctx.fill(caretPath!);
+  ctx.restore();
 }
 
-function stopColor(op: Stop["operator"], agency?: string): string {
-  if (op === "BOTH") return "#3f4a57";
-  if (op === "MZK") return BRAND_MZK;
-  if (op === "GZM") return agencyStyle(getPageCity(), agency)?.color ?? BRAND_GZM;
-  return BRAND_KB;
-}
 
 /** An element, never a string: Leaflet writes a string tooltip as innerHTML, and stop names come from the feeds. */
 function buildStopTooltip(s: Stop): HTMLElement {
@@ -144,6 +157,7 @@ export class StopsCanvasRenderer {
 
   private grid: SpatialGrid<Stop> = buildSpatialGrid([]);
   private visible = true;
+  private only: Stop | null = null;
   private onSelect: (s: Stop) => void = () => {};
   private drawn: DrawnStop[] = [];
   private drawnCount = 0;
@@ -244,6 +258,13 @@ export class StopsCanvasRenderer {
     this.scheduleDraw();
   }
 
+  /** Draw only this stop (an open one), whatever the zoom; null = every stop in view from STOP_MIN_ZOOM. */
+  setOnly(stop: Stop | null): void {
+    if (this.disposed || this.only === stop) return;
+    this.only = stop;
+    this.scheduleDraw();
+  }
+
   setOnSelect(fn: (s: Stop) => void): void {
     this.onSelect = fn;
   }
@@ -336,18 +357,19 @@ export class StopsCanvasRenderer {
 
   /* ------------------------------------------------------------ stop sprite cache */
 
-  private getSprite(s: Stop): StopSprite {
+  private getSprite(s: Stop, showPole: boolean): StopSprite {
     const rail = !!s.rail;
     const isStation = rail || isBusStation(s.name, s);
-    const op = s.operator ?? "KB";
-    const pole = op === "GZM" && !rail ? s.name.slice(gzmStopKey(s.name).length).trim() : "";
-    const key = rail ? "rail" : `${isStation ? "stn" : "stop"}|${op}|${s.agency ?? ""}|${pole}`;
+    const tram = !rail && !!s.tram;
+    const pole = showPole && s.operator === "GZM" && !rail ? s.name.slice(gzmStopKey(s.name).length).trim() : "";
+    const key = rail ? "rail" : `${isStation ? "stn" : "stop"}|${tram ? "tram" : "bus"}|${pole}`;
 
     const hit = this.sprites.get(key);
     if (hit) return hit;
 
     const r = this.ratio;
-    const color = stopColor(op, s.agency);
+    const color = tram ? TRAM_STOP_COLOR : STOP_COLOR;
+    const glyph = tram ? tramPath! : busPath!;
     const hasPole = pole.length > 0;
     const w = 44;
     const topExtra = hasPole ? 14 : 0;
@@ -392,22 +414,16 @@ export class StopsCanvasRenderer {
           g.shadowBlur = 6;
           g.shadowOffsetY = 2;
           g.fillStyle = color;
-          roundRectPath(g, anchorX - 11, anchorY - 11, 22, 22, 7);
+          roundRectPath(g, anchorX - 12, anchorY - 12, 24, 24, 8);
           g.fill();
           g.restore();
 
           g.strokeStyle = "#ffffff";
           g.lineWidth = 2;
-          roundRectPath(g, anchorX - 12, anchorY - 12, 24, 24, 8);
+          roundRectPath(g, anchorX - 13, anchorY - 13, 26, 26, 9);
           g.stroke();
 
-          g.save();
-          g.translate(anchorX - 7, anchorY - 7);
-          const bs = 14 / 256;
-          g.scale(bs, bs);
-          g.fillStyle = "#ffffff";
-          g.fill(busPath!);
-          g.restore();
+          fillGlyph(g, glyph, anchorX, anchorY, 20);
         } else {
           // Drop shadow + base disc
           g.save();
@@ -415,36 +431,18 @@ export class StopsCanvasRenderer {
           g.shadowBlur = 4;
           g.shadowOffsetY = 1;
           g.beginPath();
-          g.arc(anchorX, anchorY, 9, 0, TAU);
-          g.fillStyle = op === "BOTH" ? BRAND_KB : color;
+          g.arc(anchorX, anchorY, STOP_R, 0, TAU);
+          g.fillStyle = color;
           g.fill();
           g.restore();
 
-          if (op === "BOTH") {
-            // Split disc: left KB red, right MZK blue
-            g.save();
-            g.beginPath();
-            g.arc(anchorX, anchorY, 9, -Math.PI / 2, Math.PI / 2);
-            g.closePath();
-            g.fillStyle = BRAND_MZK;
-            g.fill();
-            g.restore();
-          }
-
           g.beginPath();
-          g.arc(anchorX, anchorY, 9.75, 0, TAU);
+          g.arc(anchorX, anchorY, STOP_R + 1, 0, TAU);
           g.strokeStyle = "#ffffff";
-          g.lineWidth = 1.5;
+          g.lineWidth = 2;
           g.stroke();
 
-          // White bus glyph centered inside disc
-          g.save();
-          g.translate(anchorX - 5.5, anchorY - 5.5);
-          const bs = 11 / 256;
-          g.scale(bs, bs);
-          g.fillStyle = "#ffffff";
-          g.fill(busPath!);
-          g.restore();
+          fillGlyph(g, glyph, anchorX, anchorY, 17);
         }
 
         // 2. Optional zbiorkom pole number badge above marker
@@ -458,7 +456,7 @@ export class StopsCanvasRenderer {
           const bw = Math.min(w - 4, tw + 8);
           const bh = 13;
           const bx = anchorX - bw / 2;
-          const by = anchorY - 15 - bh;
+          const by = anchorY - STOP_R - 6 - bh;
 
           g.save();
           g.shadowColor = "rgba(0, 0, 0, 0.4)";
@@ -487,7 +485,7 @@ export class StopsCanvasRenderer {
       canvas: c,
       ax: box.ax,
       ay: box.ay,
-      hitR: rail ? 15 : isStation ? 13 : 11,
+      hitR: rail ? 15 : isStation ? 14 : 12.5,
       color,
       carets: !isStation,
     };
@@ -508,7 +506,9 @@ export class StopsCanvasRenderer {
     this.drawnCount = 0;
 
     const zoom = this.map.getZoom();
-    if (!this.visible || this.grid.size === 0 || zoom < STOP_MIN_ZOOM) {
+    const only = this.only;
+    // an open stop is drawn alone and at any zoom: it is the map's one stop mark then
+    if (!this.visible || (!only && (this.grid.size === 0 || zoom < STOP_MIN_ZOOM))) {
       if (this.hoverStopId !== null) {
         this.hoverStopId = null;
         this.closeHoverTooltip();
@@ -517,12 +517,14 @@ export class StopsCanvasRenderer {
     }
 
     const b = this.map.getBounds().pad(this.perf.canvasPad + 0.08);
-    const inView = this.grid.query({
-      s: b.getSouth(),
-      w: b.getWest(),
-      n: b.getNorth(),
-      e: b.getEast(),
-    });
+    const inView = only
+      ? [only]
+      : this.grid.query({
+          s: b.getSouth(),
+          w: b.getWest(),
+          n: b.getNorth(),
+          e: b.getEast(),
+        });
     if (inView.length === 0) return;
 
     const scale = mercatorScale(zoom);
@@ -530,6 +532,7 @@ export class StopsCanvasRenderer {
     const originX = pixelOrigin.x + this.topLeft.x;
     const originY = pixelOrigin.y + this.topLeft.y;
     const pt = this.pt;
+    const showPole = zoom >= POLE_MIN_ZOOM;
 
     // the pooled drawn[] holds no sprite, so an evicted sprite is not kept alive past this pass
     let hovered: (DrawnStop & { sprite: StopSprite }) | null = null;
@@ -539,7 +542,7 @@ export class StopsCanvasRenderer {
       projectMercator(s.lat, s.lon, scale, originX, originY, pt);
       const cx = pt.x;
       const cy = pt.y;
-      const sprite = this.getSprite(s);
+      const sprite = this.getSprite(s, showPole);
       if (s.id === this.hoverStopId) {
         hovered = { stop: s, cx, cy, hitR: sprite.hitR, sprite };
         continue;
@@ -547,7 +550,7 @@ export class StopsCanvasRenderer {
       this.pushDrawn(s, cx, cy, sprite.hitR);
       const ox = blitOrigin(cx, sprite.ax, r);
       const oy = blitOrigin(cy, sprite.ay, r);
-      if (sprite.carets && s.dirs?.length) drawCarets(ctx, ox + sprite.ax, oy + sprite.ay, r, s.dirs, sprite.color);
+      if (sprite.carets && s.dirs?.length) drawCaret(ctx, ox + sprite.ax, oy + sprite.ay, r, s.dirs[0], sprite.color);
       ctx.drawImage(sprite.canvas, ox, oy);
     }
 
@@ -557,7 +560,7 @@ export class StopsCanvasRenderer {
       ctx.save();
       ctx.translate(blitOrigin(hovered.cx, 0, r), blitOrigin(hovered.cy, 0, r));
       ctx.scale(1.15, 1.15);
-      if (sprite.carets && stop.dirs?.length) drawCarets(ctx, 0, 0, r, stop.dirs, sprite.color);
+      if (sprite.carets && stop.dirs?.length) drawCaret(ctx, 0, 0, r, stop.dirs[0], sprite.color);
       ctx.drawImage(sprite.canvas, -sprite.ax, -sprite.ay);
       ctx.restore();
       this.syncHoverTooltip(hovered.stop);
@@ -588,16 +591,22 @@ export class StopsCanvasRenderer {
     const lp = this.map.containerPointToLayerPoint([containerX, containerY]);
     const px = lp.x - this.topLeft.x;
     const py = lp.y - this.topLeft.y;
-    const extra = touch ? 8 : 3;
-
+    // a finger gets a 44 px target; the nearest centre wins, so neighbouring poles' larger targets never steal a tap
+    const extra = touch ? 10 : 3;
+    let best: DrawnStop | null = null;
+    let bestD = Infinity;
     for (let i = this.drawnCount - 1; i >= 0; i--) {
       const d = this.drawn[i];
       const r = d.hitR + extra;
       const dx = px - d.cx;
       const dy = py - d.cy;
-      if (dx * dx + dy * dy <= r * r) return d;
+      const dd = dx * dx + dy * dy;
+      if (dd <= r * r && dd < bestD) {
+        best = d;
+        bestD = dd;
+      }
     }
-    return null;
+    return best;
   }
 
   private handleHover(cx: number, cy: number): boolean {
@@ -624,7 +633,7 @@ export class StopsCanvasRenderer {
     if (!this.hoverTooltip) {
       this.hoverTooltip = L.tooltip({
         direction: "top",
-        offset: [0, -14],
+        offset: [0, -16],
         opacity: 1,
         className: "kb-tooltip",
       });

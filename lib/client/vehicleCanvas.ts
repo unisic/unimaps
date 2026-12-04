@@ -22,7 +22,8 @@ import { getDevicePerf, onPixelRatioChange } from "./devicePerf";
 import { isXmasVehicle, stadiumPoints, XMAS_BULBS, XMAS_STEP_MS, XMAS_WIRE } from "./festive";
 import { shouldUseDots } from "./fleetMarkers";
 import { delayClass, delayTxt, displayStopName, transitMode, vehColor, type TransitMode } from "./format";
-import { PH_BUS_FILL, PH_NAV_ARROW_FILL, PH_SUBWAY_FILL, PH_TRAIN_FILL, PH_TRAM_FILL } from "./leafletIcons";
+import { PH_BUS_FILL, PH_NAV_ARROW_FILL, PH_SUBWAY_FILL, PH_TRAIN_FILL } from "./leafletIcons";
+import { TRAM_GLYPH } from "./stopGlyphs";
 import { mercatorScale, projectMercator, type PixelPoint } from "./mercator";
 import { prefersReducedMotion } from "./motion";
 import { unwrapDeg } from "./motionSchedule";
@@ -115,7 +116,12 @@ function ensurePaths(): void {
   if (modePaths) return;
   modePaths = {
     bus: new Path2D(PH_BUS_FILL),
-    tram: new Path2D(PH_TRAM_FILL),
+    // the stops' Material glyph, moved from its 960-unit box into the 256 one the Phosphor paths share
+    tram: (() => {
+      const p = new Path2D();
+      p.addPath(new Path2D(TRAM_GLYPH), new DOMMatrix().scale(256 / 960).translate(0, 960));
+      return p;
+    })(),
     metro: new Path2D(PH_SUBWAY_FILL),
     train: new Path2D(PH_TRAIN_FILL),
     trolleybus: new Path2D(PH_BUS_FILL),

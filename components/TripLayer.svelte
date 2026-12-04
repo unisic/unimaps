@@ -6,7 +6,7 @@
   import { getTrafficSpeed, isTrafficOff } from "@/lib/client/api";
   import { CITY, cityOfId } from "@/lib/client/city";
   import { lineAgency } from "@/lib/shared/cities";
-  import { displayStopName, formatPlatform, isBusStation, isMzk, operatorColor, transitMode, withoutRequestTail } from "@/lib/client/format";
+  import { displayStopName, isMzk, operatorColor, transitMode, withoutRequestTail } from "@/lib/client/format";
   import { isXmasVehicle } from "@/lib/client/festive";
   import { makeVehicleIcon } from "@/lib/client/leafletIcons";
   import { prefersReducedMotion } from "@/lib/client/motion";
@@ -374,19 +374,14 @@
         : rail
           ? routeStation(i === 0 || i === stops.length - 1)
           : baseStop;
-      const tip = () => {
-        const platform = formatPlatform(t.platform, isBusStation(t.stop_name, s), s.rail);
-        return el("span", "", `${displayStopName(t.stop_name)} · ${t.departure_time}${platform ? ` (${platform})` : ""}`);
-      };
       const key = `${gen}-${t.index}-${s.id}`;
       const stop = layers.put(
         key,
         () =>
-          L.circleMarker(center, style)
-            .bindTooltip(tip, { direction: "top", sticky: true, className: "kb-tooltip" })
-            .on("click", () => onSelectStop(s)),
+          // no hover tooltip: the route already names its stops (`route-stop-label`)
+          L.circleMarker(center, style).on("click", () => onSelectStop(s)),
         (m) => {
-          m.setLatLng(center).setStyle(style).getTooltip()?.setContent(tip);
+          m.setLatLng(center).setStyle(style);
           // Leaflet applies className only on creation: resync the three state classes from the current style, as created
           const classes = style.className?.split(" ") ?? [];
           for (const c of ["route-stop", "route-station", "route-stop-selected"]) m.getElement()?.classList.toggle(c, classes.includes(c));

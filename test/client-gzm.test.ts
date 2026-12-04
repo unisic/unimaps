@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
 
-import { tripAlertKey } from "../lib/client/alerts";
 import { getTrip, HttpError, isWarming, tripWarming } from "../lib/client/api";
 import {
   CITY,
@@ -18,7 +17,6 @@ import { fleetMarkers, PILL_MIN_ZOOM } from "../lib/client/fleetMarkers";
 import { arrivedSecs, BRAND_GZM, BRAND_KB, BRAND_MZK, isMzk, operatorColor } from "../lib/client/format";
 import { loadDay } from "../lib/client/timetable";
 import { buildSearch, EMPTY_URL_STATE, parseUrlState } from "../lib/client/urlState";
-import { gzmRowKey } from "../lib/shared/departures";
 
 describe("GZM brand", () => {
   it("never classifies a GZM line as MZK, whatever its name", () => {
@@ -236,25 +234,6 @@ describe("city URLs: BB stays byte-identical", () => {
   it("polls GZM vehicles every 5 s and BB every 4 s", () => {
     assert.equal(CITY.gzm.vehiclesRefreshMs, 5000);
     assert.equal(CITY.bb.vehiclesRefreshMs, 4000);
-  });
-});
-
-describe("GZM trip alerts", () => {
-  it("key on the raw static trip id and the stop_sequence, never on the vehicle", () => {
-    assert.equal(tripAlertKey("gzm:1_234", 7, "gzm:T42"), gzmRowKey("T42", 7));
-    assert.equal(tripAlertKey("gzm:1_234", 7, "T42"), "gzm:T42#7");
-    assert.equal(tripAlertKey("gzm:9_999", 7, "gzm:T42"), tripAlertKey("gzm:1_234", 7, "gzm:T42"));
-  });
-
-  it("cannot be keyed without a trip id", () => {
-    assert.equal(tripAlertKey("gzm:1_234", 7), null);
-    assert.equal(tripAlertKey("gzm:1_234", 7, null), null);
-    assert.equal(tripAlertKey("gzm:1_234", 7, ""), null);
-  });
-
-  it("leave the KB and MZK keys unchanged", () => {
-    assert.equal(tripAlertKey("mzk:55:300", 3, "mzk:55:9"), "mzk:55#3");
-    assert.equal(tripAlertKey("e1", 4, "999"), "e1#4");
   });
 });
 

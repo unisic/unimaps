@@ -13,11 +13,14 @@
     map,
     stops,
     visible,
+    only = null,
     onSelect,
   }: {
     map: L.Map;
     stops: Stop[];
     visible: boolean;
+    /** an open stop: the only one drawn, at any zoom */
+    only?: Stop | null;
     onSelect: (stop: Stop) => void;
   } = $props();
 
@@ -42,5 +45,9 @@
 
   $effect(() => {
     renderer?.setOnSelect(onSelect);
+  });
+
+  $effect(() => {
+    renderer?.setOnly(only);
   });
 </script>

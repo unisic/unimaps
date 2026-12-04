@@ -1,4 +1,3 @@
-import { haversineMeters } from "@/lib/client/geo";
 import type { ConnectionLeg, DepartureRow, Vehicle } from "@/lib/client/types";
 import { SAME_VISIT_SEC, schedTripKey, vehicleTripKey, warsawDayTs } from "@/lib/shared/departures";
 
@@ -56,25 +55,4 @@ export function transferAtRisk(legs: readonly ConnectionLeg[], delays: readonly 
     const arrive = legs[i - 1].arrivalSecs + (delays[i - 1] ?? 0) + (l.walkMins ?? 0) * 60;
     return l.departureSecs + (delays[i] ?? 0) < arrive;
   });
-}
-
-/** same pole: the bus's next stop and the leg's stop come from one operator source; twin poles of a loop are 14 m+ apart */
-const POLE_M = 10;
-const ALIGHT_NEAR_M = 300;
-const ALIGHT_WINDOW_SEC = 180;
-
-/** "Wysiadasz na następnym": the leg's bus heads for the leg's last pole, or (KB's stop index can freeze
- *  for minutes) is within ALIGHT_NEAR_M of it inside the last ALIGHT_WINDOW_SEC before its delayed arrival.
- *  The time gate keeps a loop's way out, past the twin pole, from firing. */
-export function alightSoon(leg: ConnectionLeg, date: string | undefined, v: Vehicle): boolean {
-  const pole = leg.stops?.at(-1);
-  if (pole?.lat == null || pole.lon == null) return false;
-  if (v.next_stop_lat != null && v.next_stop_lon != null && haversineMeters(pole.lat, pole.lon, v.next_stop_lat, v.next_stop_lon) <= POLE_M)
-    return true;
-  const eta = date ? warsawDayTs(date, leg.arrivalSecs) : null;
-  return (
-    eta != null &&
-    eta + (v.delay ?? 0) - v.updated_at <= ALIGHT_WINDOW_SEC &&
-    haversineMeters(pole.lat, pole.lon, v.lat, v.lon) <= ALIGHT_NEAR_M
-  );
 }
