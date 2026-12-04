@@ -617,7 +617,7 @@
         Cały przystanek
       </button>
     {:else if tab !== "live"}
-      <div role="group" aria-label="Dzień rozkładu" class="flex gap-1.5">
+      <div role="group" aria-label="Dzień rozkładu" class="flex shrink-0 gap-1.5">
         <button type="button" aria-pressed={ttDay === day0} onclick={() => pickDate(null)} class={chip(ttDay === day0)}>
           Dziś
         </button>
@@ -626,9 +626,9 @@
         </button>
         <!-- the picker covers the chip's 40 px hit area and sits above its ::after: a tap lands on the input itself -->
         <label
-          class="{chip(ttDay !== day0 && ttDay !== day1)} overflow-x-clip focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+          class="{chip(ttDay !== day0 && ttDay !== day1)} cursor-pointer select-none overflow-x-clip focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
         >
-          <Icon icon={CalendarBlankIcon} />
+          <Icon icon={CalendarBlankIcon} class="shrink-0" />
           {ttDay !== day0 && ttDay !== day1 ? formatDayLabel(ttDay, day0) : "Inny dzień"}
           <input
             type="date"
@@ -655,7 +655,7 @@
       <span class="my-1.5 w-px shrink-0 bg-hairline" aria-hidden="true"></span>
     {/if}
     {#if lines.length > 1}
-      <div role="group" aria-label="Pokaż jedną linię" class="flex gap-1.5">
+      <div role="group" aria-label="Pokaż jedną linię" class="flex shrink-0 gap-1.5">
         <button
           type="button"
           aria-pressed={lineSel == null}
