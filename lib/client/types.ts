@@ -322,6 +322,8 @@ export interface TripView {
   execId: string | null;
   /** GTFS trip id for static routes — matches live vehicles sharing this trip */
   tripId?: string | number | null;
+  /** a timetabled course opened from a stop's row: that row's planned departure (epoch s), anchors the clock */
+  stopPlanTs?: number;
   operator?: "KB" | "MZK" | "GZM";
   /** a merged city's other operator: its zbiorkom agency id (cities.json `agencies`); absent = the city's own */
   agency?: string;

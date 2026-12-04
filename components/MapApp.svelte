@@ -93,7 +93,7 @@
 
   type LastRequest =
     | { kind: "live"; execId: string; tripId: string | number | null; stop: Stop | null }
-    | { kind: "static"; tripId: string | number; stop: Stop | null };
+    | { kind: "static"; tripId: string | number; stop: Stop | null; stopPlanTs?: number };
 
   /** The OSMF attribution guidelines let the credit line collapse to an "i" in its corner after 5 s or
    *  the first touch of the map; a tap (or Enter) on the "i" opens it again until the next touch. */
@@ -340,6 +340,8 @@
   /* generation counter: every async trip step re-checks it, so a newer open (or a close) cancels an older one */
   let tripSeq = 0;
   let lastReq: LastRequest | null = null;
+  /* the note an empty live open set on its trip, cleared when the refresh adopts the course */
+  let emptyOpenNote: { gen: number; note: string } | null = null;
   let toastSeq = 0;
   let toast = $state.raw<{ id: number; text: string } | null>(null);
   let toastPaused = $state(false);
@@ -576,6 +578,8 @@
       canceled: tripData?.canceled,
       alerts: tripData?.alerts,
       ...(predicted ? { predicted: true } : {}),
+      // set by openTripStatic on this gen's loading trip, kept across the rebuild
+      ...(trip?.gen === gen && trip.stopPlanTs != null ? { stopPlanTs: trip.stopPlanTs } : {}),
     };
     if (initialRouted || !needRoute) return;
     let road: LatLng[] | null = null;
@@ -636,13 +640,18 @@
     });
   });
 
-  async function openTripStatic(tripId: string | number, stop: Stop | null, note: string | null = null) {
+  async function openTripStatic(
+    tripId: string | number,
+    stop: Stop | null,
+    note: string | null = null,
+    stopPlanTs?: number,
+  ) {
     if (!tripId) return;
     tripExecAbort?.abort();
     tripExecAbort = null;
-    lastReq = { kind: "static", tripId, stop };
+    lastReq = { kind: "static", tripId, stop, stopPlanTs };
     const gen = ++tripSeq;
-    trip = loadingTrip(gen, false, stop, note, null, tripId);
+    trip = { ...loadingTrip(gen, false, stop, note, null, tripId), ...(stopPlanTs != null ? { stopPlanTs } : {}) };
     let tr: Trip | null = null;
     try {
       tr = await getTrip(tripId);
@@ -698,16 +707,13 @@
           const v = vehicles.find((x) => x.id === execId);
           const off = v != null && !v.trip_id;
           if (trip?.gen === gen) {
-            trip = {
-              ...trip,
-              status: "ready",
-              note: off
-                ? isForeignAgency(cityOfId(v.id), v.agency)
-                  ? `Przewoźnik ${v.agency}: rozkład niedostępny`
-                  : OFF_TRIP
-                : NOT_STARTED,
-              line: v?.line || trip.line,
-            };
+            const note = off
+              ? isForeignAgency(cityOfId(v.id), v.agency)
+                ? `Przewoźnik ${v.agency}: rozkład niedostępny`
+                : OFF_TRIP
+              : NOT_STARTED;
+            emptyOpenNote = { gen, note };
+            trip = { ...trip, status: "ready", note, line: v?.line || trip.line };
           }
         }
         return;
@@ -787,7 +793,7 @@
                 line: resp.trip.line?.name || trip.line,
                 direction: resp.trip.direction || trip.direction,
                 // the empty-open note no longer holds over a running timeline
-                note: trip.note === NOT_STARTED || trip.note === OFF_TRIP ? null : trip.note,
+                note: emptyOpenNote?.gen === g && trip.note === emptyOpenNote.note ? null : trip.note,
               }
             : {}),
           vehicle: veh,
@@ -866,7 +872,7 @@
     const req = lastReq;
     if (!req) return;
     if (req.kind === "live") void openTripLive(req.execId, req.tripId, req.stop);
-    else void openTripStatic(req.tripId, req.stop);
+    else void openTripStatic(req.tripId, req.stop, null, req.stopPlanTs);
   }
 
   function closeJourney() {
@@ -1391,9 +1397,9 @@
     void openTripLive(execId, tripId, selectedStop);
   }
 
-  function handleShowStatic(tripId: string | number) {
+  function handleShowStatic(tripId: string | number, planTs: number) {
     vehMeta = null;
-    void openTripStatic(tripId, selectedStop);
+    void openTripStatic(tripId, selectedStop, null, planTs);
   }
 
   function handleVehicleClick(v: Vehicle) {
