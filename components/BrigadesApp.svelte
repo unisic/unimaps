@@ -207,12 +207,11 @@
 
   const seed = $derived(side ? fleet.data?.vehicles.find((v) => v.sideNumber === side) : undefined);
 
-  // app/head.ts metadata is static (the BB title); keep document.title synced across client-side city switches
-  const baseTitle = typeof document !== "undefined" ? document.title : "Brygady i tabor | Unimaps";
+  // app/head.ts gives the page's general title (link previews); each city's view names its fleet
   $effect(() => {
     document.title =
       city === "bb"
-        ? baseTitle
+        ? "Brygady i tabor MZK Bielsko-Biała | Unimaps"
         : city === "gzm"
           ? "Brygady i tabor Metropolii GZM | Unimaps"
           : `Brygady i tabor: ${brand.name} | Unimaps`;

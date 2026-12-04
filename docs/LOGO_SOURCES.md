@@ -70,3 +70,13 @@ Koleje Śląskie marks in public/ (the `ks` rail overlay: the train pill and the
 |---|---|---|---|
 | ../ks-logo.svg (1 KB) | https://commons.wikimedia.org/wiki/File:Logo_Kolei_%C5%9Al%C4%85skich.svg | Public domain | the four bars (yellow, green, blue, black) closed into one path each, spaced evenly, wordmark-free |
 | ../rail-station.svg (1 KB) | train: npm `@tabler/icons` 3.44.0, `icons/filled/train.svg` | MIT License, Copyright (c) 2020-2026 Paweł Kuna | the station marker: the bus station's rounded square a size up, in the map's ink (#1c1a23, 17.2:1 under white) inside a 2 px white ring, no operator mark |
+
+Marks in public/ that are on screen today but have no recorded source (the owner to fill in):
+
+| file | where it shows | source | licence / basis |
+|---|---|---|---|
+| ../gzm-logo.svg | the Metropolia GZM city card (lib/client/city.ts), the GZM bus pill (lib/client/vehicleCanvas.ts) | not recorded | not recorded |
+| ../mzk-logo.svg | the MZK Bielsko-Biała bus pill (lib/client/vehicleCanvas.ts) | not recorded | not recorded |
+| ../km-rybnik-logo.svg | the KM Rybnik pill (`agencies.default` in lib/shared/cities.json) | not recorded | not recorded |
+| ../mzk-jastrzebie-logo.svg | the MZK Jastrzębie-Zdrój pill (`agencies.JASTRZEBIE` in lib/shared/cities.json) | not recorded | not recorded |
+| ../brand.svg | the Bielsko-Biała city card (lib/client/city.ts), the Komunikacja Beskidzka bus pill (lib/client/vehicleCanvas.ts) | not recorded | not recorded |

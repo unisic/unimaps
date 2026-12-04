@@ -41,11 +41,25 @@
               powiązania z osobą.
             </p>
             <p>
-              <strong>Powiadomienia („Powiadom mnie”).</strong> Po włączeniu serwer zapisuje subskrypcję push Twojej
+              <strong>Powiadomienia o odjeździe („Powiadom przed odjazdem”).</strong> Po włączeniu serwer zapisuje subskrypcję push Twojej
               przeglądarki (adres w usłudze push producenta przeglądarki i klucze szyfrujące) oraz treść alertu:
               przystanek, linię, kierunek i czas odjazdu. Dane leżą w pliku na serwerze do czasu odjazdu albo do
               wyłączenia alertu. Przeglądarka bez żadnego aktywnego alertu znika z pliku. Bez tej subskrypcji alert
               działa tylko przy otwartej stronie.
+            </p>
+            <p>
+              <strong>Powiadomienia o utrudnieniach („Powiadamiaj o utrudnieniach”).</strong> Po włączeniu serwer
+              zapisuje w pliku subskrypcję push przeglądarki i wybrane miasto. Zostają tam do wyłączenia powiadomień
+              we wszystkich miastach, do chwili, gdy usługa push zgłosi subskrypcję jako nieważną, albo gdy
+              doręczenia zawodzą co najmniej przez dobę. Przy pełnej liście nowa subskrypcja może zająć miejsce
+              najnowszej, która nie dostała jeszcze żadnego powiadomienia.
+            </p>
+            <p>
+              <strong>Powiadomienia o pojeździe („Powiadom, gdy wyjedzie” na stronie /brygady).</strong> Po
+              włączeniu serwer zapisuje w pliku subskrypcję push przeglądarki i numer boczny pojazdu (z miastem, gdy
+              to nie Bielsko-Biała ani Metropolia GZM). Wpis znika po wysłaniu powiadomienia, po wyłączeniu albo
+              po 24 godzinach, jeśli pojazd nie wyjechał; wcześniej, gdy usługa push zgłosi subskrypcję jako
+              nieważną albo przy pełnej liście (na tej samej zasadzie co wyżej).
             </p>
             <p>
               <strong>Zgłoszenia.</strong> „Zgłoś błąd lub pomysł” prowadzi do serwisu GitHub, który stosuje własne
@@ -62,10 +76,14 @@
           <h2 class="text-[17px] font-semibold text-text">Co zostaje w Twojej przeglądarce</h2>
           <div class="mt-2 flex flex-col gap-2 text-[14.5px] leading-relaxed text-text-mute [&_a]:text-text [&_a]:underline [&_a]:underline-offset-2 [&_strong]:font-medium [&_strong]:text-text">
             <p>
-              Ulubione przystanki, zapisane miejsca (Dom, Praca), zapisane i ostatnio wyszukiwane trasy, włączone alerty, wybrane miasto, motyw, styl
-              mapy, zasięg dojścia pieszego oraz kopie listy przystanków i
-              rozkładów ulubionych przystanków do użytku bez sieci. Nic z tego nie jest wysyłane na serwer. Usuniesz
-              to, czyszcząc dane witryny w przeglądarce.
+              Ulubione przystanki, zapisane miejsca (Dom, Praca), zapisane i ostatnio wyszukiwane trasy, włączone
+              alerty odjazdów, włączone powiadomienia o utrudnieniach (osobno dla każdego miasta), pojazdy
+              obserwowane na stronie /brygady, wybrane miasto i odrzucona propozycja jego zmiany, motyw, styl mapy,
+              płynny ruch pojazdów, zapowiedzi przystanków, zasięg dojścia pieszego, dzień ostatniego pobrania
+              rozkładów oraz kopie stron aplikacji, listy przystanków i rozkładów ulubionych przystanków do użytku
+              bez sieci. Poza powiadomieniami, które włączysz (opisanymi wyżej), nic z tej listy nie opuszcza
+              urządzenia; serwer widzi tylko zwykłe zapytania aplikacji, np. o rozkład ulubionego przystanku przy jego
+              pobieraniu. Usuniesz to, czyszcząc dane witryny w przeglądarce.
             </p>
           </div>
         </section>
