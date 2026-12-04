@@ -81,20 +81,8 @@ test("uptime floors to 2 places and leaves out nights and missing data", () => {
   assert.equal(uptimeOf([[2, 0, 1, 0, 0]]), 66.66);
   assert.equal(uptimeOf([[9_999, 0, 1, 0, 0]]), 99.99);
   assert.equal(uptimeOf([[100, 0, 0, 50_000, 30_000]]), 100);
-  assert.equal(
-    uptimeOf([
-      [0, 50, 50, 0, 0],
-      [100, 0, 0, 0, 0],
-    ]),
-    75,
-  );
-  assert.equal(
-    uptimeOf([
-      [0, 0, 0, 86_400, 0],
-      [0, 0, 0, 0, 86_400],
-    ]),
-    null,
-  );
+  assert.equal(uptimeOf([[0, 50, 50, 0, 0], [100, 0, 0, 0, 0]]), 75);
+  assert.equal(uptimeOf([[0, 0, 0, 86_400, 0], [0, 0, 0, 0, 86_400]]), null);
   assert.equal(uptimeOf([]), null);
 });
 
@@ -251,12 +239,20 @@ test("a region reads degraded in its row and the banner when any source is down,
   } as CityStatus;
   // the earliest of them
   assert.equal(affectedText(withInc, golden.checked_at), "GZM (SDIP, RTPI) od 18 września, 16:16, 3 dni");
+  // a helper source down before the primary one: the region's own (primary) incident dates the line
+  const primaryToo = {
+    ...withInc,
+    level: "down",
+    incident: incident(golden.checked_at - 600),
+    sources: [{ ...sdip.sources[0], level: "down" }, ...withInc.sources.slice(1)],
+  } as CityStatus;
+  assert.equal(affectedText(primaryToo, golden.checked_at), "GZM (SDIP, RTPI) od 16:08, 10 min");
   assert.equal(affectedText(down, golden.checked_at), "KS");
   assert.equal(bannerLive([ok, sdip]), "Utrudnienia: GZM");
   assert.equal(bannerLive([sdip, down, ok]), "Awaria: KS. Utrudnienia: GZM");
   assert.equal(
     bannerLive(golden.cities),
-    "Awaria: Koleje Śląskie. Utrudnienia: Bielsko-Biała, Rybnik, Jastrzębie-Zdrój i Żory",
+    "Awaria: Koleje Śląskie. Utrudnienia: Bielsko-Biała; Rybnik, Jastrzębie-Zdrój i Żory",
   );
 });
 
@@ -269,6 +265,9 @@ test("the banner with nothing down", () => {
   assert.equal(bannerOk([ok, unknown]), "Brak awarii");
   assert.equal(bannerOk([unknown]), "Brak danych o stanie źródeł");
   assert.equal(bannerOf([unknown]).level, "nodata");
+  // some regions without data and the rest working: the banner stays green, not grey
+  assert.equal(bannerOf([ok, unknown]).level, "up");
+  assert.equal(bannerOf([unknown, night]).level, "up");
   assert.equal(bannerOk([]), "Brak danych o stanie źródeł");
   for (const cities of [[ok, night], [ok, unknown], [unknown]]) assert.equal(bannerLive(cities), bannerOk(cities));
 });
@@ -286,6 +285,8 @@ test("a strip's percentage follows the window it shows, for a region and a sourc
   assert.equal(windowPct({ days: [...days.slice(0, 1), ...days.slice(-59)] }, 60), 98.33);
   assert.equal(windowPct({}, 30), null);
   assert.equal(windowPct({}, 60), null);
+  // a days array of 12 shows 12 bars: their own uptime, not the server's 30 days
+  assert.equal(windowPct({ ...h, days: [[0, 0, 100, 0, 0], ...days.slice(-11)] }, 12), 91.66);
 });
 
 test("the last bar is today whatever the length of days", () => {
@@ -380,7 +381,7 @@ const light = new Map([...dark, ...decls(css.slice(css.indexOf(':root[data-theme
 type Rgb = [number, number, number];
 function hex(theme: Map<string, string>, name: string): Rgb {
   let v = theme.get(name);
-  for (let ref; v && (ref = /^var\((--[\w-]+)\)$/.exec(v));) v = theme.get(ref[1]);
+  for (let ref; v && (ref = /^var\((--[\w-]+)\)$/.exec(v)); ) v = theme.get(ref[1]);
   const m = v && /^#([0-9a-f]{6})$/i.exec(v);
   assert.ok(m, `${name}: ${v}`);
   return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16)) as Rgb;
@@ -414,11 +415,7 @@ for (const [name, theme] of [
       const r = Object.fromEntries(
         Object.entries(LEVEL_FILL).map(([level, cls]) => [level, ratio(paint(theme, cls, under), under)]),
       );
-      t.diagnostic(
-        `${ground}: ${Object.entries(r)
-          .map(([l, v]) => `${l} ${v.toFixed(2)}`)
-          .join(", ")}`,
-      );
+      t.diagnostic(`${ground}: ${Object.entries(r).map(([l, v]) => `${l} ${v.toFixed(2)}`).join(", ")}`);
       for (const level of ["up", "degraded", "down"]) assert.ok(r[level] >= 3, `${level} on ${ground}: ${r[level]}`);
       for (const level of ["empty", "nodata"]) assert.ok(r[level] < r.down, `${level} is quieter than down`);
     }

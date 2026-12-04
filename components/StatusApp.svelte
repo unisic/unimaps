@@ -178,6 +178,8 @@
       <ul class="mt-6 divide-y divide-hairline border-y border-hairline">
         {#each data.cities as c (c.city)}
           {@const level = cityLevel(c)}
+          <!-- a days array shorter than the window shows fewer bars: the label and the number follow them -->
+          {@const k = Math.min(n, c.days?.length ?? n)}
           {@const open = !!expanded[c.city]}
           <li class="py-4">
             <div class="flex items-start justify-between gap-3">
@@ -191,7 +193,7 @@
                 </p>
               </div>
               <p class="shrink-0 text-[13px] leading-6 tabular-nums text-text-mute">
-                {n} dni: <span class="font-medium text-text">{fmtPct(windowPct(c, n))}</span>
+                {k} dni: <span class="font-medium text-text">{fmtPct(windowPct(c, k))}</span>
               </p>
             </div>
             {#if c.days?.length}
@@ -200,7 +202,7 @@
                   days={c.days}
                   {n}
                   {today}
-                  label="{c.name}, ostatnie {n} dni"
+                  label="{c.name}, ostatnie {k} dni"
                   extra={(day) => dayIncidents(day, c.city)}
                 />
               </div>
@@ -237,6 +239,7 @@
                 <ul class="mt-3 divide-y divide-hairline">
                   {#each c.sources as s (s.name)}
                     {@const sl = levelOf(s.level)}
+                    {@const sk = Math.min(n, s.days?.length ?? n)}
                     <li class="py-3">
                       <div class="flex items-start justify-between gap-3">
                         <div class="min-w-0">
@@ -246,7 +249,7 @@
                           </p>
                         </div>
                         <p class="shrink-0 text-[13px] leading-5 tabular-nums text-text-mute">
-                          {n} dni: <span class="text-text">{fmtPct(windowPct(s, n))}</span>
+                          {sk} dni: <span class="text-text">{fmtPct(windowPct(s, sk))}</span>
                         </p>
                       </div>
                       {#if s.days?.length}
@@ -256,7 +259,7 @@
                             days={s.days}
                             {n}
                             {today}
-                            label="{c.name}, {sourceLabel(s.name)}, ostatnie {n} dni"
+                            label="{c.name}, {sourceLabel(s.name)}, ostatnie {sk} dni"
                             extra={(day) => dayIncidents(day, c.city, s.id)}
                           />
                         </div>
