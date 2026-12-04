@@ -197,6 +197,25 @@ describe("clockActiveStop anchored on the tapped row", () => {
     assert.deepEqual(r.anchored, r.guess);
     assert.equal(run(course(["10:00", true], ["10:30", false]), D, hm("10:01"), D, "10:15").index, -1);
   });
+  it("matches only the opened stop, on the minute the row shows", () => {
+    // another stop of the course departs in the same minute
+    assert.equal(run(course(["10:00", false], ["10:00", true], ["10:30", false]), D, hm("10:00"), D, "10:15").index, 1);
+    // a course time with seconds (10:00:40) on a 10:00 row
+    assert.equal(run(course(["10:00:40", true], ["10:30", false]), D, hm("10:00"), D, "10:15").index, 0);
+    // a course time past 24:00 on the 00:05 row of the next day's table
+    const late = course(["23:50", false], ["24:05", true], ["24:20", false]);
+    assert.equal(run(late, "2026-05-13", hm("00:05"), "2026-05-13", "00:10").index, 1);
+  });
+  it("a course across midnight from yesterday's timetable, seen the next afternoon, is over (the guess: not started)", () => {
+    const r = run(course(["23:50", true], ["00:20", false]), "2026-05-11", hm("23:50"), D, "14:00");
+    assert.deepEqual(r.guess, notStarted);
+    assert.deepEqual(r.anchored, { index: 1, isAtStop: true, progress: 1 });
+  });
+  it("reads a fractional server epoch to the second", () => {
+    const from = warsawDayTs(D, hm("10:00")) as number;
+    assert.ok(Math.abs(wallElapsed(from, from + 1800.4) - 1800.4) < 1e-6);
+    assert.ok(Math.abs(wallElapsed(from + 0.6, from + 1800) - 1799.4) < 1e-6);
+  });
   it("gains or loses no hour on the DST days (2026-03-29: 23 h, 2026-10-25: 25 h)", () => {
     for (const day of ["2026-03-29", "2026-10-25"]) {
       const r = run(course(["10:00", true], ["11:00", false]), day, hm("10:00"), day, "10:30");

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { updateWaiting } from "../lib/client/swUpdate";
+import { controllerReplaced, updateWaiting } from "../lib/client/swUpdate";
 
 /** "installing/waiting/active" slot states as logged; "-" = empty */
 const reg = (slots: string) => {
@@ -21,5 +21,21 @@ describe("updateWaiting", () => {
   });
   it("an update still installing is not waiting yet", () => {
     assert.equal(updateWaiting(reg("installing/-/activated")), false);
+  });
+});
+
+describe("controllerReplaced", () => {
+  const first = { state: "activated" };
+  const next = { state: "activated" };
+  it("the first install's claim is no update, seen at start or not", () => {
+    assert.equal(controllerReplaced(null, first), false);
+    // a second tab opened mid-install: the controller is already set when the late controllerchange arrives
+    assert.equal(controllerReplaced(first, first), false);
+  });
+  it("another tab's accepted update replaces the controller this page had", () => {
+    assert.equal(controllerReplaced(first, next), true);
+  });
+  it("a controller going away is no update", () => {
+    assert.equal(controllerReplaced(first, null), false);
   });
 });
