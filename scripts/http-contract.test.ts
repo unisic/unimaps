@@ -43,7 +43,7 @@ test("index page: html, no-cache, weak etag, revalidates to 304", async () => {
   assert.equal(r.headers["content-type"], "text/html; charset=utf-8");
   assert.equal(r.headers["cache-control"], "no-cache");
   assert.match(r.headers.etag ?? "", WEAK_ETAG);
-  assert.equal(r.headers.vary, "Accept-Encoding");
+  assert.equal(r.headers.vary, "Accept-Encoding, Origin");
   assert.equal(r.headers["content-encoding"], undefined);
   assert.equal(Number(r.headers["content-length"]), r.body.length);
   assert.match(r.body.toString(), /<html/i);
@@ -145,6 +145,41 @@ test("api: 404 / 405 / OPTIONS from the route table", async () => {
   assert.deepEqual(JSON.parse(post.body.toString()), { error: "Method not allowed" });
 });
 
+test("cors: the app origins read the API and static files, other origins do not", async () => {
+  for (const origin of ["https://localhost", "capacitor://localhost"]) {
+    const pre = await request("/api/push/news", {
+      method: "OPTIONS",
+      headers: { origin, "access-control-request-method": "POST", "access-control-request-headers": "content-type" },
+    });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers["access-control-allow-origin"], origin);
+    assert.equal(pre.headers["access-control-allow-methods"], "GET, POST, DELETE");
+    assert.equal(pre.headers["access-control-allow-headers"], "Content-Type, If-None-Match");
+    assert.equal(pre.headers["access-control-max-age"], "7200");
+    assert.equal(pre.headers["access-control-allow-credentials"], undefined);
+
+    for (const path of ["/api/health", "/"]) {
+      const r = await request(path, { headers: { origin } });
+      assert.equal(r.headers["access-control-allow-origin"], origin, path);
+      assert.equal(r.headers["access-control-expose-headers"], "X-Server-Time, X-Next-Update", path);
+      assert.equal(r.headers["access-control-allow-methods"], undefined, path);
+      assert.match(r.headers.vary ?? "", /\bOrigin\b/, path);
+      if (path === "/") {
+        const again = await request(path, { headers: { origin, "if-none-match": r.headers.etag } });
+        assert.equal(again.status, 304);
+        assert.equal(again.headers["access-control-allow-origin"], origin);
+      }
+    }
+  }
+  for (const headers of [{ origin: "https://evil.example" }, { origin: "http://localhost" }, {}]) {
+    for (const path of ["/api/health", "/"]) {
+      const r = await request(path, { headers });
+      assert.equal(r.headers["access-control-allow-origin"], undefined, `${path} ${JSON.stringify(headers)}`);
+      assert.match(r.headers.vary ?? "", /\bOrigin\b/, path);
+    }
+  }
+});
+
 test("api: health answers JSON, HEAD has no body", async () => {
   const r = await request("/api/health");
   assert.ok(r.status === 200 || r.status === 503, `status ${r.status}`);
@@ -155,7 +190,7 @@ test("api: health answers JSON, HEAD has no body", async () => {
 });
 
 test("api: a body over 64 KB is refused with 413", async () => {
-  const r = await request("/api/push", {
+  const r = await request("/api/push/news", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: Buffer.alloc(70 * 1024, 0x20),
