@@ -16,7 +16,7 @@
   import { hasCanvasHitAt } from "@/lib/client/canvasHit";
   import { getDevicePerf } from "@/lib/client/devicePerf";
   import { panMotion } from "@/lib/client/motion";
-  import { focusPoint, glideTo, installSmoothZoom, isCovered, isLockMove, lockOn } from "@/lib/client/mapGlide";
+  import { focusPoint, glideTo, installSmoothZoom, isLockMove, lockOn } from "@/lib/client/mapGlide";
   import { getSmoothMotion } from "@/lib/client/smoothMotion";
   import { haversineMeters, nearestStops } from "@/lib/client/geo";
   import { distinctRoutes, legCity, legMode } from "@/lib/client/journey";
@@ -894,7 +894,20 @@
     if (m) glideTo(m, [lat, lon], Math.max(m.getZoom(), 16), focusPoint(m, desktop, openSheetCover()));
   }
 
-  function handleSelectStop(s: Stop, opts?: { fly?: boolean }) {
+  function centerOnStop(s: Stop) {
+    const m = map;
+    if (!m) return;
+    // the stop sheet opens at half: always center the stop in the map left above it
+    glideTo(m, [s.lat, s.lon], Math.max(m.getZoom(), 16), focusPoint(m, desktop, SNAP_COVER.half));
+  }
+
+  function backToStop() {
+    const stop = selectedStop;
+    closeTrip();
+    if (stop) centerOnStop(stop);
+  }
+
+  function handleSelectStop(s: Stop) {
     /* picking a stop while a trip/journey is drawn closes it so the
        stop sheet actually shows */
     closeTrip();
@@ -902,21 +915,14 @@
     // desktop: the search panel leaves the map usable, and what is opened there takes its place
     closeConnModal();
     selectedStop = s;
-    const m = map;
-    if (!m) return;
-    // the stop sheet opens at half: land the stop in the map left above it
-    const at = focusPoint(m, desktop, SNAP_COVER.half);
-    if (opts?.fly) glideTo(m, [s.lat, s.lon], Math.max(m.getZoom(), 16), at);
-    // tapped on the map: move only when the sheet would cover it
-    else if (isCovered(m, desktop, SNAP_COVER.half, m.latLngToContainerPoint([s.lat, s.lon])))
-      glideTo(m, [s.lat, s.lon], m.getZoom(), at);
+    centerOnStop(s);
   }
 
   function toggleStops() {
     stopsVisible = !stopsVisible;
   }
   function pickStopFly(s: Stop) {
-    handleSelectStop(s, { fly: true });
+    handleSelectStop(s);
   }
 
   /* connections modal ("Wyszukaj połączenie") */
@@ -1340,8 +1346,12 @@
     if (!wantsTrip && haveTrip) {
       st.fromPop = true;
       st.pushed = Math.max(0, st.pushed - 1);
-      closeTrip(); // a journey under it has its own entry
-      if (!dl.stop) selectedStop = null;
+      if (!dl.stop) {
+        closeTrip(); // a journey under it has its own entry
+        selectedStop = null;
+      } else {
+        backToStop();
+      }
       return;
     }
     if (!dl.stop && !wantsTrip && cur.stop) {
@@ -2016,7 +2026,7 @@
           {desktop}
           {vehMeta}
           liveVeh={liveTripVeh}
-          onBack={tripFromStop ? closeTrip : null}
+          onBack={tripFromStop ? backToStop : null}
           onClose={handleCloseAll}
           onFocusStop={handleFocusStop}
           onLocate={handleLocateVehicle}
