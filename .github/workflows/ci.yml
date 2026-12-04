@@ -27,6 +27,9 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      # Capacitor code only in the native bundle (vite.config.ts UNIMAPS_NATIVE)
+      - run: "! grep -rl Capacitor out/assets"
+      - run: npx vite build --mode native
 
   audit:
     runs-on: ubuntu-latest

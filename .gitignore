@@ -4,6 +4,7 @@
 # next.js
 /.next/
 /out/
+/out-native/
 next-env.d.ts
 
 # production

@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Unimaps</string>
+    <string name="title_activity_main">Unimaps</string>
+    <string name="package_name">app.unisic.map</string>
+    <string name="custom_url_scheme">app.unisic.map</string>
+    <string name="shortcut_map">Mapa</string>
+    <string name="shortcut_map_long">Mapa na żywo</string>
+    <string name="shortcut_fleet">Brygady</string>
+    <string name="shortcut_fleet_long">Brygady i Tabor</string>
+    <string name="shortcut_status">Status</string>
+    <string name="shortcut_status_long">Status systemu</string>
+</resources>

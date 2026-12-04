@@ -7,6 +7,7 @@
  * tree's chunk mounts.
  */
 import { external } from "@/lib/client/external";
+import { NATIVE } from "@/lib/client/native";
 
 export type InstallKind = "prompt" | "ios" | null;
 
@@ -32,6 +33,7 @@ const subs = new Set<() => void>();
 function isStandalone(): boolean {
   // display_override lists fullscreen / window-controls-overlay / minimal-ui too: anything but "browser"
   return (
+    NATIVE ||
     !window.matchMedia("(display-mode: browser)").matches ||
     (navigator as Navigator & { standalone?: boolean }).standalone === true
   );

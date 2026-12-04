@@ -15,6 +15,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "vite build && node scripts/compress-static.mjs out",
+    "build:native": "vite build --mode native && cap sync android",
     "lint": "eslint .",
     "typecheck": "svelte-check --tsconfig ./tsconfig.json",
     "test": "node --import tsx --test \"test/**/*.test.ts\"",
@@ -23,11 +24,16 @@
     "benchmark:site": "tsx scripts/benchmark-site.ts"
   },
   "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/share": "^9.0.2",
     "@maplibre/maplibre-gl-leaflet": "^0.1.4",
     "leaflet": "^1.9.4",
     "maplibre-gl": "^6.20.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.0.0",
     "@phosphor-icons/react": "^2.1.10",
     "@sveltejs/vite-plugin-svelte": "^7.3.1",
     "@tailwindcss/postcss": "^4.3.5",

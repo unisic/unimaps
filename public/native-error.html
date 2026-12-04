@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- capacitor.config.ts server.errorPath: a WebView below android.minWebViewVersion, or a page that failed to load.
+     Plain CSS only, it must render in an old WebView -->
+<html lang="pl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Unimaps</title>
+    <style>
+      body { margin: 0; background: #0f0e15; color: #ebe9f1; font: 15px/1.5 system-ui, sans-serif; }
+      main { display: flex; min-height: 100vh; align-items: center; justify-content: center; padding: 0 16px; box-sizing: border-box; }
+      div { max-width: 20rem; text-align: center; }
+      h1 { font-size: 20px; margin: 12px 0 8px; }
+      p { color: #a29eae; font-size: 13.5px; margin: 0 0 16px; }
+      a { display: inline-block; margin: 4px; padding: 12px 20px; border-radius: 999px; background: #6153d0; color: #fff; font-weight: 600; text-decoration: none; }
+      a + a { background: #26242f; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div>
+        <img src="/favicon.svg" alt="Unimaps" width="56" height="56" />
+        <h1>Nie udało się otworzyć mapy</h1>
+        <p>Zaktualizuj aplikację Android System WebView w Sklepie Play, potem uruchom Unimaps ponownie.</p>
+        <a href="https://play.google.com/store/apps/details?id=com.google.android.webview">Zaktualizuj WebView</a>
+        <a href="/">Spróbuj ponownie</a>
+      </div>
+    </main>
+  </body>
+</html>

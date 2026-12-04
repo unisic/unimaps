@@ -4,11 +4,12 @@
  */
 import { fetchJSON } from "@/lib/client/api";
 import { cityKey, type City } from "@/lib/client/city";
+import { NATIVE } from "@/lib/client/native";
 
 /** The server forgets a subscription it could not reach (410) or lost its file: re-announce this city's news push
  *  on mount, without wiping the saved preference on a transient 5xx or before the SW finishes registering. */
 export function resumeNewsPush(city: City): void {
-  if (newsPushOn(city)) void setNewsPush(city, true, { silentReannounce: true });
+  if (!NATIVE && newsPushOn(city)) void setNewsPush(city, true, { silentReannounce: true });
 }
 
 /* ---- "Powiadamiaj o utrudnieniach": the server pushes new announcements of a city ---- */

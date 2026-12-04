@@ -18,6 +18,7 @@
     type TripAlerts,
   } from "@/lib/client/announcements";
   import { CITY, getPageCity } from "@/lib/client/city";
+  import { NATIVE } from "@/lib/client/native";
 
   /** A trip's disruptions: its own alerts, then its network's carrier announcements that concern its line (delays,
    *  detours). Opened from the trip's ⋮ menu and mounted only while open, like StopView/TripView. */
@@ -26,8 +27,9 @@
   const city = getPageCity();
   const ann = announcementsOf(city);
   const { alerts, network, rail } = $derived(trip);
-  /* the server pushes news for bb and the cities with `news` only (/api/push/news), never the rail overlay's */
-  const showPush = $derived(network === city && hasOwnNews(network));
+  /* the server pushes news for bb and the cities with `news` only (/api/push/news), never the rail overlay's; the
+     native app has no web push */
+  const showPush = $derived(!NATIVE && network === city && hasOwnNews(network));
   const items = $derived(tripAnnouncements(ann.items, trip));
   /* the trip's feed failed with nothing loaded before: retry, never "no disruptions" */
   const status = $derived(ann.status === "ready" && ann.failed.includes(network) ? "error" : ann.status);
