@@ -33,24 +33,29 @@ describe("sheet settle duration", () => {
 });
 
 describe("sheet release velocity", () => {
-  // 1500 px/s downward: 15 px every 10 ms
+  // 1500 px/s downward: 15 px every 10 ms, then the finger holds at y 235 and lifts `hold` ms after the last move
   const flick = Array.from({ length: 10 }, (_, i) => ({ y: 100 + 15 * i, t: 1000 + 10 * i }));
-  const lastT = flick[flick.length - 1].t;
+  const lift = (hold: number) => releaseVelocity(flick, { y: 235, t: 1090 + hold });
 
-  it("is the speed over the last 80 ms before the release", () => {
-    assert.equal(Math.round(releaseVelocity(flick, lastT)), 1500);
-    assert.equal(Math.round(releaseVelocity(flick, lastT + 40)), 1500);
+  it("is the speed from the oldest sample of the last 80 ms to the release", () => {
+    assert.equal(lift(0), 1500);
+    // the oldest sample sits exactly 80 ms before the release (t 1050, y 175): it counts
+    assert.equal(lift(40), 750);
+    // the oldest sample in the window is 75 ms before the release (t 1050)
+    assert.equal(lift(35), 800);
   });
 
-  it("is 0 after a drag, a hold and a release", () => {
-    assert.equal(releaseVelocity(flick, lastT + 400), 0);
-    assert.equal(releaseVelocity(flick, lastT + 81), 0);
+  it("falls to 0 as the finger holds before lifting", () => {
+    assert.deepEqual([0, 20, 40, 60, 79].map(lift), [1500, 1125, 750, 375, 0]);
+    assert.equal(lift(81), 0);
+    assert.equal(lift(400), 0);
   });
 
-  it("is 0 without two samples 8 ms apart", () => {
-    assert.equal(releaseVelocity([], 0), 0);
-    assert.equal(releaseVelocity([{ y: 0, t: 0 }], 0), 0);
-    assert.equal(releaseVelocity([{ y: 0, t: 0 }, { y: 30, t: 5 }], 5), 0);
+  it("needs one sample in the window, more than 8 ms before the release", () => {
+    assert.equal(releaseVelocity([], { y: 30, t: 20 }), 0);
+    assert.equal(releaseVelocity([{ y: 0, t: 0 }], { y: 30, t: 20 }), 1500);
+    assert.equal(releaseVelocity([{ y: 0, t: 0 }], { y: 15, t: 10 }), 1500);
+    assert.equal(releaseVelocity([{ y: 0, t: 0 }], { y: 10, t: 5 }), 0);
   });
 });
 

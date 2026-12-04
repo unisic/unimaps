@@ -141,11 +141,12 @@
     return () => {
       release();
       clearLanding();
+      // this sheet's DOM is removed before this teardown runs, so focus that was inside it is on the body now; focus
+      // on any other element moved there on its own (the search field before a browser back) and stays there
+      if (document.activeElement && document.activeElement !== document.body) return;
+      // back to the opener; when it is gone or was the body, to the sheet left on top
       if (restore?.isConnected && restore !== document.body) restore.focus?.({ preventScroll: true });
-      // the opener is gone or inert and focus went down with this sheet's DOM (removed before this teardown runs):
-      // the sheet left on top; focus that moved elsewhere (the search field on a browser back) stays there
-      else if (!document.activeElement || document.activeElement === document.body)
-        topSheet()?.focus({ preventScroll: true });
+      else topSheet()?.focus({ preventScroll: true });
     };
   });
 
@@ -269,7 +270,7 @@
       return;
     }
 
-    const releaseVel = releaseVelocity(moves, t);
+    const releaseVel = releaseVelocity(moves, { y, t });
 
     const fullH = sheetFullPx();
     const curVisibleH = fullH - dragOffset;
