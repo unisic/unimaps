@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { controllerReplaced, updateWaiting } from "../lib/client/swUpdate";
+import { controllerReplaced, entryScripts, ofBuild, updateWaiting } from "../lib/client/swUpdate";
 
 /** "installing/waiting/active" slot states as logged; "-" = empty */
 const reg = (slots: string) => {
@@ -37,5 +37,19 @@ describe("controllerReplaced", () => {
   });
   it("a controller going away is no update", () => {
     assert.equal(controllerReplaced(first, null), false);
+  });
+});
+
+describe("ofBuild / entryScripts", () => {
+  it("tells this build's worker from another's", () => {
+    assert.equal(ofBuild("https://map.unisic.app/sw.js?v=mx98iwmj", "mx98iwmj"), true);
+    assert.equal(ofBuild("https://map.unisic.app/sw.js?v=mx98ifvm", "mx98iwmj"), false);
+    assert.equal(ofBuild("https://map.unisic.app/sw.js", "mx98iwmj"), false);
+  });
+  it("reads the hashed entry scripts of a built page", () => {
+    const html = `<head><script type="module" crossorigin src="/assets/globals-eqdOA2jr.js"></script>
+      <link rel="modulepreload" href="/assets/x-1.js"><script type="application/ld+json">{}</script>
+      <script type="module" crossorigin="" src="/assets/static-CpFv8vTt.js"></script></head>`;
+    assert.deepEqual(entryScripts(html), ["/assets/globals-eqdOA2jr.js", "/assets/static-CpFv8vTt.js"]);
   });
 });

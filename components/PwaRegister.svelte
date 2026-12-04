@@ -1,62 +1,71 @@
 <script lang="ts">
-  import Toast from "@/components/Toast.svelte";
-  import { controllerReplaced, updateWaiting } from "@/lib/client/swUpdate";
+  import { controllerReplaced, entryScripts, ofBuild, updateWaiting } from "@/lib/client/swUpdate";
   // attaches the beforeinstallprompt listener with the root bundle, before the map chunk mounts
   import "@/lib/client/install";
 
-  const UPDATE_CHECK_MS = 60 * 60_000;
+  const DEPLOY_CHECK_MS = 60 * 60_000;
 
   /**
-   * Registers the service worker (production only: dev HMR and a SW cache fight
-   * each other) and drives the update flow: a freshly installed SW *waits*
-   * (sw.js never auto-skipWaiting), we show a toast, and only after the user
-   * accepts do we message SKIP_WAITING and reload on controllerchange.
+   * Registers the service worker (production only: dev HMR and a SW cache fight each other) and keeps the page on
+   * the newest build with no toast or button. sw.js never skipWaiting()s on its own; this page decides:
+   * - a waiting worker of this page's own build (`ofBuild`): the page already runs that build's code, so it is
+   *   activated at once, with no reload;
+   * - a worker of another build (another tab's newer one claimed this page) or a new deploy seen by `deployChanged`:
+   *   this page runs old code and reloads at a safe moment (`reloadWhenSafe`); the reload's network-first
+   *   navigation brings the new build, which then activates its own worker as above.
    */
-  let waiting = $state.raw<ServiceWorker | null>(null);
-  /* reload only after an explicit accept: clients.claim() fires controllerchange
-     on the very first install too, an unconditional reload would refresh every
-     first-time visitor */
-  let accepted = false;
+  let stale = false;
   let refreshing = false;
+  /* a tap or key since the page was last shown: a reload now could eat a half-typed search or an open sheet */
+  let touched = false;
 
   $effect(() => {
     if (process.env.NODE_ENV !== "production") return;
     if (!("serviceWorker" in navigator)) return;
 
+    let disposed = false;
     let seen = navigator.serviceWorker.controller;
     const onControllerChange = (): void => {
-      if (accepted) {
-        reload();
-        return;
-      }
-      // another tab accepted the update and its worker claimed this one: this page's JS lost its asset cache, so the
-      // toast stays (or comes back) and its tap reloads; the first install's claim is no update
+      // the first install's claim, or this page's own worker taking over, is no update
       const now = navigator.serviceWorker.controller;
-      if (controllerReplaced(seen, now)) waiting = now;
+      if (controllerReplaced(seen, now)) found(now);
       seen = now;
     };
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
 
-    let reg: ServiceWorkerRegistration | null = null;
-    let disposed = false;
+    const onTouch = (): void => {
+      touched = true;
+    };
+    addEventListener("pointerdown", onTouch, true);
+    addEventListener("keydown", onTouch, true);
+
     let lastCheck = Date.now();
     const onVisibility = (): void => {
-      // a standalone PWA rarely navigates, so the browser's built-in update
-      // check may never run: poke it when the tab returns after a while
-      if (document.hidden || !reg) return;
-      if (Date.now() - lastCheck < UPDATE_CHECK_MS) return;
+      if (document.hidden) {
+        reloadWhenSafe();
+        return;
+      }
+      touched = false;
+      reloadWhenSafe();
+      // a standalone PWA rarely navigates, so it would never load a new deploy's page: look for one when the tab
+      // returns after a while (one small HTML request at most once an hour)
+      if (stale || Date.now() - lastCheck < DEPLOY_CHECK_MS) return;
       lastCheck = Date.now();
-      reg.update().catch(() => {
-        /* offline, try again next time */
+      void deployChanged().then((yes) => {
+        if (yes && !disposed) {
+          stale = true;
+          reloadWhenSafe();
+        }
       });
     };
     document.addEventListener("visibilitychange", onVisibility);
 
+    let reg: ServiceWorkerRegistration | null = null;
     const onUpdateFound = (): void => {
       const sw = reg?.installing;
       if (!sw) return;
       sw.addEventListener("statechange", () => {
-        if (!disposed && sw.state === "installed" && reg && updateWaiting(reg)) waiting = reg.waiting;
+        if (!disposed && sw.state === "installed" && reg && updateWaiting(reg)) found(reg.waiting);
       });
     };
 
@@ -65,8 +74,8 @@
       .then((r) => {
         if (disposed) return;
         reg = r;
-        // an update downloaded on a previous visit is already waiting
-        if (updateWaiting(r)) waiting = r.waiting;
+        // a worker installed on a previous visit may already be waiting
+        if (updateWaiting(r)) found(r.waiting);
         r.addEventListener("updatefound", onUpdateFound);
       })
       .catch(() => {
@@ -78,35 +87,40 @@
       reg?.removeEventListener("updatefound", onUpdateFound);
       navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
       document.removeEventListener("visibilitychange", onVisibility);
+      removeEventListener("pointerdown", onTouch, true);
+      removeEventListener("keydown", onTouch, true);
     };
   });
 
-  function reload(): void {
-    if (refreshing) return;
+  function found(w: ServiceWorker | null): void {
+    if (!w) return;
+    if (ofBuild(w.scriptURL, __BUILD_ID__)) {
+      // this page's own build waits behind an older worker: take over now (a no-op once it is active)
+      w.postMessage({ type: "SKIP_WAITING" });
+      return;
+    }
+    stale = true;
+    reloadWhenSafe();
+  }
+
+  /** Whether the server's copy of this page loads other entry scripts than the running one: a new deploy. */
+  async function deployChanged(): Promise<boolean> {
+    try {
+      // not a navigation, so sw.js passes it to the network
+      const r = await fetch(location.pathname, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+      if (!r.ok) return false;
+      const fresh = entryScripts(await r.text());
+      return fresh.length > 0 && fresh.join() !== entryScripts(document.documentElement.outerHTML).join();
+    } catch {
+      return false; // offline: try again on a later return
+    }
+  }
+
+  /** Reload a stale page while it is hidden, or before the user has touched it since it was shown (a launch, a return
+   *  to the tab): the URL keeps the open stop, trip and view, so such a reload loses nothing. Else at the next hide. */
+  function reloadWhenSafe(): void {
+    if (!stale || refreshing || (!document.hidden && touched)) return;
     refreshing = true;
     window.location.reload();
   }
-
-  function accept() {
-    if (!waiting) return;
-    // already active (another tab accepted it): skipWaiting is a no-op and no controllerchange follows
-    if (navigator.serviceWorker.controller === waiting || waiting.state === "activated") {
-      reload();
-      return;
-    }
-    accepted = true;
-    // an uncontrolled page (hard reload) may never be claimed, so no controllerchange: reload on activation instead
-    const w = waiting;
-    if (!navigator.serviceWorker.controller) {
-      w.addEventListener("statechange", () => {
-        if (w.state === "activated") reload();
-      });
-    }
-    w.postMessage({ type: "SKIP_WAITING" });
-    waiting = null;
-  }
 </script>
-
-{#if waiting}
-  <Toast text="Dostępna nowa wersja aplikacji" actionLabel="Odśwież" onAction={accept} onClose={() => (waiting = null)} />
-{/if}
