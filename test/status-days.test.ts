@@ -6,9 +6,16 @@ import {
   LEVEL_FILL,
   addDays,
   backAfterKey,
+  affectedText,
   backAt,
-  blameText,
+  bannerLive,
+  bannerOf,
+  bannerOk,
+  barDay,
+  causeLine,
   causeText,
+  cityLevel,
+  dayIncidentLines,
   dayLevel,
   dayText,
   daysFor,
@@ -17,10 +24,18 @@ import {
   fmtPct,
   fmtTime,
   fmtWhen,
+  incidentView,
+  incidentsOn,
+  lastedSec,
   levelOf,
+  refreshDue,
   uptimeOf,
   warsawDay,
+  windowPct,
 } from "@/lib/client/statusDays";
+import type { CityStatus, DayTuple, Incident, Level, SourceStatus, StatusBody } from "@/lib/shared/status";
+
+const golden: StatusBody = JSON.parse(readFileSync("test/fixtures/vectors/status_body.json", "utf8"));
 
 test("a day's colour: 5 min down is down, less or 5 min degraded is degraded, a night never counts", () => {
   assert.equal(dayLevel([86_400, 0, 0, 0, 0]), "up");
@@ -52,6 +67,7 @@ test("a strip's pointer and keys pick days back from today, within the bars", ()
   assert.equal(backAfterKey("ArrowRight", 0, 29), 0);
   assert.equal(backAfterKey("ArrowUp", 5, 29), 4);
   assert.equal(backAfterKey("PageDown", 25, 29), 29);
+  assert.equal(backAfterKey("PageDown", 3, 29), 10);
   assert.equal(backAfterKey("PageUp", 10, 29), 3);
   assert.equal(backAfterKey("Home", 3, 29), 29);
   assert.equal(backAfterKey("End", 3, 29), 0);
@@ -133,15 +149,223 @@ test("a day bar's text names its state, then the time lost and the time unknown"
 test("unknown wire values degrade to neutral Polish, never through the prototype chain", () => {
   assert.equal(levelOf("degraded"), "degraded");
   for (const v of ["constructor", "toString", "__proto__", "blocked", undefined, 3]) assert.equal(levelOf(v), "nodata");
-  assert.equal(causeText("offline"), "przewoźnik zgłasza awarię");
-  assert.equal(causeText("internal"), "nasz serwer nie pobiera danych");
   for (const v of ["constructor", "toString", "__proto__", "stale", "HTTP 403", undefined]) {
-    assert.equal(causeText(v), "przyczyna nieznana");
+    assert.equal(causeText(v, "bb"), "przyczyna nieznana");
+    assert.equal(causeLine(v, "upstream", "bb"), "przyczyna nieznana, po stronie przewoźnika");
+    assert.equal(causeLine("offline", v, "bb"), "przewoźnik zgłasza awarię");
   }
-  assert.equal(blameText("ours", "gzm"), "po naszej stronie");
-  assert.equal(blameText("upstream", "bb"), "po stronie przewoźnika");
-  assert.equal(blameText("upstream", "rybnik"), "po stronie źródła danych");
-  assert.equal(blameText("toString", "bb"), "");
+});
+
+test("every cause in plain Polish, the side added only where the cause does not name it", () => {
+  const lines = (city: string) =>
+    (["offline", "no_vehicles", "unreachable", "bad_answer"] as const)
+      .map((c) => causeLine(c, "upstream", city))
+      .concat(causeLine("internal", "ours", city));
+  assert.deepEqual(lines("bb"), [
+    "przewoźnik zgłasza awarię",
+    "brak pojazdów w godzinach kursowania, po stronie przewoźnika",
+    "serwer przewoźnika nie odpowiada",
+    "serwer przewoźnika zwraca błędne dane",
+    "nasz serwer nie pobiera danych",
+  ]);
+  assert.deepEqual(lines("gzm"), [
+    "przewoźnik zgłasza awarię",
+    "brak pojazdów w godzinach kursowania, po stronie źródła danych",
+    "źródło danych nie odpowiada",
+    "źródło danych zwraca błędne dane",
+    "nasz serwer nie pobiera danych",
+  ]);
+  // a side the cause does not imply is said out loud
+  assert.equal(causeLine("unreachable", "ours", "gzm"), "źródło danych nie odpowiada, po naszej stronie");
+  assert.equal(causeLine("internal", "upstream", "bb"), "nasz serwer nie pobiera danych, po stronie przewoźnika");
+});
+
+const day = (i: number): DayTuple => [i, 0, 0, 0, 0];
+function source(id: string, level: Level, extra: Partial<SourceStatus> = {}): SourceStatus {
+  return { id, name: id.split("/")[1], state: "ok", vehicles: 0, age: null, primary: true, level, ...extra };
+}
+const city = (code: string, level: Level, sources: SourceStatus[], extra: Partial<CityStatus> = {}): CityStatus =>
+  ({ city: code, name: code.toUpperCase(), level, sources, ...extra }) as CityStatus;
+const inc = (start: number, end: number | null, extra: Partial<Incident> = {}): Incident => ({
+  id: `bb/mzk/${start}`,
+  city: "bb",
+  source: "bb/mzk",
+  start,
+  end,
+  end_known: true,
+  down_sec: 999,
+  cause: "offline",
+  blame: "upstream",
+  ...extra,
+});
+
+test("an open incident lasts since its start, an ended one its measured down time", () => {
+  // the golden body: start 16:15:20, checked 16:18:20, down_sec 240 credits the first sample with the minute before
+  const at = golden.checked_at;
+  const open = golden.incidents?.[0];
+  assert.ok(open && open.end === null && open.down_sec === 240);
+  assert.equal(lastedSec(open, at), 180);
+  assert.equal(lastedSec({ ...open, end: open.start + 600, down_sec: 540 }, at), 540);
+  assert.equal(lastedSec({ ...open, start: at + 30 }, at), 0);
+  assert.equal(affectedText(golden.cities[0], at), "Bielsko-Biała (MZK) od 16:15, 3 min");
+});
+
+test("a region reads degraded in its row and the banner when any source is down, primary or not", () => {
+  const sdip = city("gzm", "up", [source("gzm/zbiorkom", "up"), source("gzm/SDIP", "down", { primary: false })]);
+  assert.equal(cityLevel(sdip), "degraded");
+  assert.equal(cityLevel({ ...sdip, level: "down" }), "down");
+  assert.equal(cityLevel({ ...sdip, level: "nodata" }), "degraded");
+  assert.equal(cityLevel(city("x", "empty", [source("x/a", "empty")])), "empty");
+  assert.equal(cityLevel(city("x", "constructor" as Level, [source("x/a", "up")])), "nodata");
+  const ok = city("bb", "up", [source("bb/KB", "up")]);
+  const down = city("ks", "down", [source("ks/zbiorkom", "down")]);
+  assert.deepEqual(bannerOf([ok, sdip]), { level: "degraded", affected: [sdip] });
+  assert.deepEqual(bannerOf([sdip, ok, down]), { level: "down", affected: [down, sdip] });
+  // only a secondary source down: the city has no incident of its own, the source's is the banner's
+  const since = golden.checked_at - 3 * 86_400 - 120;
+  const incident = (since: number) => ({
+    id: `s/${since}`,
+    since,
+    cause: "unreachable" as const,
+    blame: "upstream" as const,
+  });
+  const withInc = {
+    ...sdip,
+    sources: [
+      sdip.sources[0],
+      { ...sdip.sources[1], incident: incident(golden.checked_at - 120) },
+      source("gzm/RTPI", "down", { primary: false, incident: incident(since) }),
+    ],
+  } as CityStatus;
+  // the earliest of them
+  assert.equal(affectedText(withInc, golden.checked_at), "GZM (SDIP, RTPI) od 18 września, 16:16, 3 dni");
+  // a helper source down before the primary one: the region's own (primary) incident dates the line
+  const primaryToo = {
+    ...withInc,
+    level: "down",
+    incident: incident(golden.checked_at - 600),
+    sources: [{ ...sdip.sources[0], level: "down" }, ...withInc.sources.slice(1)],
+  } as CityStatus;
+  assert.equal(affectedText(primaryToo, golden.checked_at), "GZM (SDIP, RTPI) od 16:08, 10 min");
+  assert.equal(affectedText(down, golden.checked_at), "KS");
+  assert.equal(bannerLive([ok, sdip]), "Utrudnienia: GZM");
+  assert.equal(bannerLive([sdip, down, ok]), "Awaria: KS. Utrudnienia: GZM");
+  assert.equal(
+    bannerLive(golden.cities),
+    "Awaria: Koleje Śląskie. Utrudnienia: Bielsko-Biała; Rybnik, Jastrzębie-Zdrój i Żory",
+  );
+});
+
+test("the banner with nothing down", () => {
+  const ok = city("bb", "up", [source("bb/KB", "up")]);
+  const night = city("gzm", "empty", [source("gzm/zbiorkom", "empty")]);
+  const unknown = city("ks", "nodata", [source("ks/zbiorkom", "nodata")]);
+  assert.deepEqual(bannerOf([ok, night]), { level: "up", affected: [] });
+  assert.equal(bannerOk([ok, night]), "Wszystkie źródła działają");
+  assert.equal(bannerOk([ok, unknown]), "Brak awarii");
+  assert.equal(bannerOk([unknown]), "Brak danych o stanie źródeł");
+  assert.equal(bannerOf([unknown]).level, "nodata");
+  // some regions without data and the rest working: the banner stays green, not grey
+  assert.equal(bannerOf([ok, unknown]).level, "up");
+  assert.equal(bannerOf([unknown, night]).level, "up");
+  assert.equal(bannerOk([]), "Brak danych o stanie źródeł");
+  for (const cities of [[ok, night], [ok, unknown], [unknown]]) assert.equal(bannerLive(cities), bannerOk(cities));
+});
+
+test("a strip's percentage follows the window it shows, for a region and a source alike", () => {
+  const days: DayTuple[] = [
+    ...Array.from({ length: 30 }, () => [0, 0, 100, 0, 0] as DayTuple),
+    ...Array.from({ length: 60 }, () => day(100)),
+  ];
+  const h = { uptime: { h24: 100, d7: 100, d30: 99.5, d90: 66.66 }, days };
+  assert.equal(windowPct(h, 30), 99.5);
+  assert.equal(windowPct(h, 90), 66.66);
+  assert.equal(windowPct(h, 60), 100);
+  assert.equal(windowPct({ days: days.slice(-45) }, 60), 100);
+  assert.equal(windowPct({ days: [...days.slice(0, 1), ...days.slice(-59)] }, 60), 98.33);
+  assert.equal(windowPct({}, 30), null);
+  assert.equal(windowPct({}, 60), null);
+  // a days array of 12 shows 12 bars: their own uptime, not the server's 30 days
+  assert.equal(windowPct({ ...h, days: [[0, 0, 100, 0, 0], ...days.slice(-11)] }, 12), 91.66);
+});
+
+test("the last bar is today whatever the length of days", () => {
+  assert.equal(barDay("2026-07-03", 30, 29), "2026-07-03");
+  assert.equal(barDay("2026-07-03", 30, 0), "2026-06-04");
+  assert.equal(barDay("2026-07-03", 12, 11), "2026-07-03");
+  assert.equal(barDay("2026-07-03", 12, 0), "2026-06-22");
+  assert.equal(barDay("2026-03-30", 90, 88), "2026-03-29");
+});
+
+test("a day bar's incidents are the ones open that Warsaw day", () => {
+  const at = Date.parse("2026-12-10T12:00:00Z") / 1000;
+  const t = (iso: string) => Date.parse(iso) / 1000;
+  const a = inc(t("2026-12-03T22:30:00Z"), t("2026-12-04T00:10:00Z"));
+  const b = inc(t("2026-12-08T10:00:00Z"), null, { source: "bb/kb", cause: "bad_answer" });
+  const c = inc(t("2026-12-04T23:30:00Z"), t("2026-12-04T23:40:00Z"), { cause: "toString" as Incident["cause"] });
+  const list = [a, b, c];
+  // 22:30 UTC is 23:30 in Warsaw in winter: `a` began on the 3rd
+  assert.deepEqual(incidentsOn(list, "2026-12-02", at), []);
+  assert.deepEqual(incidentsOn(list, "2026-12-03", at), [a]);
+  assert.deepEqual(incidentsOn(list, "2026-12-04", at), [a]);
+  assert.deepEqual(incidentsOn(list, "2026-12-05", at), [c]);
+  assert.deepEqual(incidentsOn(list, "2026-12-08", at), [b]);
+  assert.deepEqual(incidentsOn(list, "2026-12-10", at), [b]);
+  assert.deepEqual(incidentsOn(list, "2026-12-11", at), []);
+  assert.deepEqual(
+    dayIncidentLines([a, b, c], (i) => i.source),
+    ["bb/mzk: przewoźnik zgłasza awarię", "bb/kb: serwer przewoźnika zwraca błędne dane", "bb/mzk: przyczyna nieznana"],
+  );
+  assert.deepEqual(dayIncidentLines([b]), ["Serwer przewoźnika zwraca błędne dane"]);
+  assert.deepEqual(dayIncidentLines([a, b, c, a, a]).at(-1), "i jeszcze 2");
+  assert.equal(dayIncidentLines([a, b, c, a]).length, 4);
+  assert.deepEqual(dayIncidentLines([]), []);
+});
+
+test("the incident list cuts and groups by Warsaw day", () => {
+  // 10 December, 00:30 in Warsaw
+  const at = Date.parse("2026-12-09T23:30:00Z") / 1000;
+  const t = (iso: string) => Date.parse(iso) / 1000;
+  const open = inc(t("2026-12-01T08:00:00Z"), null);
+  // 27 November is the 14th Warsaw day back, from its first minute; 26 November is older
+  const first = inc(t("2026-11-26T23:00:00Z"), t("2026-11-26T23:20:00Z"));
+  const older = inc(t("2026-11-26T22:59:00Z"), t("2026-11-26T23:20:00Z"));
+  const lateSame = inc(t("2026-12-09T22:00:00Z"), t("2026-12-09T22:30:00Z"));
+  const earlySame = inc(t("2026-12-09T05:00:00Z"), t("2026-12-09T05:30:00Z"));
+  // 23:30 UTC on the 8th is past midnight in Warsaw: the 9th
+  const pastMidnight = inc(t("2026-12-08T23:30:00Z"), t("2026-12-08T23:40:00Z"));
+  const day89 = inc(t("2026-09-11T22:00:00Z"), t("2026-09-11T22:20:00Z"));
+  const day90 = inc(t("2026-09-11T21:59:00Z"), t("2026-09-11T22:20:00Z"));
+  const list = [earlySame, open, first, older, day90, pastMidnight, lateSame, day89];
+  const recent = incidentView(list, at, false);
+  assert.deepEqual(recent.ongoing, [open]);
+  assert.deepEqual(
+    recent.groups.map((g) => [g.day, g.items]),
+    [
+      ["2026-12-09", [lateSame, earlySame, pastMidnight]],
+      ["2026-11-27", [first]],
+    ],
+  );
+  assert.equal(recent.more, true);
+  const all = incidentView(list, at, true);
+  assert.deepEqual(
+    all.groups.map((g) => [g.day, g.items.length]),
+    [
+      ["2026-12-09", 3],
+      ["2026-11-27", 1],
+      ["2026-11-26", 1],
+      ["2026-09-12", 1],
+    ],
+  );
+  assert.equal(incidentView([open, first], at, false).more, false);
+  assert.deepEqual(incidentView([], at, false), { ongoing: [], groups: [], more: false });
+});
+
+test("a refresh is due on a visible tab half a period after the last request", () => {
+  assert.equal(refreshDue(false, 90_000, 60_000, 60_000), true);
+  assert.equal(refreshDue(false, 89_999, 60_000, 60_000), false);
+  assert.equal(refreshDue(true, 500_000, 60_000, 60_000), false);
+  assert.equal(refreshDue(false, 1, 0, 60_000), false);
 });
 
 /* The bars' fills against the page in both themes, read from app/globals.css the way test/legibility.test.ts does:

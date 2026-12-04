@@ -1,5 +1,6 @@
 <script lang="ts">
   import Toast from "@/components/Toast.svelte";
+  import { controllerReplaced, updateWaiting } from "@/lib/client/swUpdate";
   // attaches the beforeinstallprompt listener with the root bundle, before the map chunk mounts
   import "@/lib/client/install";
 
@@ -22,7 +23,7 @@
     if (process.env.NODE_ENV !== "production") return;
     if (!("serviceWorker" in navigator)) return;
 
-    let controlled = !!navigator.serviceWorker.controller;
+    let seen = navigator.serviceWorker.controller;
     const onControllerChange = (): void => {
       if (accepted) {
         reload();
@@ -30,8 +31,9 @@
       }
       // another tab accepted the update and its worker claimed this one: this page's JS lost its asset cache, so the
       // toast stays (or comes back) and its tap reloads; the first install's claim is no update
-      if (controlled) waiting = navigator.serviceWorker.controller;
-      controlled = true;
+      const now = navigator.serviceWorker.controller;
+      if (controllerReplaced(seen, now)) waiting = now;
+      seen = now;
     };
     navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
 
@@ -53,12 +55,8 @@
     const onUpdateFound = (): void => {
       const sw = reg?.installing;
       if (!sw) return;
-      // decided when found: the first install's clients.claim() can set the controller before "installed" is handled
-      const update = !!navigator.serviceWorker.controller;
       sw.addEventListener("statechange", () => {
-        // "installed" with an active controller = a new version is waiting;
-        // without a controller it's the very first install (nothing to swap)
-        if (!disposed && update && sw.state === "installed" && navigator.serviceWorker.controller) waiting = reg?.waiting ?? null;
+        if (!disposed && sw.state === "installed" && reg && updateWaiting(reg)) waiting = reg.waiting;
       });
     };
 
@@ -68,7 +66,7 @@
         if (disposed) return;
         reg = r;
         // an update downloaded on a previous visit is already waiting
-        if (r.waiting && navigator.serviceWorker.controller) waiting = r.waiting;
+        if (updateWaiting(r)) waiting = r.waiting;
         r.addEventListener("updatefound", onUpdateFound);
       })
       .catch(() => {
@@ -92,12 +90,19 @@
   function accept() {
     if (!waiting) return;
     // already active (another tab accepted it): skipWaiting is a no-op and no controllerchange follows
-    if (navigator.serviceWorker.controller === waiting) {
+    if (navigator.serviceWorker.controller === waiting || waiting.state === "activated") {
       reload();
       return;
     }
     accepted = true;
-    waiting.postMessage({ type: "SKIP_WAITING" });
+    // an uncontrolled page (hard reload) may never be claimed, so no controllerchange: reload on activation instead
+    const w = waiting;
+    if (!navigator.serviceWorker.controller) {
+      w.addEventListener("statechange", () => {
+        if (w.state === "activated") reload();
+      });
+    }
+    w.postMessage({ type: "SKIP_WAITING" });
     waiting = null;
   }
 </script>
