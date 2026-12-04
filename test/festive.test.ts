@@ -18,6 +18,9 @@ describe("Christmas livery", () => {
     assert.equal(isXmasVehicle({ id: "rybnik:3_JASTRZEBIE_44", operator: "GZM", side_number: "44" }, "rybnik", true), false);
     assert.equal(isXmasFleet("bb", "221", true), true);
     assert.equal(isXmasFleet("rybnik", "3_44", true), true);
+    assert.equal(isXmasVehicle({ id: "gzm:104_3644", operator: "GZM", side_number: "3644" }, "gzm", true), true);
+    assert.equal(isXmasVehicle({ id: "gzm:2_3644", operator: "GZM", side_number: "3644" }, "gzm", true), false);
+    assert.equal(isXmasFleet("gzm", "104_3644", true), true);
     assert.equal(isXmasFleet("bb", "221", false), false);
   });
 
