@@ -21,7 +21,7 @@ export const PAGES: Record<string, Page> = {
   "index.html": { title: SITE_TITLE, description: SITE_DESCRIPTION, path: "/" },
   "brygady.html": {
     path: "/brygady",
-    title: "Brygady i tabor MZK Bielsko-Biała | Unimaps",
+    title: "Brygady i tabor | Unimaps",
     description:
       "Tabor MZK Bielsko-Biała, Metropolii GZM, Rybnika, Jastrzębia-Zdroju i Żor oraz Kolei Śląskich na żywo: gdzie jest każdy pojazd, dzisiejsze kursy, przejechane kilometry, opóźnienia i punktualność floty.",
   },

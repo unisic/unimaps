@@ -24,8 +24,9 @@ that names a hidden city loses that part when the page loads.
 ## Features
 
 - Live map: vehicle positions with delays, moving along the road between two position fixes; a light and a dark
-  map style.
-- Stops: live departure board and the day's timetable; favourite stops.
+  map style; "my location" with the map following it until you drag.
+- Search for stops, lines, vehicles and addresses from the top bar.
+- Stops: live departure board and the day's timetable; favourite stops; the stops nearby with their departures.
 - Trip view: the course's timeline with live and recorded times, its route on the map and the tracked vehicle.
 - Line view: a line's directions as a stop diagram with its vehicles on it.
 - Connection search from a stop, an address or a point on the map: departure or arrival time, a transfer cap,
@@ -86,8 +87,11 @@ npm test            # node:test over test/**/*.test.ts
 npm run build
 ```
 
-`scripts/http-contract.test.ts` tests the HTTP behaviour of a running server and is not part of `npm test`:
-`BASE_URL=http://127.0.0.1:8080 node --import tsx --test scripts/http-contract.test.ts`.
+`scripts/http-contract.test.ts` tests the HTTP behaviour of the server and is not part of `npm test`. It needs
+the server running on a production build in `out/` (not `npm run dev`, whose port 8080 is Vite) and reaches the
+live upstreams through `/api/health`:
+`BASE_URL=http://127.0.0.1:8080 node --import tsx --test scripts/http-contract.test.ts`, with `BASE_URL`
+pointing at that server.
 
 ## Build and deploy
 
@@ -97,8 +101,9 @@ image and serves `out/` from the server; see the server repository's README.
 
 ## Project layout
 
-- `app/`: one HTML file and one entry script per page (`/`, `/brygady`, `/status`, `/prywatnosc`, the 404 page),
-  the shared `<head>` (`head.ts`), global CSS and the UI font.
+- `app/`: one HTML file per page (`/`, `/brygady`, `/status`, `/prywatnosc`, the 404 page), an entry script for
+  each of the first three and one shared by the privacy and 404 pages (`static.ts`, the service worker
+  registration only), the shared `<head>` (`head.ts`), global CSS and the UI font.
 - `components/`: Svelte components; `MapApp.svelte` is the map page's root.
 - `lib/client/`: browser code (API clients, map renderers, vehicle motion, stores).
 - `lib/shared/`: logic and data shared with the server; `lib/*.json` and `lib/*.ts`: fleet data and its parsers.
@@ -111,16 +116,18 @@ image and serves `out/` from the server; see the server repository's README.
 ## Data and attribution
 
 - Transit data: Komunikacja Beskidzka (KiedyPrzyjedzie), MZK Bielsko-Biała (rozklady.bielsko.pl), ZTM /
-  Metropolia GZM (CC BY) and its SDIP, KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory and Koleje Śląskie through
-  [zbiorkom](https://zbiorkom.live). The server fetches all of it; the browser only talks to the server.
+  Metropolia GZM (CC BY) timetables and positions, KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory and Koleje Śląskie
+  through [zbiorkom](https://zbiorkom.live); GZM's SDIP positions straight from sdip.transportgzm.pl, not through
+  zbiorkom. The server fetches all of it; the browser gets transit data only from the server.
 - Map: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, vector tiles and label glyphs from
   [OpenFreeMap](https://openfreemap.org) (© OpenMapTiles), with the map style itself written in
   `lib/client/mapStyle.ts`; raster tiles from tile.openstreetmap.org when the vector map cannot start.
 - Routing: road shapes from [OSRM](https://project-osrm.org); walking paths of a transfer from the FOSSGIS foot
   router (routing.openstreetmap.de); address search through [Photon](https://photon.komoot.io).
-- Vehicle details: [phototrans.eu](https://phototrans.eu) (Bielsko-Biała, Metropolia GZM) and
-  [mytabor.pl](https://rozklad.mytabor.pl) (Rybnik region).
-- Operator logos: sources and licences in [docs/LOGO_SOURCES.md](docs/LOGO_SOURCES.md).
+- Vehicle details: [phototrans.eu](https://phototrans.eu) (Bielsko-Biała, Metropolia GZM),
+  [mytabor.pl](https://rozklad.mytabor.pl) (Rybnik region) and Polish Wikipedia (Koleje Śląskie train series).
+- Logos: [docs/LOGO_SOURCES.md](docs/LOGO_SOURCES.md) gives the source and licence of the operator marks it lists
+  and names the marks on screen whose source is not recorded yet.
 - Font: Geist (SIL Open Font License, `app/fonts/OFL.txt`). Icons: Phosphor (MIT).
 
 ## Privacy
