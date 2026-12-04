@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { handoffFrom, releaseVelocity, rubberband, settleMs, topSheet, trackSheet } from "../components/sheet";
+import { handoffFrom, releaseVelocity, rubberband, settleMs, shouldDismissSheet, topSheet, trackSheet } from "../components/sheet";
 import { easeSpring } from "../lib/client/motion";
 
 describe("sheet settle duration", () => {
@@ -68,6 +68,31 @@ describe("sheet rubber band", () => {
       assert.ok(r > prev && r < over, `${over} -> ${r}`);
       prev = r;
     }
+  });
+});
+
+describe("sheet dismiss decision", () => {
+  const peekV = 120;
+  const project = (cur: number, vel: number) => cur - (vel / 1000) * 120;
+
+  it("dismisses when slowly dragged past half of peek", () => {
+    assert.equal(shouldDismissSheet(50, project(50, 0), peekV, 0), true);
+    assert.equal(shouldDismissSheet(0, project(0, 0), peekV, 0), true);
+    // a small nudge below peek still docks back at peek
+    assert.equal(shouldDismissSheet(95, project(95, 0), peekV, 0), false);
+  });
+
+  it("dismisses on a downward flick past peek, without hijacking a flick from half to peek", () => {
+    // short downward flick from peek
+    assert.equal(shouldDismissSheet(90, project(90, 500), peekV, 500), true);
+    // fast fling all the way down from half
+    assert.equal(shouldDismissSheet(180, project(180, 1400), peekV, 1400), true);
+    // normal flick from half down to peek stays docked at peek
+    assert.equal(shouldDismissSheet(260, project(260, 900), peekV, 900), false);
+  });
+
+  it("cancels dismissal if the user reverses upward before lifting", () => {
+    assert.equal(shouldDismissSheet(40, project(40, -300), peekV, -300), false);
   });
 });
 

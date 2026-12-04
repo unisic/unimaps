@@ -10,6 +10,7 @@
     releaseVelocity,
     rubberband,
     settleMs,
+    shouldDismissSheet,
     SNAP_COVER,
     topSheet,
     trackSheet,
@@ -22,7 +23,7 @@
     desktop,
     ariaLabel,
     initialSnap = "half",
-    dismissOnDrag = false,
+    dismissOnDrag = true,
     header,
     children,
   }: {
@@ -32,7 +33,7 @@
     ariaLabel: string;
     /** mobile snap the sheet opens at (default "half" / 2/4 screen) */
     initialSnap?: Snap;
-    /** allow closing via extreme downward swipe from peek (default false) */
+    /** allow closing by dragging or flinging down past peek (default true) */
     dismissOnDrag?: boolean;
     /** header content: on mobile this is the drag zone */
     header: Snippet;
@@ -242,12 +243,13 @@
     let next = st.startOffset + (y - st.y);
     const v = vh();
     const peekOff = offsetFor("peek");
+    const maxOff = sheetFullPx() + BLEED;
     if (next < 0) {
       // Upward overshoot past full: gentle rubber-band capped inside the bottom bleed
       next = -Math.min(BLEED - 2, rubberband(-next, v, 0.3));
     } else if (next > peekOff) {
-      // Downward overshoot past peek: smooth rubber-band (no min-height wall)
-      next = peekOff + rubberband(next - peekOff, v, dismissOnDrag ? 0.65 : 0.4);
+      // With dismissOnDrag, follow the finger 1:1 all the way off the bottom edge; otherwise rubber-band past peek
+      next = dismissOnDrag ? Math.min(maxOff, next) : peekOff + rubberband(next - peekOff, v, 0.4);
     }
     dragOffset = next;
     if (sheet) sheet.style.transform = `translate3d(0, ${next}px, 0)`;
@@ -277,12 +279,13 @@
     const projectedH = curVisibleH - (releaseVel / 1000) * 120;
     const [fullV, halfV, peekV] = [visibleAt("full"), visibleAt("half"), visibleAt("peek")];
 
-    // Optional explicit swipe-to-dismiss (only if enabled & swiping fast past peek)
-    if (dismissOnDrag && projectedH < peekV - 80 && releaseVel > 900) {
-      if (prefersReducedMotion()) return onClose();
+    // Dragged past half of peek or flung downward past it: dismiss off the bottom edge
+    if (dismissOnDrag && shouldDismissSheet(curVisibleH, projectedH, peekV, releaseVel)) {
+      const remaining = fullH + BLEED - dragOffset;
+      if (prefersReducedMotion() || remaining <= 2) return onClose();
       parked = "100%";
       // translate(100%) is the section's own height, the bleed included
-      const ms = settleMs(fullH + BLEED - dragOffset, releaseVel);
+      const ms = settleMs(remaining, releaseVel);
       if (sheet) {
         sheet.style.transition = `transform ${ms}ms var(--ease-spring)`;
         sheet.style.transform = "translate3d(0, 100%, 0)";

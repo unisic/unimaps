@@ -7,7 +7,8 @@
  *   BottomSheet and never above half; PEEK (1/4) only stands in until that measurement exists.
  *
  * Pulling the sheet down docks it at `peek` ("przyczepianie się na dole") so the
- * line/trip remains active and pinned. To close the sheet, the user taps ✕ or Esc.
+ * line/trip stays pinned while viewing the map; dragging further past `peek` (or
+ * flinging down past it) dismisses the sheet off the bottom edge, alongside ✕ / Esc.
  */
 export const FULL = 0.75;
 export const HALF = 0.5;
@@ -109,4 +110,12 @@ export function releaseVelocity(moves: readonly { y: number; t: number }[], rele
 export function settleMs(distance: number, velocity: number): number {
   if (Math.abs(velocity) < 50 || Math.sign(velocity) !== Math.sign(distance)) return 350;
   return Math.min(450, Math.max(200, (2250 * Math.abs(distance)) / Math.abs(velocity)));
+}
+
+/** Whether a downward drag release past `peek` should dismiss the sheet: either dragged past
+ *  half of the peek height (and not thrown back up), or flung downward fast enough that the
+ *  projected height clears the same threshold. */
+export function shouldDismissSheet(curVisibleH: number, projectedH: number, peekV: number, releaseVel: number): boolean {
+  const cutoff = peekV * 0.5;
+  return (curVisibleH <= cutoff && releaseVel >= -150) || (projectedH <= cutoff && releaseVel > 450);
 }
