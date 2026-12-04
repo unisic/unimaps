@@ -82,6 +82,7 @@
   import { fleetWatches, forgetFleetWatch, setFleetWatch } from "@/lib/client/alerts";
   import { useVehicleDetail, useVehicleHistory } from "@/lib/client/fleet.svelte";
   import { prefersReducedMotion } from "@/lib/client/motion";
+  import { isXmasFleet, xmasLightsSvg } from "@/lib/client/festive";
   import { trainLabel } from "@/lib/client/rail";
   import type { PredictedNextCourse, VehicleCourseRecord } from "@/lib/shared/fleet";
   import { agencyOfCompany, agencyStyle, lineAgency, sideAgency } from "@/lib/shared/cities";
@@ -282,6 +283,7 @@
   const agencyColor = $derived(agency ? agencyStyle(city, agency)?.color : undefined);
   /* the owner is the card's accent, a line badge its line's organiser (rybnik: a BKM bus on MZK's 300) */
   const zbAgency = $derived(sideAgency(city, side));
+  const xmas = $derived(isXmasFleet(city, side));
   const lineAg = (line?: string | null) => lineAgency(city, zbAgency, line);
   // GZM shows the printed fleet number, not the "<company>_<fleet>" key (MZK: the side number itself)
   const label = $derived(vehicle?.label ?? seed?.label ?? side.slice(side.lastIndexOf("_") + 1));
@@ -1099,10 +1101,12 @@
         <div class="min-w-0 flex-1">
           <p class="flex min-w-0 items-center gap-1.5 text-[12.5px] text-text-mute">
             {#if rail}<KsLogo class="h-3 w-auto shrink-0" />{/if}
-            <span class="truncate">{company || brand.name}</span>
+            <span class="truncate">{company || brand.name}{xmas ? " · świąteczny" : ""}</span>
           </p>
           <h2 id={titleId} class="truncate text-[28px] leading-tight font-bold text-text tabular-nums">
-            <span class="sr-only">{"Pojazd "}</span>{hash}{label}
+            <span class="sr-only">{"Pojazd "}</span>{#if xmas}<span class="relative my-1 inline-block px-4 py-1"
+                >{hash}{label}<!-- constant markup from numbers (lib/client/festive.ts) -->{@html xmasLightsSvg(21, 9, 4.5, -3)}</span
+              >{:else}{hash}{label}{/if}
           </h2>
         </div>
         <ShareLink
