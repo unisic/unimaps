@@ -198,9 +198,9 @@ export function causeLine(cause: unknown, blame: unknown, city: string): string 
 export const lastedSec = (i: Incident, checkedAt: number): number =>
   i.end == null ? Math.max(0, checkedAt - i.start) : i.down_sec;
 
-/** the uptime of the window a strip shows: the server's for 30 and 90 days; it has no 60-day window, so that one is
- *  summed from the bars shown, by the same rule */
-export function windowPct(h: { uptime?: Windows<number | null>; days?: DayTuple[] }, n: 30 | 60 | 90): number | null {
+/** the uptime of the `n` days a strip shows: the server's for 30 and 90 days; it has no window of another length
+ *  (60 days, or a shorter `days`), so that one is summed from the bars shown, by the same rule */
+export function windowPct(h: { uptime?: Windows<number | null>; days?: DayTuple[] }, n: number): number | null {
   if (n === 30) return h.uptime?.d30 ?? null;
   if (n === 90) return h.uptime?.d90 ?? null;
   return uptimeOf((h.days ?? []).slice(-n));
@@ -288,7 +288,8 @@ export function bannerLive(cities: readonly CityStatus[]): string {
   return (["down", "degraded"] as const)
     .map((l) => [l, affected.filter((c) => cityLevel(c) === l).map((c) => c.name)] as const)
     .filter(([, names]) => names.length)
-    .map(([l, names]) => `${LEVEL_WORD[l]}: ${names.join(", ")}`)
+    // a region's name can hold a comma ("Rybnik, Jastrzębie-Zdrój i Żory"): a semicolon keeps them apart when heard
+    .map(([l, names]) => `${LEVEL_WORD[l]}: ${names.join("; ")}`)
     .join(". ");
 }
 
