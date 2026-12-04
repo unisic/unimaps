@@ -13,7 +13,7 @@
  *    the "/" shell as the last offline fallback; a network slower than
  *    NAV_TIMEOUT_MS (a tunnel, a bus) gets that path's own cached copy instead.
  */
-// PwaRegister registers /sw.js?v=<build id>: every deploy is a new SW (update toast) whose
+// PwaRegister registers /sw.js?v=<build id>: every deploy is a new SW (applied by PwaRegister) whose
 // activate drops the previous deploy's cache, so hashed chunks never pile up
 const CACHE = "kb-shell-" + (new URL(self.location.href).searchParams.get("v") || "v2");
 const SHELL = "/";
@@ -51,7 +51,7 @@ self.addEventListener("install", (event) => {
 });
 
 /* No skipWaiting on install: a new SW waits until the page approves it via the
- * SKIP_WAITING message (PwaRegister's update toast). Auto-activating would swap
+ * SKIP_WAITING message (PwaRegister, at a moment a reload is safe). Auto-activating would swap
  * hashed /assets chunks under a running SPA and break lazy chunk loads. */
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
