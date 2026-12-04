@@ -168,6 +168,14 @@
           </button>
           <ul id="{uid}-{d.date}" hidden={!isOpen} class="pb-2">
             {#if isOpen}
+              <li class="px-1 pb-1">
+                <a
+                  href="/archiwum?{new URLSearchParams({ ...(city === 'bb' ? {} : { city }), data: d.date, widok: 'przejazdy', tabor: side }).toString()}"
+                  class="relative inline-flex min-h-9 items-center rounded-lg px-2 text-[13px] font-medium text-primary hover:bg-primary-dim"
+                >
+                  Zobacz ten dzień w archiwum
+                </a>
+              </li>
               {#each d.courses as c, i (i)}
                 {@const time = `${clockFromSecs(c.startSecs)}–${clockFromSecs(c.endSecs)}`}
                 {@const extra = [

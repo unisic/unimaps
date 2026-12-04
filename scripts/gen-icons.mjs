@@ -10,9 +10,9 @@ import path from "node:path";
 const NAMES = [
   "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowsClockwise", "ArrowsDownUp", "ArrowsHorizontal", "ArrowsLeftRight",
   "Bell", "Briefcase", "Bug", "Bus", "CalendarBlank", "Cards", "CaretDown", "CaretLeft", "CaretRight", "CaretUp",
-  "Check", "Clock", "Crosshair", "DotsThreeVertical", "DownloadSimple", "Drop", "Eye", "EyeSlash", "Flag",
+  "Check", "Clock", "ClockCounterClockwise", "Crosshair", "DotsThreeVertical", "DownloadSimple", "Drop", "Eye", "EyeSlash", "Flag",
   "GpsFix", "GpsSlash", "HandWaving", "Heart", "House", "Info", "Leaf", "Lightning", "MagnifyingGlass",
-  "MapPin", "MapTrifold", "MegaphoneSimple", "Moon", "NavigationArrow", "Path", "PersonSimpleWalk", "RssSimple",
+  "MapPin", "MapTrifold", "MegaphoneSimple", "Moon", "NavigationArrow", "Path", "Pause", "Play", "PersonSimpleWalk", "RssSimple",
   "ShareNetwork", "ShieldCheck", "SlidersHorizontal", "Snowflake", "Star", "Subway", "Sun",
   "Ticket", "Train", "Tram",
   "WarningCircle", "Wheelchair", "X", "XCircle",

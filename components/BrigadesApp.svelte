@@ -475,6 +475,12 @@
           </a>
         {/each}
       </nav>
+      <a
+        href="/archiwum{city === 'bb' ? '' : `?city=${city}`}"
+        class="hidden min-h-10 shrink-0 items-center rounded-full px-3 text-[13px] font-medium text-primary hover:bg-primary-dim lg:inline-flex"
+      >
+        Archiwum
+      </a>
       {@render liveClock()}
       <a
         href="https://ko-fi.com/unisic"
