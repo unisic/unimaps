@@ -66,8 +66,8 @@ const routes: MytaborRoute[] = [
   route("pksraciborz", "L-1", "PKS Racibórz"),
 ];
 
-test("mytabor: a line's organiser is scoped to its agency's feeds, the gmina's own feed deciding J-1", () => {
-  const want = { "rybnik:JASTRZEBIE:J-1": "SWIERKLANY", "rybnik:JASTRZEBIE:L-1": "PAWLOWICE" };
+test("mytabor: a line's organiser is scoped to its agency's feeds, keeping J-1 under MZK", () => {
+  const want = { "rybnik:JASTRZEBIE:L-1": "PAWLOWICE" };
   assert.deepEqual(lineOrganisers(routes), want);
   assert.deepEqual(Object.keys(lineOrganisers([...routes].reverse())), Object.keys(want));
   assert.deepEqual(lineOrganisers([...routes].reverse()), want);

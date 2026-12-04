@@ -82,7 +82,8 @@ describe("zbiorkom city registry", () => {
 
   it("lineAgency / sideAgency: a live vehicle's line organiser in a merged city", () => {
     assert.equal(lineAgency("rybnik", "JASTRZEBIE", "L-1"), "PAWLOWICE");
-    assert.equal(lineAgency("rybnik", "JASTRZEBIE", "J-1"), "SWIERKLANY");
+    assert.equal(lineAgency("rybnik", "JASTRZEBIE", "J-1"), "JASTRZEBIE");
+    assert.equal(lineAgency("rybnik", "JASTRZEBIE", "S-1"), "JASTRZEBIE");
     assert.equal(lineAgency("rybnik", "ZORY", "01"), "ZORY");
     assert.equal(lineAgency("rybnik", "JASTRZEBIE", "300"), "JASTRZEBIE");
     // KM Rybnik's own 1 and the server's organiser tags stay as they are
