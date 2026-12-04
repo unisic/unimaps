@@ -5,7 +5,7 @@
 
   import DelayBadge from "../brygady/DelayBadge.svelte";
   import { clockFromSecs, fmtKm } from "../brygady/common";
-  import { archiveBrand, fmtDuration, NUM, TABLE, TD, TH } from "./common";
+  import { archiveBrand, courseDuration, fmtDuration, NUM, TABLE, TD, TH } from "./common";
 
   /** Courses of a day in order (one vehicle's, or a KB line's): what ran, when, from where to where. */
   let { courses, city }: { courses: ArchiveCourse[]; city: ArchiveCity } = $props();
@@ -43,7 +43,7 @@
               <span class="block text-[11.5px] text-text-faint">plan {clockFromSecs(c.endSecs)}</span>
             {/if}
           </td>
-          <td class="{TD} {NUM} whitespace-nowrap">{fmtDuration(end - c.startSecs)}</td>
+          <td class="{TD} {NUM} whitespace-nowrap">{fmtDuration(courseDuration(c))}</td>
           <td class="{TD} min-w-[14rem]">
             <span class="block text-text">{c.from} → {c.to}</span>
             {#if c.status === "cancelled"}

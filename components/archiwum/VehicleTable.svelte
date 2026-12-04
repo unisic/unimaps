@@ -73,13 +73,17 @@
     }
   }
 
+  /** the columns whose base order is ascending */
+  const ASCENDING: ReadonlySet<Sort> = new Set(["side", "operator", "first"]);
   const FIELD = "min-h-10 rounded-xl border border-hairline bg-surface px-3 text-[13.5px] text-text outline-none focus:border-primary/60";
 </script>
 
 {#snippet sortTh(k: Sort, text: string, num = false)}
-  <th class="{TH} {num ? NUM : ''}" aria-sort={sort === k ? (desc ? "ascending" : "descending") : "none"}>
+  <!-- names and times sort ascending first, the counts descending -->
+  {@const asc = ASCENDING.has(k) !== desc}
+  <th class="{TH} {num ? NUM : ''}" aria-sort={sort === k ? (asc ? "ascending" : "descending") : "none"}>
     <button type="button" class="inline-flex items-center gap-1 hover:text-text" onclick={() => sortBy(k)}>
-      {text}{#if sort === k}<span aria-hidden="true">{desc ? "↑" : "↓"}</span>{/if}
+      {text}{#if sort === k}<span aria-hidden="true">{asc ? "↑" : "↓"}</span>{/if}
     </button>
   </th>
 {/snippet}

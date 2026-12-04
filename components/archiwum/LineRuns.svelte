@@ -8,7 +8,7 @@
   import { classifyDelay, compareLineNames } from "@/lib/shared/fleet";
 
   import { clockFromSecs, DELAY_TEXT, fmtDelayMin, fmtInt, fmtKm, LINK, PILL } from "../brygady/common";
-  import { archiveBrand, coursesWord, downloadCsv, fmtDuration } from "./common";
+  import { archiveBrand, courseDuration, coursesWord, downloadCsv, fmtDuration } from "./common";
   import CourseTable from "./CourseTable.svelte";
 
   /**
@@ -49,12 +49,12 @@
         c.seq,
         clockFromSecs(c.startSecs),
         clockFromSecs(end),
-        fmtDuration(end - c.startSecs),
+        fmtDuration(courseDuration(c)),
         c.from,
         c.to,
         c.km.toLocaleString("pl-PL"),
         Math.round(c.delaySec / 60),
-        c.status === "in_progress" ? "w trasie" : "ukończony",
+        c.status === "cancelled" ? "przerwany" : c.status === "in_progress" ? "w trasie" : "ukończony",
       ];
     });
   }
@@ -63,12 +63,14 @@
   /** every course of the day, one request on demand */
   async function exportAll() {
     exporting = true;
+    // the file is named for the day and city asked for, even if the page moved on during the request
+    const [c, d0] = [city, date];
     try {
-      const d = await archiveFetcher<ArchiveRunsResponse>(archiveUrl("runs", city, date));
+      const d = await archiveFetcher<ArchiveRunsResponse>(archiveUrl("runs", c, d0));
       const all = Object.keys(d.runs)
         .sort(compareLineNames)
         .flatMap((l) => rowsOf(d.runs[l]));
-      downloadCsv(`kursy-${city}-${date}.csv`, HEADER, all);
+      downloadCsv(`kursy-${c}-${d0}.csv`, HEADER, all);
     } catch {
       // the button stays; a retry is one click
     } finally {

@@ -476,7 +476,7 @@
         {/each}
       </nav>
       <a
-        href="/archiwum{city === 'bb' ? '' : `?city=${city}`}"
+        href="/archiwum?city={city}"
         class="hidden min-h-10 shrink-0 items-center rounded-full px-3 text-[13px] font-medium text-primary hover:bg-primary-dim lg:inline-flex"
       >
         Archiwum

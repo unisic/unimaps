@@ -90,6 +90,12 @@ export function fmtDuration(sec: number): string {
   return `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")} min`;
 }
 
+/** a course's length in seconds, its end (left or planned) a day later when it ran past midnight */
+export function courseDuration(c: { startSecs: number; endSecs: number; leftAtSecs?: number }): number {
+  const end = c.leftAtSecs ?? c.endSecs;
+  return end < c.startSecs ? end + 86400 - c.startSecs : end - c.startSecs;
+}
+
 /** "05:12–23:40" (a time past midnight keeps its clock) */
 export const span = (a: number, b: number): string => `${clockFromSecs(a)}–${clockFromSecs(b)}`;
 
