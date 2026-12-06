@@ -400,6 +400,8 @@ button,
 [data-basemap="dark"] { --map-ground: #131218; --map-bg: var(--map-ground); --map-text: var(--tone-dark-text); --map-mute: var(--tone-dark-mute); }
 [data-basemap="kb"] { --map-ground: #efeef3; --map-bg: #ffffff; --map-text: var(--tone-light-text); --map-mute: var(--tone-light-mute); }
 
+/* the vehicle feed is down: the last positions stay, dimmed, so they do not pass for live ones (TopBar says why) */
+[data-stale] .leaflet-fleetVehicles-pane { opacity: 0.4; }
 /* route casings and walk dots take the map's contrast colour: a dark rim on the dark basemap, a light
    one on the light basemap. A CSS stroke beats the stroke attribute Leaflet's SVG renderer writes. */
 .leaflet-overlay-pane .route-casing { stroke: var(--map-bg); }
@@ -453,6 +455,11 @@ button,
   background: var(--map-ground, var(--color-bg));
   font-family: var(--font-sans);
   outline: none;
+}
+/* the map takes the keyboard (arrows pan, +/- zoom): an inset ring, the screen edge would clip an outer one */
+.leaflet-container:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -3px;
 }
 
 .leaflet-tooltip.kb-tooltip {

@@ -263,7 +263,7 @@
   let searchTick = $state(0);
 
   // svelte-ignore state_referenced_locally
-  if (!initialFrom && !initialTo && last && last.day === initialToday && performance.now() - last.at < RESTORE_MS) {
+  if (!initialFrom && !initialTo && !initialPoint?.fresh && last && last.day === initialToday && performance.now() - last.at < RESTORE_MS) {
     ({ fromStop, toStop, toGeo, dateMode, selectedDate, timeMode, arriveBy, hour, minute } = last);
     ({ maxTransfers, minTransfer5, sortBy, avoidTypes, avoidLines } = last);
     // a GPS origin follows the rider

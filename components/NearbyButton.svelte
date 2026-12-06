@@ -2,7 +2,7 @@
   import Icon from "@/components/Icon.svelte";
   import { PersonSimpleWalkIcon } from "@/components/icon-paths";
 
-  /** "W pobliżu", third in the LocateButton / RouteButton column; shown only while located. */
+  /** "W pobliżu", third in the LocateButton column; shown only while located. */
   let { onClick }: { onClick: () => void } = $props();
 </script>
 

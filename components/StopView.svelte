@@ -107,6 +107,8 @@
 <script lang="ts">
   import { onDestroy, untrack } from "svelte";
 
+  import type { Snap } from "@/components/sheet";
+
   import BottomSheet from "@/components/BottomSheet.svelte";
   import Icon from "@/components/Icon.svelte";
   import {
@@ -181,6 +183,7 @@
     onPlanRoute,
     walkM,
     onBoardVehicles,
+    initialSnap = "half",
   }: {
     stop: Stop;
     desktop: boolean;
@@ -194,6 +197,8 @@
     walkM?: number | null;
     /** the live buses of the board's departures still ahead: the only fleet the map draws while this stop is open */
     onBoardVehicles?: (stopId: string, ids: ReadonlySet<string>) => void;
+    /** "full" when picked by name in the search: its departures matter more than the map */
+    initialSnap?: Snap;
   } = $props();
 
   let tab = $state<Tab>("live");
@@ -875,7 +880,7 @@
   {/if}
 {/snippet}
 
-<BottomSheet {desktop} {onClose} ariaLabel={`Odjazdy z${stop.rail ? "e stacji" : " przystanku"} ${displayStopName(stop.name)}`} initialSnap="half">
+<BottomSheet {desktop} {onClose} ariaLabel={`Odjazdy z${stop.rail ? "e stacji" : " przystanku"} ${displayStopName(stop.name)}`} initialSnap={initialSnap}>
   {#snippet header()}
     <header class="px-4 pb-3 pt-2 md:pt-4">
       <div class="flex items-start gap-2">

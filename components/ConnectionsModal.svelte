@@ -13,7 +13,8 @@
     initialFrom?: Stop | null;
     initialTo?: Stop | null;
     /** a point picked on the map ("Trasa stąd" / "Trasa dotąd"): fills that end of the last search */
-    initialPoint?: { end: "from" | "to"; at: { lat: number; lon: number; label: string } } | null;
+    /** `fresh`: a search hit, so the other end starts empty instead of reopening the last search */
+    initialPoint?: { end: "from" | "to"; at: { lat: number; lon: number; label: string }; fresh?: boolean } | null;
     onSelectStop: (s: Stop) => void;
     onSelectConnection?: (conn: ConnectionItinerary, selectedLegIdx?: number | null) => void;
     /** desktop: the result to draw on the map under the panel (hovered, else the first); null clears it */

@@ -761,6 +761,7 @@
       <ol class="flex flex-col px-4 pt-1" style:padding-bottom={SAFE_PAD}>
         {#each rawTimes as t, idx (`${t.index}-${idx}`)}
           {@const r = rowOf(t, idx)}
+          {@const vehHere = isLiveWithLoc && Math.round(railPos) === idx}
           <li>
             <div class="flex items-center rounded-xl {r.selected ? 'bg-primary-dim' : ''}">
               <button
@@ -774,7 +775,7 @@
                 <!-- time: the plan struck through above the actual one when they differ -->
                 <span class="w-12 shrink-0 self-center pl-1 text-right tabular-nums">
                   {#if r.bigDiff && !r.canceled}
-                    <s class="block text-[11px] leading-tight text-text-faint">{t.departure_time}</s>
+                    <s class="block text-[11px] leading-tight text-text-faint"><span class="sr-only">planowo </span>{t.departure_time}</s>
                   {/if}
                   <span
                     class="block text-[13px] font-semibold {r.canceled
@@ -817,7 +818,7 @@
                     style:background="var(--color-surface)"
                     style:box-shadow="0 0 0 {r.first || r.last ? 3 : 2}px {r.passed ? RAIL_DONE : lineColor}"
                   ></span>
-                  {#if isLiveWithLoc && Math.round(railPos) === idx}
+                  {#if vehHere}
                     <span
                       class="absolute left-1/2 z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-[14px] text-white transition-[top] duration-300 ease-out-soft"
                       style:top="{50 + (railPos - idx) * 100}%"
@@ -845,6 +846,10 @@
                     >
                       {displayStopName(r.coord?.onRequest ? withoutRequestTail(t.stop_name) : t.stop_name)}
                     </span>
+                    <!-- the rail, the bus on it and the muted text say this by sight only -->
+                    {#each [r.passed && "minięty", vehHere && "tu jest pojazd", r.selected && "wybrany przystanek"].filter(Boolean) as note (note)}
+                      <span class="sr-only">, {note}</span>
+                    {/each}
                     {#if r.coord?.onRequest}
                       <RequestStopTag dim={r.passed} />
                     {/if}

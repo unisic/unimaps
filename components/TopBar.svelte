@@ -28,6 +28,7 @@
     onOpenConnections?: () => void;
     /** an address from the search; absent = no address search */
     onPickPlace?: (g: GeoHit) => void;
+    onRouteTo?: (to: Stop | GeoHit) => void;
     searchRef?: { current: TopBarSearchHandle | null };
     operatorFilter: "all" | "kb" | "mzk";
     onOperatorFilter: (op: "all" | "kb" | "mzk") => void;
@@ -49,7 +50,9 @@
     HeartIcon,
     MoonIcon,
     NavigationArrowIcon,
+    PathIcon,
     SlidersHorizontalIcon,
+    WarningCircleIcon,
     SunIcon,
     XIcon,
     type IconDef,
@@ -62,6 +65,7 @@
   import { announcer, setAnnouncer } from "@/lib/client/announcer";
   import { CITY, getPageCity, PAGE_CITIES, switchCity, withCity } from "@/lib/client/city";
   import { isFleetCity } from "@/lib/client/fleet";
+  import { wozPlural } from "@/lib/client/format";
   import { IOS_INSTALL_HINT, install, promptInstall } from "@/lib/client/install";
   import { setSmoothMotion, smoothMotion } from "@/lib/client/smoothMotion";
   import { setThemePref, themePref, type ThemePref } from "@/lib/client/theme";
@@ -85,6 +89,7 @@
     onOpenNearby,
     onOpenConnections,
     onPickPlace,
+    onRouteTo,
     searchRef,
     operatorFilter,
     onOperatorFilter,
@@ -179,7 +184,10 @@
   class="absolute left-3 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-[1002] w-[min(440px,calc(100vw-24px))] md:left-1/2 md:-translate-x-1/2"
 >
   <!-- Search pill with live inline search input -->
-  <div class="surface flex h-12 items-center gap-1 rounded-full pl-3.5 pr-1.5">
+  <!-- the field opts out of the ring (no-focus-ring), so keyboard focus showed only as a caret: the pill draws it -->
+  <div
+    class="surface flex h-12 items-center gap-1 rounded-full pl-3.5 pr-1.5 has-[input:focus-visible]:outline-2 has-[input:focus-visible]:outline-offset-2 has-[input:focus-visible]:outline-primary"
+  >
     <TopBarSearch
       {stops}
       {railStops}
@@ -197,6 +205,7 @@
       {onOpenNearby}
       {onOpenConnections}
       {onPickPlace}
+      {onRouteTo}
       {searchRef}
       {onShowToast}
       onDropdownChange={closeMenuOnDropdown}
@@ -218,17 +227,19 @@
       </button>
     {/if}
 
-    <!-- Online vehicles count -->
-    <span
-      class="flex shrink-0 items-center gap-1.5 px-2 text-[12.5px] font-semibold tabular-nums text-text-mute"
-      title={offline ? "Brak połączenia" : "Pojazdy online"}
-    >
-      <span class="sr-only">
-        {offline ? "Brak połączenia z serwerem" : count != null ? `Pojazdy online: ${count}` : "Ładowanie liczby pojazdów"}
-      </span>
-      <span class="h-1.5 w-1.5 rounded-full {offline ? 'bg-danger' : 'bg-good'}" aria-hidden="true"
-      ></span><span aria-hidden="true">{count ?? "…"}</span>
-    </span>
+    <!-- the vehicle count lives in the menu; a lost connection shows under the bar (below) -->
+
+    {#if onOpenConnections}
+      <button
+        type="button"
+        aria-label="Wyszukaj połączenie"
+        title="Wyszukaj połączenie"
+        onclick={onOpenConnections}
+        class="tap grid h-10 w-10 shrink-0 place-items-center rounded-full text-[19px] text-text-mute hover:bg-tint/8 hover:text-text md:h-9 md:w-9 md:text-[18px]"
+      >
+        <Icon icon={PathIcon} />
+      </button>
+    {/if}
 
     <!-- Map settings button -->
     <button
@@ -248,6 +259,15 @@
     >
       <Icon icon={SlidersHorizontalIcon} />
     </button>
+  </div>
+
+  <!-- the map keeps the last positions while the feed is down: say so where the eye already is, not in the field -->
+  <div role="status">
+    {#if offline && !menu}
+      <p class="surface mx-auto mt-2 flex w-fit items-center gap-2 rounded-full px-3.5 py-2 text-[13px] font-medium text-text animate-drop">
+        <Icon icon={WarningCircleIcon} weight="fill" class="shrink-0 text-[16px] text-danger" />Brak połączenia. Pozycje pojazdów mogą być nieaktualne.
+      </p>
+    {/if}
   </div>
 
   <!-- Settings dropdown menu -->
@@ -400,6 +420,13 @@
         {/if}
         <span class="inline-flex items-center gap-1.5">
           <Icon icon={NavigationArrowIcon} weight="fill" class="rotate-45 text-[11px]" />kierunek jazdy
+        </span>
+        <span class="inline-flex items-center gap-1.5 tabular-nums">
+          <span class="h-1.5 w-1.5 rounded-full {offline ? 'bg-danger' : 'bg-good'}" aria-hidden="true"></span>{offline
+            ? "brak połączenia"
+            : count != null
+              ? `${count} ${wozPlural(count)} online`
+              : "ładowanie…"}
         </span>
       </div>
       <p class="px-3 pb-1.5 text-[11px] leading-snug text-text-faint [&_a]:text-text-mute [&_a:hover]:text-text">

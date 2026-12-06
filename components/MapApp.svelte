@@ -1,6 +1,6 @@
 <script lang="ts">
   import "leaflet/dist/leaflet.css";
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { quintOut } from "svelte/easing";
   import { fade } from "svelte/transition";
@@ -63,7 +63,6 @@
   import LineLayer from "@/components/LineLayer.svelte";
   import LineView from "@/components/LineView.svelte";
   import NearbyView from "@/components/NearbyView.svelte";
-  import RouteButton from "@/components/RouteButton.svelte";
   import TopBar from "@/components/TopBar.svelte";
   import StopView from "@/components/StopView.svelte";
   import TripPanel from "@/components/TripView.svelte";
@@ -254,6 +253,7 @@
   let mapEl: HTMLDivElement | undefined = $state();
   let map = $state.raw<L.Map | null>(null);
   let selectedStop = $state.raw<Stop | null>(null);
+  let stopTall = $state(false);
   let stopsVisible = $state(true);
   let trip = $state.raw<TripView | null>(null);
   let journey = $state.raw<JourneyViewState | null>(null);
@@ -320,6 +320,7 @@
   const searchRef: { current: TopBarSearchHandle | null } = { current: null };
   let connModalOpen = $state(false);
   let connInitialFrom = $state.raw<Stop | null>(null);
+  let connInitialTo = $state.raw<Stop | null>(null);
   let connInitialPoint = $state.raw<ConnectionsModalProps["initialPoint"]>(null);
   let annOpen = $state(false);
   /* the trip "Utrudnienia" was opened from: its own alerts and its network */
@@ -925,13 +926,14 @@
     if (stop) centerOnStop(stop);
   }
 
-  function handleSelectStop(s: Stop) {
+  function handleSelectStop(s: Stop, tall = false) {
     /* picking a stop while a trip/journey is drawn closes it so the
        stop sheet actually shows */
     closeTrip();
     closeJourney();
     // desktop: the search panel leaves the map usable, and what is opened there takes its place
     closeConnModal();
+    stopTall = tall;
     selectedStop = s;
     centerOnStop(s);
   }
@@ -939,8 +941,9 @@
   function toggleStops() {
     stopsVisible = !stopsVisible;
   }
+  /* a stop picked by name: the rider wants its departures, not the map around it, so its sheet opens tall */
   function pickStopFly(s: Stop) {
-    handleSelectStop(s);
+    handleSelectStop(s, true);
   }
 
   /* connections modal ("Wyszukaj połączenie") */
@@ -950,7 +953,22 @@
   function closeConnModal() {
     connModalOpen = false;
     connInitialFrom = null;
+    connInitialTo = null;
     connInitialPoint = null;
+  }
+
+  /* "Trasa tutaj" from a search hit: a stop or an address becomes the destination */
+  async function planRouteTo(to: Stop | GeoHit) {
+    closeTrip();
+    closeJourney();
+    // the dialog reads its ends on mount: an open desktop panel remounts
+    if (connModalOpen) {
+      closeConnModal();
+      await tick();
+    }
+    if ("designator" in to) connInitialTo = to;
+    else connInitialPoint = { end: "to", at: { lat: to.lat, lon: to.lon, label: to.name }, fresh: true };
+    connModalOpen = true;
   }
 
   /* "Trasa stąd / dotąd" from a point on the map, named after the stop next to it */
@@ -1471,6 +1489,13 @@
       center: initialUrl.map ? [initialUrl.map.lat, initialUrl.map.lon] : cityCfg.center,
       zoom: initialUrl.map?.zoom ?? cityCfg.zoom,
       maxZoom: 19,
+      // every network, the regional rail included (stops 49.30-51.61 N, 18.23-20.02 E), with a margin
+      minZoom: 8,
+      maxBounds: [
+        [48.9, 17.4],
+        [52.0, 20.9],
+      ],
+      maxBoundsViscosity: 1,
       zoomControl: false,
       attributionControl: false,
     });
@@ -1483,7 +1508,7 @@
       })
       .addTo(m);
     const expandAttribution = collapseAttribution(m);
-    L.control.zoom({ position: "bottomright" }).addTo(m);
+    L.control.zoom({ position: "bottomright", zoomInTitle: "Przybliż", zoomOutTitle: "Oddal" }).addTo(m);
     installSmoothZoom(m);
     // guard against a 0x0 container at mount (dvh reflow on mobile): re-measure
     // once layout settles so the GL canvas isn't sized from an empty box
@@ -1849,8 +1874,41 @@
     el.scrollLeft = 0;
   }}
 >
+  <!-- before the map in the DOM: the first Tab reaches the search, not the map container -->
+  <TopBar
+    count={vehQ.data?.count ?? null}
+    offline={!!vehQ.error}
+    {stopsVisible}
+    onToggleStops={toggleStops}
+    {baseLayer}
+    onBaseLayer={setBaseLayer}
+    {stops}
+    {railStops}
+    {railVehicles}
+    geoPos={geo.pos}
+    onLocate={paletteLocate}
+    onPickStop={pickStopFly}
+    onPickVehicle={handleVehicleClick}
+    onOpenLine={openLineView}
+    onClearView={handleClearView}
+    onOpenNearby={openNearby}
+    onPickPlace={openPlace}
+    onOpenConnections={openConnModal}
+    onRouteTo={planRouteTo}
+    {searchRef}
+    {operatorFilter}
+    onOperatorFilter={setOperatorFilter}
+    onShowToast={showToast}
+  />
   <!-- data-basemap: what is drawn on the map takes its contrast colours from the basemap, not the theme (--map-*, globals.css) -->
-  <div bind:this={mapEl} data-basemap={baseLayer} class="absolute inset-0 z-0 h-full w-full"></div>
+  <div
+    bind:this={mapEl}
+    role="region"
+    aria-label="Mapa, strzałki przesuwają, plus i minus zmieniają przybliżenie"
+    data-basemap={baseLayer}
+    data-stale={vehQ.error ? "" : undefined}
+    class="absolute inset-0 z-0 h-full w-full"
+  ></div>
   {#if map}
     {#if !raster && tiles.kind === "vector"}
       {#key `${baseLayer}-${basemap.attempt}`}
@@ -1924,36 +1982,10 @@
     </div>
   {/if}
 
-  <TopBar
-    count={vehQ.data?.count ?? null}
-    offline={!!vehQ.error}
-    {stopsVisible}
-    onToggleStops={toggleStops}
-    {baseLayer}
-    onBaseLayer={setBaseLayer}
-    {stops}
-    {railStops}
-    {railVehicles}
-    geoPos={geo.pos}
-    onLocate={paletteLocate}
-    onPickStop={pickStopFly}
-    onPickVehicle={handleVehicleClick}
-    onOpenLine={openLineView}
-    onClearView={handleClearView}
-    onOpenNearby={openNearby}
-    onPickPlace={openPlace}
-    onOpenConnections={openConnModal}
-    {searchRef}
-    {operatorFilter}
-    onOperatorFilter={setOperatorFilter}
-    onShowToast={showToast}
-  />
-
   <div
     class="pointer-events-none fixed right-3 top-[calc(4.5rem+env(safe-area-inset-top,0px))] z-[1000] flex flex-col items-end gap-2 md:bottom-[calc(102px+env(safe-area-inset-bottom,0px))] md:top-auto md:flex-col-reverse"
   >
     <LocateButton status={geo.status} following={geoFollowing} onLocate={handleLocate} />
-    <RouteButton onClick={openConnModal} />
     {#if geo.status === "active" && !nearbyOpen && !openLine && !trip && !journey && !liveStop && !annOpen}
       <NearbyButton onClick={openNearby} />
     {/if}
@@ -1967,6 +1999,7 @@
     geoStatus={geo.status}
     onLocate={geo.locate}
     initialFrom={connInitialFrom}
+    initialTo={connInitialTo}
     initialPoint={connInitialPoint}
     onSelectStop={pickStopFly}
     onSelectConnection={handleSelectConnection}
@@ -2071,6 +2104,7 @@
           onPlanRoute={handlePlanRoute}
           {walkM}
           onBoardVehicles={setStopBuses}
+          initialSnap={stopTall ? "full" : "half"}
         />
       {/key}
     {:else if nearbyOpen}
