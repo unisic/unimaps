@@ -131,9 +131,24 @@ export interface TripAlerts {
   rail: boolean;
 }
 
-/** The trip's network's announcements that concern it: a notice naming its lines (rail) shows only on those. */
+/* GZM news name their lines in prose only: a paragraph "Dotyczy linii autobusowych M108, 31 i 686 oraz ... Z-54".
+   shortcut: a tram and a bus sharing a number (tram 6, bus 6) both match, split by the "tramwajow/autobusow" words if
+   riders report it */
+const LINE_TOKEN = /\b(?:[A-Z][a-z]?-?)?\d+[A-Z]?\b/g;
+function noticeLines(a: Announcement): readonly string[] | undefined {
+  if (a.lines?.length) return a.lines;
+  const para = /^Dotyczy linii\b(.*)$/m.exec(a.content_markdown)?.[1];
+  const lines = para?.match(LINE_TOKEN);
+  return lines?.length ? lines : undefined;
+}
+
+/** The trip's network's announcements that concern it: a notice naming its lines (rail, GZM) shows only on those. */
 export const tripAnnouncements = (items: readonly SourcedAnnouncement[], t: TripAlerts): SourcedAnnouncement[] =>
-  items.filter((a) => a.source === t.network && (!a.lines?.length || a.lines.includes(t.line)));
+  items.filter((a) => {
+    if (a.source !== t.network) return false;
+    const lines = noticeLines(a);
+    return !lines || lines.includes(t.line);
+  });
 
 /** Let the rail overlay's alerts join (or leave) the list. The first call releases the held first refresh; a later
  *  change refetches at once while the store runs. */

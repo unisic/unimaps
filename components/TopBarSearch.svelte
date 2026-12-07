@@ -28,6 +28,8 @@
     onOpenConnections?: () => void;
     /** an address or place from /api/geocode; absent = no address search */
     onPickPlace?: (g: GeoHit) => void;
+    /** "Trasa tutaj" on a stop or address hit: the connection search with it as the destination */
+    onRouteTo?: (to: Stop | GeoHit) => void;
     /** Pass-through handle to allow parent / sibling buttons to focus search */
     searchRef?: { current: TopBarSearchHandle | null };
     /** Notifies parent when dropdown opens/closes (e.g. to close settings menu) */
@@ -74,6 +76,8 @@
 
   const CAP = { lines: 4, vehs: 5, fleet: 5, actions: 3, stops: 6, addr: 4 } as const;
   const NO_ADDR: GeoHit[] = [];
+  const FAV_TITLE = "Ulubione przystanki";
+  const START_ACTIONS: ReadonlySet<string> = new Set(["nearby", "route", "locate"]);
 
   const OPERATOR_LABEL = { KB: "KB", MZK: "MZK", GZM: "Metropolia GZM", BOTH: "KB i MZK" } as const;
 
@@ -183,7 +187,7 @@
   import { ownFirst, RAIL_NET } from "@/lib/client/railOverlay";
   import { agencyStyle, isForeignAgency, lineAgency } from "@/lib/shared/cities";
   import { favorites } from "@/lib/client/favorites";
-  import { delayTxt, displayStopName, pociagPlural, STOP_COLOR, TRAM_STOP_COLOR, wozPlural } from "@/lib/client/format";
+  import { delayTxt, displayStopName, pociagPlural, STOP_COLOR, TRAM_STOP_COLOR, wozPlural, wynikPlural } from "@/lib/client/format";
   import { BUS_GLYPH, STOP_GLYPH_VIEWBOX, TRAM_GLYPH } from "@/lib/client/stopGlyphs";
   import { formatDistance, haversineMeters } from "@/lib/client/geo";
   import { getAllFleetVehicles } from "@/lib/mzk-fleet";
@@ -205,6 +209,7 @@
     onOpenNearby,
     onOpenConnections,
     onPickPlace,
+    onRouteTo,
     searchRef,
     onDropdownChange,
   }: TopBarSearchProps = $props();
@@ -236,6 +241,9 @@
 
   let query = $state("");
   let isFocused = $state(false);
+  /** the empty field's start list (favorites, shortcuts): opened by a tap, a shortcut or ArrowDown, never by a focus
+      the app restores on its own */
+  let browse = $state(false);
   /** the highlighted item's key: a position would land on another item when the list reorders under it */
   let hiKey = $state<string | null>(null);
 
@@ -308,6 +316,7 @@
         input?.select();
         isFocused = true;
         searchPrimed = true;
+        browse = true;
         return;
       }
       if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -319,14 +328,14 @@
         input?.select();
         isFocused = true;
         searchPrimed = true;
+        browse = true;
       }
     };
     window.addEventListener("keydown", onKey, { capture: true });
     return () => window.removeEventListener("keydown", onKey, { capture: true });
   });
 
-  // Dropdown shows when there's text typed and the input is focused / interacting
-  const showDropdown = $derived(isFocused && query.trim().length > 0);
+  const showDropdown = $derived(isFocused && (query.trim().length > 0 || browse));
 
   $effect(() => {
     const open = showDropdown;
@@ -461,10 +470,23 @@
   const sections = $derived.by<Section[]>(() => {
     if (!showDropdown) return [];
     const q = normalizeText(query.trim());
-    if (!q) return [];
-    const cleanQ = q.replace(/^#/, "").replace(/^nr\s*/, "").replace(/^tabor\s*/, "").trim();
-
     const stopDist = (s: Stop) => (geoPos ? haversineMeters(geoPos.lat, geoPos.lon, s.lat, s.lon) : null);
+    if (!q) {
+      // favorites newest first, the nearest first once located; then the three things a rider starts from
+      const favSet = favorites.favSet;
+      const byDesignator = new Map<string, Stop>();
+      for (const s of [...stops, ...railStops]) if (favSet.has(s.designator) && !byDesignator.has(s.designator)) byDesignator.set(s.designator, s);
+      const favItems = [...favorites.favs].reverse().flatMap((d) => {
+        const s = byDesignator.get(d);
+        return s ? [{ kind: "stop" as const, s, fav: true, dist: stopDist(s) }] : [];
+      });
+      if (geoPos) favItems.sort((a, b) => (a.dist ?? Infinity) - (b.dist ?? Infinity));
+      const start: Section[] = [{ title: "Na skróty", items: actions.filter((a) => START_ACTIONS.has(a.id)).map((a) => ({ kind: "action", a })), best: 0 }];
+      // shortcuts first: the favorites below them can run under the phone keyboard
+      if (favItems.length) start.push({ title: FAV_TITLE, items: favItems.slice(0, CAP.stops), best: 0 });
+      return start;
+    }
+    const cleanQ = q.replace(/^#/, "").replace(/^nr\s*/, "").replace(/^tabor\s*/, "").trim();
 
     type Scored = { item: Item; rank: number; label: string; dist: number };
 
@@ -639,6 +661,7 @@
   // Flat array of items for keyboard navigation index
   const flatItems = $derived(sections.flatMap((s) => s.items));
   const flatLen = $derived(flatItems.length);
+  const favHint = $derived(showDropdown && !query.trim() && !sections.some((s) => s.title === FAV_TITLE));
   /* each section's first index in flatItems: the option ids and the highlight count across sections */
   const offsets = $derived.by(() => {
     let n = 0;
@@ -656,6 +679,13 @@
     const activeEl = document.getElementById(optionId(hiIdx));
     activeEl?.scrollIntoView({ block: "nearest" });
   });
+
+  function routeTo(it: Item): void {
+    if (!onRouteTo || (it.kind !== "stop" && it.kind !== "addr")) return;
+    onRouteTo(it.kind === "stop" ? it.s : it.g);
+    isFocused = false;
+    input?.blur();
+  }
 
   // Pick / execute item
   function pick(it: Item): void {
@@ -694,6 +724,11 @@
       }
       return;
     }
+    if (e.key === "ArrowDown" && !showDropdown) {
+      e.preventDefault();
+      browse = true;
+      return;
+    }
 
     if (!showDropdown || flatLen === 0) return;
 
@@ -706,7 +741,8 @@
     } else if (e.key === "Enter") {
       e.preventDefault();
       const current = flatItems[hiIdx];
-      if (current) pick(current);
+      if (current && e.shiftKey && onRouteTo && (current.kind === "stop" || current.kind === "addr")) routeTo(current);
+      else if (current) pick(current);
     }
   }
 
@@ -796,6 +832,8 @@
       searchPrimed = true;
     }}
     onkeydown={onKeyDown}
+    onpointerdown={() => (browse = true)}
+    onblur={() => (browse = false)}
     class="no-focus-ring h-full min-w-0 flex-1 bg-transparent text-base text-text placeholder:text-text-faint focus:outline-none md:text-[13.5px]"
   />
 
@@ -806,6 +844,7 @@
         query = "";
         hiKey = null;
         input?.focus();
+        browse = true;
       }}
       aria-label="Wyczyść wyszukiwanie"
       class="tap -mr-1 grid h-10 w-10 shrink-0 place-items-center rounded-full text-[13px] text-text-mute hover:text-text"
@@ -823,12 +862,20 @@
   {/if}
 </div>
 
+<!-- outside the {#if}: a live region must exist before its text changes to be announced -->
+<span class="sr-only" role="status">{showDropdown && query.trim() ? (flatLen ? `${flatLen} ${wynikPlural(flatLen)}` : "Brak wyników") : ""}</span>
+
 <!-- Dropdown Results list -->
 {#if showDropdown}
   <div
     bind:this={dropdown}
     class="surface kb-scroll absolute left-0 top-full z-[1003] mt-2 flex max-h-[min(65dvh,460px)] w-full flex-col overflow-y-auto overscroll-contain rounded-[20px] p-1.5"
   >
+    {#if favHint}
+      <p class="px-3 pb-1 pt-2.5 text-[12px] leading-snug text-text-faint">
+        Ulubione przystanki z tego miasta pojawią się tutaj. Dodasz je gwiazdką w panelu przystanku.
+      </p>
+    {/if}
     {#if flatLen === 0}
       <div class="px-4 py-8 text-center text-[13px] text-text-faint">
         Brak wyników dla „<span class="font-medium text-text">{query}</span>”
@@ -850,6 +897,7 @@
                   id={optionId(itemIndex)}
                   role="option"
                   aria-selected={isSelected}
+                  aria-keyshortcuts={onRouteTo && (it.kind === "stop" || it.kind === "addr") ? "Shift+Enter" : undefined}
                   onmouseenter={() => (hiKey = itemKey(it))}
                   onmousedown={(e) => {
                     e.preventDefault();
@@ -958,6 +1006,21 @@
                     {:else if it.kind === "action"}
                       {@render glyph(it.a.icon)}
                       <span class="min-w-0 flex-1 truncate font-medium text-text">{it.a.label}</span>
+                    {/if}
+                    {#if onRouteTo && (it.kind === "stop" || it.kind === "addr")}
+                      <!-- a pointer shortcut only: an option holds no focusable control, keys reach it as Shift+Enter (aria-keyshortcuts) -->
+                      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+                      <span
+                        aria-hidden="true"
+                        title="Trasa tutaj"
+                        onclick={(e) => {
+                          e.stopPropagation();
+                          routeTo(it);
+                        }}
+                        class="tap -my-1 -mr-1 flex h-8 shrink-0 items-center gap-1 rounded-full bg-tint/8 px-2.5 text-[12px] font-medium text-text hover:bg-tint/12"
+                      >
+                        <Icon icon={PathIcon} class="text-[14px]" />Trasa
+                      </span>
                     {/if}
                   </span>
                 </div>

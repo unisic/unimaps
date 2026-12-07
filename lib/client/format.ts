@@ -264,6 +264,11 @@ export function pociagPlural(n: number): string {
   return plural(n, "pociąg", "pociągi", "pociągów");
 }
 
+/** Polish plural of "wynik": 1 wynik, 2–4 wyniki, 5+ wyników. */
+export function wynikPlural(n: number): string {
+  return plural(n, "wynik", "wyniki", "wyników");
+}
+
 function plural(n: number, one: string, few: string, many: string): string {
   if (n === 1) return one;
   const d = n % 10;

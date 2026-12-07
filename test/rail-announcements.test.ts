@@ -48,6 +48,23 @@ describe("announcements with the rail overlay's alerts", () => {
     assert.deepEqual(ids("bb", "S1"), [1]);
   });
 
+  it("reads a GZM notice's lines from its 'Dotyczy linii' paragraph", () => {
+    const gzm = (id: number, content_markdown: string): SourcedAnnouncement => ({ id, rev: 1, content_markdown, source: "gzm" });
+    const items = [
+      gzm(1, "**[GZM] Komunikat o bieżących utrudnieniach**\n\nAktualizacja: 04.12.2026 06:08"),
+      gzm(2, "**[GZM] Katowice**\n\nDotyczy linii autobusowej M108, 274, 554 i 686 oraz autobusowej komunikacji zastępczej Z-54"),
+      gzm(3, "**[GZM] Gliwice**\n\nDotyczy linii autobusowych Sz2, 32N i A4N"),
+    ];
+    const ids = (line: string) =>
+      tripAnnouncements(items, { alerts: [], network: "gzm", line, rail: false }).map((a) => a.id);
+    assert.deepEqual(ids("7"), [1]);
+    assert.deepEqual(ids("M108"), [1, 2]);
+    assert.deepEqual(ids("Z-54"), [1, 2]);
+    assert.deepEqual(ids("Sz2"), [1, 3]);
+    assert.deepEqual(ids("32N"), [1, 3]);
+    assert.deepEqual(ids("32"), [1]);
+  });
+
   it("knows which pages have a feed of their own", () => {
     assert.equal(hasOwnNews("bb"), true);
     assert.equal(hasOwnNews("gzm"), true);
