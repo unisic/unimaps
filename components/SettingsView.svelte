@@ -7,6 +7,7 @@
   import {
     BugIcon,
     CardsIcon,
+    ClockCounterClockwiseIcon,
     CaretDownIcon,
     CaretRightIcon,
     DownloadSimpleIcon,
@@ -214,6 +215,13 @@
         <a href="/brygady{withCity('', city)}" class={ROW}>
           <Icon icon={CardsIcon} class="shrink-0 text-[18px] text-text-mute" />
           <span class="flex-1">Karty brygad i tabor na żywo</span>
+          {@render chevron()}
+        </a>
+      </li>
+      <li>
+        <a href="/archiwum{withCity('', city)}" class={ROW}>
+          <Icon icon={ClockCounterClockwiseIcon} class="shrink-0 text-[18px] text-text-mute" />
+          <span class="flex-1">Archiwum przejazdów</span>
           {@render chevron()}
         </a>
       </li>
