@@ -102,8 +102,11 @@
     | { kind: "live"; execId: string; tripId: string | number | null; stop: Stop | null }
     | { kind: "static"; tripId: string | number; stop: Stop | null; stopPlanTs?: number };
 
+  const CREDITS_SEEN = "kb:creditsSeen";
   /** The OSMF attribution guidelines let the credit line collapse to an "i" in its corner after 5 s or
-   *  the first touch of the map; a tap (or Enter) on the "i" opens it again until the next touch. */
+   *  the first touch of the map; a tap (or Enter) on the "i" opens it again until the next touch. Once it
+   *  has collapsed in this browser (`kb:creditsSeen`), a later load starts collapsed: the line is not shown
+   *  on every visit, and the "i" and the settings keep the licences one tap away. */
   function collapseAttribution(map: L.Map): () => void {
     const el = map.getContainer().querySelector<HTMLElement>(".leaflet-control-attribution");
     if (!el) return () => {};
@@ -112,6 +115,11 @@
       if (el.classList.contains("is-collapsed") === collapsed) return;
       el.classList.toggle("is-collapsed", collapsed);
       if (collapsed) {
+        try {
+          localStorage.setItem(CREDITS_SEEN, "1");
+        } catch {
+          /* storage blocked: the line shows again on the next load */
+        }
         el.tabIndex = 0;
         el.setAttribute("role", "button");
         el.setAttribute("aria-label", "Pokaż źródła mapy");
@@ -135,7 +143,14 @@
       set(false);
       el.querySelector("a")?.focus();
     };
-    const timer = setTimeout(() => set(true), 5000);
+    let seen = false;
+    try {
+      seen = localStorage.getItem(CREDITS_SEEN) === "1";
+    } catch {
+      /* storage blocked: shown expanded first, as on a first visit */
+    }
+    if (seen) set(true);
+    const timer = seen ? undefined : setTimeout(() => set(true), 5000);
     mapEl.addEventListener("pointerdown", onMapInput, { passive: true });
     mapEl.addEventListener("wheel", onMapInput, { passive: true });
     el.addEventListener("click", onClick);
