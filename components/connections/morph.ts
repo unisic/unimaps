@@ -45,8 +45,10 @@ export function morphCss(part: MorphPart, closing: boolean, p: number, end: Box,
   }
   const clip = `clip-path: inset(${top}px ${right}px ${bottom}px ${left}px round ${r * (1 - rise ** 4)}px)`;
   if (part === "page") return clip;
-  /* the fill is the page's sibling, not its child: the page scrolls, and a child would scroll away with it */
-  if (part === "veil") return `${clip}; opacity: ${closing ? easeOutSoft(seg(p, 0.1, 0.42)) : 1 - easeOutSoft(seg(p, 0.3, 0.62))}`;
+  /* the fill is the page's sibling, not its child: the page scrolls, and a child would scroll away with it. Its
+     opacity follows the rise, not the time, so it shows only near the bar's size (a page-sized light violet flashed
+     on a dark screen) */
+  if (part === "veil") return `${clip}; opacity: ${1 - easeOutSoft(seg(rise, 0.02, 0.5))}`;
 
   // the icon rides the fill: centred across it, on the bar's line or the rising top edge; it dissolves as the page
   // rises and forms again as it lands
