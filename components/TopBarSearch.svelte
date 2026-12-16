@@ -32,6 +32,8 @@
     searchRef?: { current: TopBarSearchHandle | null };
     /** Notifies parent when dropdown opens/closes (e.g. to close settings menu) */
     onDropdownChange?: (open: boolean) => void;
+    /** a tap inside it keeps the results open (a phone's search sheet); absent = the field and the results only */
+    boundary?: HTMLElement;
     onShowToast?: (msg: string) => void;
   }
 
@@ -208,6 +210,7 @@
     onPickPlace,
     searchRef,
     onDropdownChange,
+    boundary,
   }: TopBarSearchProps = $props();
 
   const veh = useVehicles();
@@ -340,6 +343,7 @@
     if (!showDropdown) return;
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
+      if (boundary?.contains(target)) return;
       if (wrap && !wrap.contains(target) && dropdown && !dropdown.contains(target)) {
         isFocused = false;
         input?.blur();
@@ -828,12 +832,13 @@
   {/if}
 </div>
 
-<!-- Dropdown Results list: under the bar on md+, over it on a phone (the bar at 16 px over the safe area while the
-     input has focus: 5.5rem = that, the bar's 52 px, an 8 px gap and 12 px under the top edge) -->
+<!-- Dropdown Results list: a card under the bar on md+; a phone's fills TopBar's sheet under its 12 + 44 px field row
+     and an 8 px gap, padded at the foot past the keyboard (--kb, TopBar) or the home indicator. md+ spells .surface
+     out: that class is unlayered CSS -->
 {#if showDropdown}
   <div
     bind:this={dropdown}
-    class="surface kb-scroll absolute left-0 z-[1003] flex w-full flex-col overflow-y-auto overscroll-contain rounded-[20px] p-1.5 max-md:bottom-full max-md:mb-2 max-md:max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-5.5rem)] md:top-full md:mt-2 md:max-h-[min(65dvh,460px)]"
+    class="kb-scroll absolute z-[1003] flex flex-col overflow-y-auto overscroll-contain max-md:inset-x-0 max-md:bottom-0 max-md:top-16 max-md:px-1.5 max-md:pb-[calc(max(env(safe-area-inset-bottom,0px),var(--kb,0px))+12px)] md:left-0 md:top-full md:mt-2 md:max-h-[min(65dvh,460px)] md:w-full md:rounded-[20px] md:border md:border-hairline md:bg-surface md:p-1.5 md:shadow-[var(--shadow-float)]"
   >
     {#if flatLen === 0}
       <div class="px-4 py-8 text-center text-[13px] text-text-faint">

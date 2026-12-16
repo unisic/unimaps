@@ -577,13 +577,16 @@ button,
 .leaflet-bar a.leaflet-disabled { background: var(--color-surface) !important; color: var(--color-text-faint) !important; }
 /* align the zoom column with the LocateButton (right-3 = 12px) */
 .leaflet-bottom.leaflet-right .leaflet-control-zoom { margin: 0 12px 12px 0; }
+/* a phone's floating dock (the bottom nav, the search pill, the right column) stands over the home indicator, not
+   over the whole safe area, as low as iOS's own floating tab bar; 0 on a phone with a home button */
+:root { --safe-b: max(0px, calc(env(safe-area-inset-bottom, 0px) - 24px)); }
 /* viewport-fit=cover: the map runs under the home indicator / gesture bar, its controls must not */
 .leaflet-container .leaflet-bottom { bottom: env(safe-area-inset-bottom, 0px); }
 @media (max-width: 767px) {
   .leaflet-control-zoom { display: none; }
-  /* a phone's bottom nav (58 px, 12 px over the safe area), the search pill over it (52 px, from 80 px) and over that
+  /* a phone's bottom nav (58 px, 12 px over --safe-b), the search pill over it (52 px, from 80 px) and over that
      LocateButton and the place pills (56 px, from 146 px) hold both bottom corners: the credit sits over the LocateButton */
-  .leaflet-container .leaflet-bottom { bottom: calc(env(safe-area-inset-bottom, 0px) + 208px); }
+  .leaflet-container .leaflet-bottom { bottom: calc(var(--safe-b) + 208px); }
   /* slightly bigger vehicle pills — small screens are held further from the
      eye and tapped, not hovered (the pill overflows its icon box harmlessly) */
   .veh-pill { height: 25px; font-size: 13px; padding: 0 9px 0 6px; }
