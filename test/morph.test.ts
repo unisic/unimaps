@@ -28,3 +28,14 @@ test("the close starts where the open ends and lands where it started", () => {
     assert.equal(morphCss(part, true, 1, end, page), morphCss(part, false, 0, end, page), String(part));
   }
 });
+
+test("the violet never lights much more of the screen than the bar it ends on", () => {
+  const screen = (page.right - page.left) * (page.bottom - page.top);
+  for (const closing of [false, true])
+    for (let i = 0; i <= 100; i++) {
+      const css = morphCss("veil", closing, i / 100, end, page);
+      const [t, r, b, l] = css.match(/inset\(([\d.-]+)px ([\d.-]+)px ([\d.-]+)px ([\d.-]+)px/)!.slice(1).map(Number);
+      const lit = Number(css.match(/opacity: ([\d.e-]+)/)![1]) * (page.right - l - r) * (page.bottom - t - b);
+      assert.ok(lit / screen < 0.1, `${closing ? "close" : "open"} at ${i}%: ${((lit / screen) * 100).toFixed(1)}% lit`);
+    }
+});
