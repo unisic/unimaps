@@ -30,6 +30,7 @@ import { unwrapDeg } from "./motionSchedule";
 import type { Vehicle } from "./types";
 import { acquireVehicleAnimator, releaseVehicleAnimator, type VehicleAnimator } from "./vehicleAnimator";
 import type { MotionSample } from "./vehicleMotion";
+import { hitContains, hitsAt } from "./vehicleHits";
 import { agencyStyle, lineAgency } from "../shared/cities";
 
 const FLEET_PANE = "fleetVehicles";
@@ -39,11 +40,14 @@ const DOT_STROKE = 1.5;
 const GLIDE_MS = 900;
 const DEG2RAD = Math.PI / 180;
 const TAU = Math.PI * 2;
+/** most vehicles one tap hands the picker: bounds its list and the per-tap allocation */
+const MAX_PICK = 12;
 const FONT_STACK = '"Geist", ui-sans-serif, system-ui, "Segoe UI", Roboto, sans-serif';
 
 interface Bucket {
   vehicles: Vehicle[];
   onVehicleClick: (v: Vehicle) => void;
+  onVehiclesPick: ((vs: Vehicle[]) => void) | undefined;
   alwaysPills: boolean;
 }
 
@@ -71,6 +75,7 @@ interface DrawnHit {
   hh: number;
   dot: boolean;
   onClick: (v: Vehicle) => void;
+  onPick: ((vs: Vehicle[]) => void) | undefined;
 }
 
 interface ResolvedItem {
@@ -82,6 +87,7 @@ interface ResolvedItem {
   cy: number;
   color: string;
   onClick: (v: Vehicle) => void;
+  onPick: ((vs: Vehicle[]) => void) | undefined;
 }
 
 interface RawGlide {
@@ -350,10 +356,14 @@ export class VehicleCanvasRenderer {
       priority: 20,
       hitTest: (cx, cy, touch) => this.findHit(cx, cy, touch) !== null,
       onClick: (cx, cy, touch) => {
-        const hit = this.findHit(cx, cy, touch);
-        if (!hit) return false;
-        const cur = this.anim.latest(hit.id) ?? hit.vehicle;
-        hit.onClick(cur);
+        if (this.hitCount === 0) return false;
+        const lp = this.map.containerPointToLayerPoint([cx, cy]);
+        const under = hitsAt(this.hits, this.hitCount, lp.x - this.topLeft.x, lp.y - this.topLeft.y, touch, MAX_PICK);
+        if (under.length === 0) return false;
+        const top = under[0];
+        // markers overlapping under the tap: the rider picks one from a list instead of aiming between them
+        if (under.length > 1 && top.onPick) top.onPick(under.map((h) => this.anim.latest(h.id) ?? h.vehicle));
+        else top.onClick(this.anim.latest(top.id) ?? top.vehicle);
         return true;
       },
       onHover: (cx, cy) => this.handleHover(cx, cy),
@@ -382,13 +392,20 @@ export class VehicleCanvasRenderer {
     }
   }
 
-  /** Set or update one VehicleLayer's filtered vehicles (called independently for own fleet and rail overlay). */
-  setBucket(key: symbol, vehicles: Vehicle[], onVehicleClick: (v: Vehicle) => void, alwaysPills = false): void {
+  /** Set or update one VehicleLayer's filtered vehicles (called independently for own fleet and rail overlay).
+   *  `onVehiclesPick` gets every vehicle under a tap that hits more than one; without it the top one opens. */
+  setBucket(
+    key: symbol,
+    vehicles: Vehicle[],
+    onVehicleClick: (v: Vehicle) => void,
+    alwaysPills = false,
+    onVehiclesPick?: (vs: Vehicle[]) => void,
+  ): void {
     if (this.disposed) return;
     if (vehicles.length === 0) {
       this.buckets.delete(key);
     } else {
-      this.buckets.set(key, { vehicles, onVehicleClick, alwaysPills });
+      this.buckets.set(key, { vehicles, onVehicleClick, onVehiclesPick, alwaysPills });
     }
     this.syncAnimSubscription();
     if (this.buckets.size > 0 && !this.anim.isSmoothEnabled()) this.syncRawGlides(performance.now());
@@ -814,6 +831,7 @@ export class VehicleCanvasRenderer {
           item.cy = pt.y;
           item.color = color;
           item.onClick = bucket.onVehicleClick;
+          item.onPick = bucket.onVehiclesPick;
         } else {
           this.resolved.push({
             vehicle: v,
@@ -824,6 +842,7 @@ export class VehicleCanvasRenderer {
             cy: pt.y,
             color,
             onClick: bucket.onVehicleClick,
+            onPick: bucket.onVehiclesPick,
           });
         }
       }
@@ -863,7 +882,7 @@ export class VehicleCanvasRenderer {
           const item = group[i];
           ctx.moveTo(item.cx + DOT_RADIUS, item.cy);
           ctx.arc(item.cx, item.cy, DOT_RADIUS, 0, TAU);
-          this.pushHit(item.vehicle, item.lat, item.lon, item.cx, item.cy, DOT_RADIUS, DOT_RADIUS, true, item.onClick);
+          this.pushHit(item.vehicle, item.lat, item.lon, item.cx, item.cy, DOT_RADIUS, DOT_RADIUS, true, item.onClick, item.onPick);
         }
         ctx.fillStyle = color;
         ctx.fill();
@@ -896,6 +915,7 @@ export class VehicleCanvasRenderer {
           DOT_RADIUS,
           true,
           hoveredItem.onClick,
+          hoveredItem.onPick,
         );
         ctx.beginPath();
         ctx.arc(hoveredItem.cx, hoveredItem.cy, DOT_RADIUS + 1.5, 0, TAU);
@@ -942,7 +962,7 @@ export class VehicleCanvasRenderer {
       if (hasHeading) {
         this.drawArrow(ctx, ox + sprite.ax + sprite.arrowDx * r, oy + sprite.ay, sprite.arrowSize * r, item.heading ?? v.bearing ?? 0);
       }
-      this.pushHit(v, item.lat, item.lon, cx, cy, sprite.pillW / 2, sprite.pillH / 2, false, item.onClick);
+      this.pushHit(v, item.lat, item.lon, cx, cy, sprite.pillW / 2, sprite.pillH / 2, false, item.onClick, item.onPick);
     }
 
     // Draw hovered pill on top at 1.08x scale AND record its hit last so clicks always hit the visible top pill
@@ -959,6 +979,7 @@ export class VehicleCanvasRenderer {
         hoveredSprite.pillH / 2,
         false,
         hoveredItem.onClick,
+        hoveredItem.onPick,
       );
       ctx.save();
       ctx.translate(blitOrigin(cx, 0, r), blitOrigin(cy, 0, r));
@@ -1006,6 +1027,7 @@ export class VehicleCanvasRenderer {
     hh: number,
     dot: boolean,
     onClick: (v: Vehicle) => void,
+    onPick: ((vs: Vehicle[]) => void) | undefined,
   ): number {
     const idx = this.hitCount++;
     if (idx < this.hits.length) {
@@ -1020,8 +1042,9 @@ export class VehicleCanvasRenderer {
       h.hh = hh;
       h.dot = dot;
       h.onClick = onClick;
+      h.onPick = onPick;
     } else {
-      this.hits.push({ id: vehicle.id, vehicle, lat, lon, cx, cy, hw, hh, dot, onClick });
+      this.hits.push({ id: vehicle.id, vehicle, lat, lon, cx, cy, hw, hh, dot, onClick, onPick });
     }
     return idx;
   }
@@ -1033,22 +1056,10 @@ export class VehicleCanvasRenderer {
     const lp = this.map.containerPointToLayerPoint([containerX, containerY]);
     const px = lp.x - this.topLeft.x;
     const py = lp.y - this.topLeft.y;
-    const padX = touch ? 8 : 3;
-    const padY = touch ? 8 : 3;
 
     // Reverse paint order: top-most painted item (including hovered item) wins
     for (let i = this.hitCount - 1; i >= 0; i--) {
-      const h = this.hits[i];
-      if (h.dot) {
-        const r = touch ? 16 : 9;
-        const dx = px - h.cx;
-        const dy = py - h.cy;
-        if (dx * dx + dy * dy <= r * r) return h;
-      } else {
-        const hw = Math.max(h.hw + padX, touch ? 20 : h.hw + padX);
-        const hh = Math.max(h.hh + padY, touch ? 18 : h.hh + padY);
-        if (Math.abs(px - h.cx) <= hw && Math.abs(py - h.cy) <= hh) return h;
-      }
+      if (hitContains(this.hits[i], px, py, touch)) return this.hits[i];
     }
     return null;
   }

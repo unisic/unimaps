@@ -768,10 +768,11 @@
     // relatedTarget is null on mobile touch taps and virtual-keyboard dismiss; outside taps are handled by pointerdown
     if (next && !wrap?.contains(next) && !dropdown?.contains(next)) isFocused = false;
   }}
-  class="flex h-full min-w-0 flex-1 items-center gap-2"
+  class="flex h-full min-w-0 flex-1 items-center gap-2 max-md:gap-3"
 >
-  <Icon icon={MagnifyingGlassIcon} class="ml-0.5 shrink-0 text-[17px] text-text-faint" />
+  <Icon icon={MagnifyingGlassIcon} class="ml-0.5 shrink-0 text-[17px] text-text-faint max-md:ml-0 max-md:text-[20px] max-md:text-text-mute" />
 
+  <!-- a phone's typed text stays 16 px (iOS Safari zooms into a focused input under 16 px), its placeholder 15 -->
   <input
     bind:this={input}
     type="text"
@@ -781,7 +782,7 @@
     aria-activedescendant={showDropdown && flatLen > 0 ? optionId(hiIdx) : undefined}
     aria-autocomplete="list"
     aria-label="Szukaj przystanku, linii lub taboru"
-    placeholder="Przystanek, linia, pojazd…"
+    placeholder={onPickPlace ? "Przystanek, linia, pojazd lub adres" : "Przystanek, linia, pojazd…"}
     autocomplete="off"
     spellcheck={false}
     value={query}
@@ -797,12 +798,15 @@
       searchPrimed = true;
     }}
     onkeydown={onKeyDown}
-    class="no-focus-ring h-full min-w-0 flex-1 bg-transparent text-base text-text placeholder:text-text-faint focus:outline-none md:text-[13.5px]"
+    class="no-focus-ring h-full min-w-0 flex-1 bg-transparent text-base text-text placeholder:text-text-faint focus:outline-none max-md:text-ellipsis max-md:placeholder:text-[15px] max-md:placeholder:text-text-mute md:text-[13.5px]"
   />
 
   {#if query}
+    <!-- the mousedown keeps focus in the input: TopBar's `searching` (a phone's bar over the keyboard) must not drop
+         between the press and the click -->
     <button
       type="button"
+      onmousedown={(e) => e.preventDefault()}
       onclick={() => {
         query = "";
         hiKey = null;
@@ -824,11 +828,12 @@
   {/if}
 </div>
 
-<!-- Dropdown Results list -->
+<!-- Dropdown Results list: under the bar on md+, over it on a phone (the bar at 16 px over the safe area while the
+     input has focus: 5.5rem = that, the bar's 52 px, an 8 px gap and 12 px under the top edge) -->
 {#if showDropdown}
   <div
     bind:this={dropdown}
-    class="surface kb-scroll absolute left-0 top-full z-[1003] mt-2 flex max-h-[min(65dvh,460px)] w-full flex-col overflow-y-auto overscroll-contain rounded-[20px] p-1.5"
+    class="surface kb-scroll absolute left-0 z-[1003] flex w-full flex-col overflow-y-auto overscroll-contain rounded-[20px] p-1.5 max-md:bottom-full max-md:mb-2 max-md:max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-5.5rem)] md:top-full md:mt-2 md:max-h-[min(65dvh,460px)]"
   >
     {#if flatLen === 0}
       <div class="px-4 py-8 text-center text-[13px] text-text-faint">

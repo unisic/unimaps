@@ -15,7 +15,7 @@
   import { makeJourneyPinIcon, makeUserLocationIcon } from "@/lib/client/leafletIcons";
   import { hasCanvasHitAt } from "@/lib/client/canvasHit";
   import { getDevicePerf } from "@/lib/client/devicePerf";
-  import { panMotion } from "@/lib/client/motion";
+  import { panMotion, prefersReducedMotion } from "@/lib/client/motion";
   import { focusPoint, glideTo, installSmoothZoom, isLockMove, lockOn } from "@/lib/client/mapGlide";
   import { getSmoothMotion } from "@/lib/client/smoothMotion";
   import { haversineMeters, nearestStops } from "@/lib/client/geo";
@@ -53,17 +53,23 @@
     Vehicle,
   } from "@/lib/client/types";
   import { useGeolocation, useRailVehicles, useStops, useVehicles } from "@/components/hooks.svelte";
-  import { SNAP_COVER, openSheetCover } from "@/components/sheet";
+  import { SNAP_COVER, markBack, openSheetCover } from "@/components/sheet";
   import { BASE_LAYERS, RASTER_FALLBACK, type BaseLayerId, type BasemapStatus, type TopBarSearchHandle } from "@/components/topbar";
   import AnnouncementsSheet from "@/components/AnnouncementsSheet.svelte";
   import ConnectionsModal from "@/components/ConnectionsModal.svelte";
   import type { ConnectionsModalProps } from "@/components/ConnectionsModal.svelte";
   import Toast from "@/components/Toast.svelte";
-    import LocateButton from "@/components/LocateButton.svelte";
-  import NearbyButton from "@/components/NearbyButton.svelte";
+  import BottomNav, { type NavTab } from "@/components/BottomNav.svelte";
+  import FavoritesView from "@/components/FavoritesView.svelte";
+  import SettingsView from "@/components/SettingsView.svelte";
+  import VehiclePicker from "@/components/VehiclePicker.svelte";
+  import type { PlaceSlot } from "@/lib/client/places";
   import LineLayer from "@/components/LineLayer.svelte";
-  import LineView from "@/components/LineView.svelte";
+  import LineView, { forgetLineView } from "@/components/LineView.svelte";
   import NearbyView from "@/components/NearbyView.svelte";
+  import LocateButton from "@/components/LocateButton.svelte";
+  import NearbyButton from "@/components/NearbyButton.svelte";
+  import PlacePills from "@/components/PlacePills.svelte";
   import RouteButton from "@/components/RouteButton.svelte";
   import TopBar from "@/components/TopBar.svelte";
   import StopView from "@/components/StopView.svelte";
@@ -322,6 +328,17 @@
   let connModalOpen = $state(false);
   let connInitialFrom = $state.raw<Stop | null>(null);
   let connInitialPoint = $state.raw<ConnectionsModalProps["initialPoint"]>(null);
+  /* the tab bar's route end the planner grows out of; null = it opens the usual way */
+  let connFrom = $state.raw<DOMRect | null>(null);
+  /* Dom / Praca from the map's pills or Ulubione: the planner opens towards it (or to save it when unset) */
+  let connInitialSlot = $state<PlaceSlot | null>(null);
+  /* the phone's tabs: Ustawienia and Ulubione are pages over the map; md+ the settings are TopBar's menu */
+  let settingsOpen = $state(false);
+  /* a phone's search input has focus: the tab bar gives its place to the search pill */
+  let searching = $state(false);
+  let favsOpen = $state(false);
+  /* vehicles stacked under one tap on the map: the rider picks one from a list */
+  let pickVehicles = $state.raw<Vehicle[] | null>(null);
   let annOpen = $state(false);
   /* the trip "Utrudnienia" was opened from: its own alerts and its network */
   let annCtx = $state.raw<TripAlerts | null>(null);
@@ -432,6 +449,16 @@
      open stop follows its fresh record (by id, the designator changes when a stop becomes BOTH), so its
      badges and departure sources update; identical to `selectedStop` while the list is unchanged */
   const liveStop = $derived(selectedStop ? (stopsMaps.byId.get(selectedStop.id) ?? selectedStop) : null);
+  /* the phone's tab bar shows over the bare map only: every sheet and the planner start where it would be */
+  const navShown = $derived(
+    !desktop && !favsOpen && !settingsOpen && !connModalOpen && !trip && !journey && !liveStop && !nearbyOpen && !openLine && !annOpen,
+  );
+  /* a phone's Ustawienia page; md+ the same flag opens TopBar's menu, which keeps no history entry */
+  const settingsPage = $derived(settingsOpen && !desktop);
+  /* "W pobliżu": a chip under a phone's pill, a button in the desktop column */
+  const showNearby = $derived(
+    geo.status === "active" && !nearbyOpen && !openLine && !trip && !journey && !liveStop && !annOpen,
+  );
   /* an open stop (its sheet on screen, no journey over it) is the only stop the map draws */
   const stopFocus = $derived(!journey && !journeyCovered ? liveStop : null);
   const stopOnly = $derived.by(() => {
@@ -925,6 +952,7 @@
 
   function backToStop() {
     const stop = selectedStop;
+    markBack();
     closeTrip();
     if (stop) centerOnStop(stop);
   }
@@ -953,8 +981,21 @@
   }
   function closeConnModal() {
     connModalOpen = false;
+    connFrom = null;
     connInitialFrom = null;
     connInitialPoint = null;
+    connInitialSlot = null;
+  }
+  function planToSlot(slot: PlaceSlot) {
+    favsOpen = false;
+    connInitialSlot = slot;
+    connModalOpen = true;
+  }
+
+  function onNavTab(t: NavTab) {
+    settingsOpen = t === "settings";
+    favsOpen = t === "favs";
+    if (t === "nearby") openNearby();
   }
 
   /* "Trasa stąd / dotąd" from a point on the map, named after the stop next to it */
@@ -1153,6 +1194,7 @@
   function closeLine() {
     openLine = null;
     lineVariant = null;
+    forgetLineView();
   }
   function setLineVariant(v: LinePattern | null) {
     lineVariant = v;
@@ -1234,8 +1276,11 @@
     journey: false,
     ann: false,
     modal: false,
+    favs: false,
+    settings: false,
     nearby: false,
     line: false,
+    pick: false,
   };
   const tripOpen = $derived(trip != null);
   // a live-opened trip keeps exec= even when buildTrip downgrades it to isLive=false
@@ -1248,7 +1293,13 @@
     // journey replaces stop/trip as the base sheet; the announcements sheet and
     // the connections modal stack on top, each with a same-URL history entry
     const overlays =
-      (annOpen ? 1 : 0) + (connModalOpen ? 1 : 0) + (nearbyOpen ? 1 : 0) + (openLine ? 1 : 0);
+      (annOpen ? 1 : 0) +
+      (connModalOpen ? 1 : 0) +
+      (favsOpen ? 1 : 0) +
+      (settingsPage ? 1 : 0) +
+      (nearbyOpen ? 1 : 0) +
+      (openLine ? 1 : 0) +
+      (pickVehicles ? 1 : 0);
     const depth = (tripOpen ? 2 : selectedStop || journeyOpen ? 1 : 0) + overlays;
     const stopDesig = selectedStop?.designator ?? null;
     const execId = tripExecId;
@@ -1262,6 +1313,9 @@
     st.nearby = nearbyOpen;
     st.line = openLine != null;
     st.modal = connModalOpen;
+    st.favs = favsOpen;
+    st.settings = settingsPage;
+    st.pick = pickVehicles != null;
     const fromPop = st.fromPop;
     st.fromPop = false;
     // a deep link not hydrated yet (waits for /api/stops) stays in the URL:
@@ -1330,6 +1384,7 @@
   /* "Pokaż na mapie" in the card: its course is usually the open trip, else open that one */
   function showCardOnMap(execId: string) {
     closeVehicleCard();
+    favsOpen = false;
     if (tripExecId === execId) return;
     vehMeta = null;
     void openTripLive(execId, null, null);
@@ -1353,12 +1408,15 @@
       }
       return;
     }
-    // topmost first: the modal, then the announcements sheet, each one level
-    if (st.modal || st.ann) {
+    // topmost first: the vehicle picker, the modal, the announcements sheet, then Ulubione or Ustawienia, each one level
+    if (st.pick || st.modal || st.ann || st.favs || st.settings) {
       st.fromPop = true;
       st.pushed = Math.max(0, st.pushed - 1);
-      if (st.modal) closeConnModal();
-      else closeAnnouncements();
+      if (st.pick) pickVehicles = null;
+      else if (st.modal) closeConnModal();
+      else if (st.ann) closeAnnouncements();
+      else if (st.favs) favsOpen = false;
+      else settingsOpen = false;
       return;
     }
     const dl = parseUrlState(window.location.search);
@@ -1414,6 +1472,7 @@
   function handleCloseAll() {
     closeTrip();
     closeJourney();
+    closeLine();
     selectedStop = null;
   }
 
@@ -1432,6 +1491,17 @@
   function handleShowStatic(tripId: string | number, planTs: number) {
     vehMeta = null;
     void openTripStatic(tripId, selectedStop, null, planTs);
+  }
+
+  /* a course from the line's hour grid: the line stays open under the trip, and the trip's back returns to it */
+  function handleShowLineCourse(tripId: string, planTs: number | null, stop: Stop | null) {
+    vehMeta = null;
+    void openTripStatic(tripId, stop, null, planTs ?? undefined);
+  }
+
+  function backToLine() {
+    markBack();
+    closeTrip();
   }
 
   function handleVehicleClick(v: Vehicle) {
@@ -1775,6 +1845,7 @@
 
   /* trip opened from a stop: back returns to that stop's sheet */
   const tripFromStop = $derived(!!trip && trip.stop != null && selectedStop != null);
+  const tripFromLine = $derived(!!trip && openLine != null && selectedStop == null);
 
   /* live fix for the open trip: the live poll keeps the drawn
      vehicle's position, heading, delay and current stop fresh (matched by
@@ -1895,6 +1966,7 @@
       vehicles={ownVehicles}
       ingest={vehicles}
       onVehicleClick={handleVehicleClick}
+      onVehiclesPick={(vs) => (pickVehicles = vs)}
       hidden={trip != null || preview != null || (journey != null && journeyBuses == null)}
       line={openLine}
       lineCity={openLineCity}
@@ -1907,6 +1979,7 @@
       vehicles={railVehicles}
       ingest={null}
       onVehicleClick={handleVehicleClick}
+      onVehiclesPick={(vs) => (pickVehicles = vs)}
       hidden={trip != null || preview != null || (journey != null && journeyBuses == null)}
       line={openLine}
       lineCity={openLineCity}
@@ -1929,6 +2002,10 @@
   {/if}
 
   <TopBar
+    bind:menu={settingsOpen}
+    {desktop}
+    bind:searching
+    pill={navShown || favsOpen}
     count={vehQ.data?.count ?? null}
     offline={!!vehQ.error}
     {stopsVisible}
@@ -1945,6 +2022,7 @@
     onOpenLine={openLineView}
     onClearView={handleClearView}
     onOpenNearby={openNearby}
+    {showNearby}
     onPickPlace={openPlace}
     onOpenConnections={openConnModal}
     {searchRef}
@@ -1953,15 +2031,33 @@
     onShowToast={showToast}
   />
 
+  <!-- the bottom right column: a phone's LocateButton 14 px over the search pill (80 + 52), or over the safe area
+       where the tab bar and the pill are hidden, the saved places above it (Trasa ends the tab bar); md+ the
+       LocateButton / RouteButton / NearbyButton column -->
   <div
-    class="pointer-events-none fixed right-3 top-[calc(4.5rem+env(safe-area-inset-top,0px))] z-[1000] flex flex-col items-end gap-2 md:bottom-[calc(102px+env(safe-area-inset-bottom,0px))] md:top-auto md:flex-col-reverse"
+    class="pointer-events-none fixed right-3 z-[1000] flex flex-col-reverse items-end gap-2 {navShown
+      ? 'max-md:bottom-[calc(146px+env(safe-area-inset-bottom,0px))]'
+      : 'max-md:bottom-[calc(16px+env(safe-area-inset-bottom,0px))]'} md:bottom-[calc(102px+env(safe-area-inset-bottom,0px))]"
   >
     <LocateButton status={geo.status} following={geoFollowing} onLocate={handleLocate} />
     <RouteButton onClick={openConnModal} />
-    {#if geo.status === "active" && !nearbyOpen && !openLine && !trip && !journey && !liveStop && !annOpen}
-      <NearbyButton onClick={openNearby} />
-    {/if}
+    {#if showNearby}<NearbyButton onClick={openNearby} />{/if}
+    {#if navShown}<PlacePills onPlan={planToSlot} />{/if}
   </div>
+  <!-- the bar stays, inert, under a planner that grew out of its route end: the page shrinks back into it -->
+  {#if (navShown || ((favsOpen || settingsOpen) && !desktop) || (connModalOpen && connFrom)) && !searching}
+    <div class="contents" inert={connModalOpen}>
+      <BottomNav
+        tab={settingsOpen ? "settings" : favsOpen ? "favs" : "map"}
+        onTab={onNavTab}
+        onRoute={(from) => {
+          favsOpen = settingsOpen = false;
+          connFrom = prefersReducedMotion() ? null : from;
+          openConnModal();
+        }}
+      />
+    </div>
+  {/if}
 
   <ConnectionsModal
     open={connModalOpen}
@@ -1972,13 +2068,52 @@
     onLocate={geo.locate}
     initialFrom={connInitialFrom}
     initialPoint={connInitialPoint}
+    initialSlot={connInitialSlot}
     onSelectStop={pickStopFly}
     onSelectConnection={handleSelectConnection}
     onPreviewConnection={handlePreviewConnection}
     onResults={(list) => (results = list)}
     {desktop}
     {vehicles}
+    from={connFrom}
+    shrink={navShown}
   />
+
+  {#if favsOpen && !desktop}
+    <FavoritesView
+      stops={allStops}
+      {vehicles}
+      onClose={() => (favsOpen = false)}
+      onSearch={() => { favsOpen = false; searchRef.current?.focus(); }}
+      onSelectStop={(s) => {
+        favsOpen = false;
+        pickStopFly(s);
+      }}
+      onPlan={planToSlot}
+      onOpenVehicleCard={openVehicleCard}
+    />
+  {/if}
+  {#if settingsPage}
+    <SettingsView
+      {stopsVisible}
+      onToggleStops={toggleStops}
+      {baseLayer}
+      onBaseLayer={setBaseLayer}
+      {operatorFilter}
+      onOperatorFilter={setOperatorFilter}
+      onClose={() => (settingsOpen = false)}
+    />
+  {/if}
+  {#if pickVehicles}
+    <VehiclePicker
+      vehicles={pickVehicles}
+      onPick={(v) => {
+        pickVehicles = null;
+        handleVehicleClick(v);
+      }}
+      onClose={() => (pickVehicles = null)}
+    />
+  {/if}
 
   {#if toast}
     <Toast text={toast.text} onClose={closeToast} onPause={(p) => (toastPaused = p)} />
@@ -2054,7 +2189,8 @@
           {desktop}
           {vehMeta}
           liveVeh={liveTripVeh}
-          onBack={tripFromStop ? backToStop : null}
+          onBack={tripFromStop ? backToStop : tripFromLine ? backToLine : null}
+          backLabel={tripFromLine ? "Wróć do linii" : null}
           onClose={handleCloseAll}
           onFocusStop={handleFocusStop}
           onLocate={handleLocateVehicle}
@@ -2105,6 +2241,7 @@
           {resolveStop}
           onSelectStop={pickStopFly}
           onPickVehicle={handleVehicleClick}
+          onShowStatic={handleShowLineCourse}
           onVariant={setLineVariant}
           onClose={closeLine}
         />

@@ -56,6 +56,18 @@ export async function setNewsPush(
   }
 }
 
+/** The user's switch: asks for the permission first when it was never asked. null = done, else the reason to show
+ *  under the switch. */
+export async function switchNewsPush(city: City, on: boolean): Promise<string | null> {
+  const permission = () => (typeof Notification === "undefined" ? null : Notification.permission);
+  if (on && permission() === "default") await Notification.requestPermission();
+  if (await setNewsPush(city, on)) return null;
+  if (!on) return "Nie udało się wyłączyć powiadomień. Spróbuj ponownie.";
+  return permission() === "denied"
+    ? "Powiadomienia są zablokowane w ustawieniach przeglądarki."
+    : "Powiadomienia push nie działają w tej przeglądarce (na iPhonie dodaj aplikację do ekranu początkowego).";
+}
+
 /* ---- "Powiadom, gdy wyjedzie" (/brygady): the server pushes once when a vehicle starts a course ---- */
 
 const FLEET_KEY = "kb:fleetWatch";

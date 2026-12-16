@@ -5,7 +5,15 @@
     onToggle,
     label,
     hint,
-  }: { checked: boolean; onToggle: () => void; label: string; hint?: string } = $props();
+    shape = "rounded-xl px-3 py-2.5 hover:bg-tint/5 active:bg-tint/8",
+  }: {
+    checked: boolean;
+    onToggle: () => void;
+    label: string;
+    hint?: string;
+    /** the row's corners, padding and press tint: a grouped list's row takes its card's corners */
+    shape?: string;
+  } = $props();
   const hintId = $props.id();
 </script>
 
@@ -15,7 +23,7 @@
   role="switch"
   aria-checked={checked}
   aria-describedby={hint ? hintId : undefined}
-  class="tap-row flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
+  class="tap-row flex w-full items-center justify-between gap-3 text-left {shape}"
 >
   <span class="flex flex-col gap-0.5">
     <span class="text-text">{label}</span>

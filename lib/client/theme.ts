@@ -4,6 +4,7 @@
  * the settings switch and re-applies on a change (same resolution as that script).
  */
 import { external } from "@/lib/client/external";
+import { prefersReducedMotion } from "@/lib/client/motion";
 
 export type ThemePref = "system" | "light" | "dark";
 
@@ -34,7 +35,9 @@ function applyTheme(pref: ThemePref): void {
   document.getElementById("kb-theme-color")?.setAttribute("content", CHROME[theme]);
 }
 
-export function setThemePref(pref: ThemePref): void {
+/** `from`: a point on screen the new theme spreads from as a growing circle (the first visit's picker); without it,
+ *  and under reduced motion, the switch crossfades. */
+export function setThemePref(pref: ThemePref, from?: { x: number; y: number }): void {
   try {
     if (pref === "system") window.localStorage.removeItem(KEY);
     else window.localStorage.setItem(KEY, pref);
@@ -43,9 +46,33 @@ export function setThemePref(pref: ThemePref): void {
   }
   snapshot = pref;
   // the user's own switch crossfades (timed in app/globals.css); without the API, and on a system change, it is instant
-  if (document.startViewTransition) document.startViewTransition(() => applyTheme(pref));
-  else applyTheme(pref);
+  if (!document.startViewTransition) applyTheme(pref);
+  else if (!from || prefersReducedMotion()) document.startViewTransition(() => applyTheme(pref));
+  else reveal(pref, from);
   subs.forEach((fn) => fn());
+}
+
+/* the newest reveal: a quick second switch skips the first transition, whose end must not clear the flag */
+let revealSeq = 0;
+
+function reveal(pref: ThemePref, { x, y }: { x: number; y: number }): void {
+  const root = document.documentElement;
+  const seq = ++revealSeq;
+  const r = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+  root.dataset.reveal = "";
+  const vt = document.startViewTransition(() => applyTheme(pref));
+  vt.ready
+    .then(() =>
+      root.animate(
+        { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
+        { duration: 560, easing: "cubic-bezier(0.32, 0.72, 0, 1)", pseudoElement: "::view-transition-new(root)" },
+      ),
+    )
+    .catch(() => {});
+  const clear = () => {
+    if (seq === revealSeq) delete root.dataset.reveal;
+  };
+  vt.finished.then(clear, clear);
 }
 
 function onStorage(e: StorageEvent): void {

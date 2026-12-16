@@ -77,8 +77,10 @@
   --animate-drop: drop 0.18s var(--ease-spring);
   --animate-fade: fade 0.18s var(--ease-out-soft);
   --animate-pop: pop 0.22s var(--ease-spring);
-  /* a sheet that replaces another: the surface stays, its content fades in */
-  --animate-swap: fade 0.15s var(--ease-out-soft);
+  /* a sheet that replaces another: the surface stays, its content slides in the way the user went (a trip opened
+     from a stop from the right, back to the stop from the left) */
+  --animate-swap: swap-in 0.3s var(--ease-spring);
+  --animate-swap-back: swap-back 0.3s var(--ease-spring);
   /* a phone's modal sheet comes up from its full height like the map's sheets, its scrim on the same timing */
   --animate-sheet-in: sheet-in 0.35s var(--ease-spring);
   --animate-scrim: fade 0.35s var(--ease-spring);
@@ -105,6 +107,12 @@
   }
   @keyframes sheet-in {
     from { transform: translateY(100%); }
+  }
+  @keyframes swap-in {
+    from { opacity: 0; transform: translateX(28px); }
+  }
+  @keyframes swap-back {
+    from { opacity: 0; transform: translateX(-28px); }
   }
 }
 
@@ -156,7 +164,7 @@ body {
    `scale` property so it composes with Tailwind's `translate` utilities.
    The press lands faster than the release. */
 @utility tap {
-  transition-property: scale, background-color, color, opacity;
+  transition-property: scale, background-color, color, opacity, border-radius;
   transition-duration: 160ms;
   transition-timing-function: var(--ease-spring);
   &:active { scale: 0.97; transition-duration: 100ms; }
@@ -168,6 +176,23 @@ body {
   transition-duration: 160ms;
   transition-timing-function: var(--ease-out-soft);
   &:active { transition-duration: 0ms; }
+}
+
+/* a phone's controls floating on the map: translucent, the map blurred under them. The blur is redone over the
+   element's area on every frame the map or a vehicle under it moves, so it stays on small controls. Opaque where
+   backdrop-filter is missing or the user asks for less transparency or more contrast */
+@utility glass {
+  background-color: color-mix(in srgb, var(--color-surface-2) 72%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(1.6);
+  backdrop-filter: blur(12px) saturate(1.6);
+  @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    background-color: var(--color-surface-2);
+  }
+  @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    background-color: var(--color-surface-2);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 /* Prevent unwanted iOS callout menus on map gestures and interactive controls without blocking long-press copy on text/links */
@@ -192,6 +217,16 @@ button,
   background: var(--color-surface);
   border: 1px solid var(--color-hairline);
   box-shadow: var(--shadow-float);
+}
+
+/* grouped list (zbiorkom's): each row a surface-2 card 2 px from the next, the group's outer corners 16 px,
+   the inner 4 px; a row's own button takes rounded-[inherit] so its press tint keeps the card's shape.
+   In the components layer, so a row's own bg-* or rounded-* utility still wins. */
+@layer components {
+  .grouped { display: flex; flex-direction: column; gap: 2px; }
+  .grouped > * { background: var(--color-surface-2); border-radius: 4px; }
+  .grouped > :first-child { border-top-left-radius: 16px; border-top-right-radius: 16px; }
+  .grouped > :last-child { border-bottom-left-radius: 16px; border-bottom-right-radius: 16px; }
 }
 
 /* GPU-composited skeleton shimmer (transform-only pseudo-element, zero background-position repaints) */
@@ -405,7 +440,16 @@ button,
 .leaflet-overlay-pane .route-casing { stroke: var(--map-bg); }
 .leaflet-overlay-pane .route-walk { stroke: var(--map-text); }
 .leaflet-overlay-pane .route-stop { fill: var(--map-bg); }
-.leaflet-overlay-pane .route-stop.route-stop-selected { fill: #facc15; }
+/* an opened trip's selected stop, as the list's current one: a bead in the line colour inside a ring of the casing's
+   colour, popping in when drawn */
+.leaflet-overlay-pane .route-stop.route-stop-selected {
+  fill: var(--route-c, var(--map-text));
+  stroke: var(--map-bg);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: route-stop-pop 0.35s var(--ease-spring);
+}
+@keyframes route-stop-pop { from { transform: scale(0.3); } }
 /* a rail route, the railway map symbol: the line colour broken by dashes of the casing colour along its centre; its
    stations the symbol's ground-filled ring in the map's text colour */
 .leaflet-overlay-pane .route-rail-ties { stroke: var(--map-bg); }
@@ -416,6 +460,11 @@ button,
 @supports (color: color-mix(in srgb, red, blue)) {
   .leaflet-container[data-basemap="dark"] .leaflet-overlay-pane :is(.route-line, .route-stop) {
     stroke: color-mix(in srgb, var(--route-c, var(--map-text)) 70%, white);
+  }
+  /* the selected stop keeps its ring in the casing's colour, the lift goes to its bead */
+  .leaflet-container[data-basemap="dark"] .leaflet-overlay-pane .route-stop.route-stop-selected {
+    stroke: var(--map-bg);
+    fill: color-mix(in srgb, var(--route-c, var(--map-text)) 70%, white);
   }
 }
 /* the other routes of a search under the chosen one: each leg a paler version of its own line colour (--alt-c, set
@@ -532,6 +581,9 @@ button,
 .leaflet-container .leaflet-bottom { bottom: env(safe-area-inset-bottom, 0px); }
 @media (max-width: 767px) {
   .leaflet-control-zoom { display: none; }
+  /* a phone's bottom nav (58 px, 12 px over the safe area), the search pill over it (52 px, from 80 px) and over that
+     LocateButton and the place pills (56 px, from 146 px) hold both bottom corners: the credit sits over the LocateButton */
+  .leaflet-container .leaflet-bottom { bottom: calc(env(safe-area-inset-bottom, 0px) + 208px); }
   /* slightly bigger vehicle pills — small screens are held further from the
      eye and tapped, not hovered (the pill overflows its icon box harmlessly) */
   .veh-pill { height: 25px; font-size: 13px; padding: 0 9px 0 6px; }
@@ -774,6 +826,12 @@ button,
   animation-duration: 200ms;
   animation-timing-function: var(--ease-out-soft);
 }
+/* a switch from a point (setThemePref's `from`): the old page holds still, the new one grows over it as a circle */
+:root[data-reveal]::view-transition-old(root),
+:root[data-reveal]::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
 
 /* reduced motion: no movement; opacity and colour changes stay */
 @media (prefers-reduced-motion: reduce) {
@@ -784,9 +842,9 @@ button,
   .xmas-bulb { animation: none; }
   .skeleton::after { animation: none; display: none; }
   /* entrances fade on their own timing; a list's rows together (:nth-child(n): the delays' specificity, later) */
-  .animate-rise, .animate-drop, .animate-pop, .animate-sheet-in { animation-name: fade; }
+  .animate-rise, .animate-drop, .animate-pop, .animate-sheet-in, .animate-swap, .animate-swap-back { animation-name: fade; }
   .stagger > *:nth-child(n) { animation-name: fade; animation-delay: 0ms; }
-  .journey-strip, .leaflet-tooltip.route-stop-label > span { animation: none; }
+  .journey-strip, .leaflet-tooltip.route-stop-label > span, .leaflet-overlay-pane .route-stop-selected { animation: none; }
   /* no press scale; transform-only transitions (tab thumbs, switch knobs, carets, rail fills) jump */
   .tap:active { scale: none; }
   .transition-transform, .transition-\[top\] { transition: none; }

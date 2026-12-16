@@ -2,11 +2,13 @@
   import { CHIP_OFF, CHIP_ON } from "@/components/ui";
   import type { ConnectionLeg } from "@/lib/client/types";
 
-  const TAB = "tap inline-flex h-10 shrink-0 items-center gap-2 rounded-full text-[13px] font-medium";
-  const tabTone = (on: boolean) => (on ? CHIP_ON : CHIP_OFF);
+  const TAB = "tap inline-flex h-10 shrink-0 items-center gap-2 text-[13px] font-medium";
+  /* at 40 px the chip's 16 px corners leave flat sides: the tab's off state is a full pill */
+  const TAB_OFF = CHIP_OFF.replace(/\brounded-\S+/, "rounded-[20px]");
+  const tabTone = (on: boolean) => (on ? CHIP_ON : TAB_OFF);
 
-  /** a timeline row; the columns (time, rail, text) line up with TripView's */
-  const ROW = "flex w-full items-stretch gap-3 rounded-xl text-left transition-colors enabled:hover:bg-tint/5 enabled:active:bg-tint/8";
+  /** a timeline row, a card of the .grouped list; the columns (time, rail, text) line up with TripView's */
+  const ROW = "flex w-full items-stretch gap-3 rounded-[inherit] text-left transition-colors enabled:hover:bg-tint/5 enabled:active:bg-tint/8";
   const TIME = "w-12 shrink-0 self-center pl-1 text-right tabular-nums";
 
   /** one half of the rail: a ride in its line colour, the dotted walk, the wait at one stop, or nothing */
@@ -118,9 +120,10 @@
 
 </script>
 
+<!-- 1 px past the card's edge, so two halves bridge the grouped list's 2 px gap -->
 {#snippet half(seg: Seg, bottom: boolean)}
   {#if seg}
-    {@const at = `absolute left-1/2 h-1/2 -translate-x-1/2 ${bottom ? "bottom-0" : "top-0"}`}
+    {@const at = `absolute left-1/2 h-[calc(50%+1px)] -translate-x-1/2 ${bottom ? "-bottom-px" : "-top-px"}`}
     {#if seg === "walk"}
       <span class="w-1.5 {at}" style={WALK_DOTS}></span>
     {:else if seg === "wait"}
@@ -242,7 +245,7 @@
   {/snippet}
 
   <div class="kb-scroll h-full overflow-y-auto">
-    <ol class="px-4 pt-1" style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)">
+    <ol class="grouped px-4 pt-1" style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)">
       {#each legs as leg, lIdx (lIdx)}
         {@const ride = { color: journey.legs[lIdx].lineColor }}
         {@const node = { color: ride.color, big: true }}

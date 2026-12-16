@@ -367,10 +367,10 @@
     const ranked: { rank: number; label: L.Tooltip }[] = [];
     stops.forEach(({ t, s, selected }, i) => {
       const center = stopAt[i];
-      // High-contrast selected stop ring: route-colored stroke around a bright amber core (readable on light & dark basemaps)
+      // the selected stop: a bead in the line colour inside a ring of the casing's colour (.route-stop-selected)
       const baseStop = routeStop(color);
       const style: L.CircleMarkerOptions = selected
-        ? { ...baseStop, className: `${baseStop.className ?? ""} route-stop-selected`.trim(), radius: 8, weight: 3.5, fillColor: "#facc15" }
+        ? { ...baseStop, className: `${baseStop.className ?? ""} route-stop-selected`.trim(), radius: 8, weight: 3.5, color: "#0d1013", fillColor: color }
         : rail
           ? routeStation(i === 0 || i === stops.length - 1)
           : baseStop;

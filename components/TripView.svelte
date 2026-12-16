@@ -5,17 +5,19 @@
   import { useNow } from "@/components/hooks.svelte";
   import Icon from "@/components/Icon.svelte";
   import {
+    ArrowLeftIcon,
     ArrowRightIcon,
     ArrowsClockwiseIcon,
     ArrowsHorizontalIcon,
     CardsIcon,
-    CaretLeftIcon,
-    ClockIcon,
     CrosshairIcon,
     DotsThreeVerticalIcon,
     DropIcon,
+    GpsFixIcon,
+    GpsSlashIcon,
     LeafIcon,
     LightningIcon,
+    ShareNetworkIcon,
     SnowflakeIcon,
     TicketIcon,
     WarningCircleIcon,
@@ -24,19 +26,15 @@
     type IconDef,
   } from "@/components/icon-paths";
   import ErrorState from "@/components/ui/ErrorState.svelte";
-  import IconButton from "@/components/ui/IconButton.svelte";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import ModeIcon from "@/components/ui/ModeIcon.svelte";
   import RequestStopTag from "@/components/ui/RequestStopTag.svelte";
-  import ShareLink from "@/components/ui/ShareLink.svelte";
+  import { share } from "@/components/ui/ShareLink.svelte";
   import {
     clockActiveStop,
-    computeEta,
     countdown,
     delayClass,
     delayRule,
-    delayStatus,
-    delayTxt,
     detectLoopStops,
     displayStopName,
     formatPlatform,
@@ -66,7 +64,6 @@
   import { CITY, cityOfId, getPageCity } from "@/lib/client/city";
   import { RAIL_NET } from "@/lib/client/railOverlay";
   import { isFleetCity } from "@/lib/client/fleet";
-  import { trainLabel } from "@/lib/client/rail";
   import { findActiveStop, haversineMeters, type ActiveStopResult } from "@/lib/client/geo";
   import type {
     LatLng,
@@ -78,6 +75,7 @@
   } from "@/lib/client/types";
   import { stopToAnnounce, type Announced } from "@/lib/shared/announce";
   import { agencyStyle, lineAgency } from "@/lib/shared/cities";
+  import { delayMinutes } from "@/lib/shared/departures";
   import { progressFromVehicle, stopAlongFor } from "@/lib/shared/trip-progress";
 
   let {
@@ -86,6 +84,7 @@
     vehMeta,
     liveVeh,
     onBack,
+    backLabel = null,
     onClose,
     onFocusStop,
     onLocate,
@@ -104,8 +103,10 @@
     /** fresh live poll for this trip's vehicle (matched by exec id): advances the
      *  highlighted stop, the "pojazd na" line and the header delay in real time */
     liveVeh: Vehicle | null;
-    /** present when the trip was opened from a stop panel: returns to it */
+    /** present when the trip was opened from a stop panel or a line: returns to it */
     onBack: (() => void) | null;
+    /** the back button's name when it does not return to a stop */
+    backLabel?: string | null;
     onClose: () => void;
     onFocusStop: (s: Stop) => void;
     /** fly the map to the vehicle (`id` = its fleet track, whose drawn position wins over the raw fix) */
@@ -135,9 +136,9 @@
 
   /** Fraction [0..1] of a half-row rail the vehicle has covered; `x` = stop units travelled into that half */
   const railScale = (x: number) => Math.max(0, Math.min(1, x * 2));
-  /** the travelled rail: opaque (it covers the line-coloured rail underneath) */
-  const RAIL_DONE = "color-mix(in srgb, var(--color-tint) 16%, var(--color-surface))";
   const SAFE_PAD = "calc(env(safe-area-inset-bottom, 0px) + 1.25rem)";
+  /* a fix this old is named under the status line (the age /brygady calls stale) */
+  const STALE_FIX_S = 90;
 
   const clock = useNow();
   const now = $derived(clock.current);
@@ -209,6 +210,8 @@
   const rail = $derived(isGzmTrip && CITY[zbCity].rail === true);
   const lineColor = $derived(operatorColor(tripOp, trip.line === "…" ? null : trip.line, isGzmTrip ? zbCity : undefined, tripAgency));
   const mode = $derived(rail ? "train" : transitMode(tripOp, currentVeh?.vehicle_type));
+  /* the travelled rail and a passed stop's ring: the line colour at 45 % over the card */
+  const railDim = $derived(`color-mix(in srgb, ${lineColor} 45%, transparent)`);
   /* reading the store keeps its poll running while a trip is open (lib/client/announcements.ts) */
   const ann = announcementsOf(getPageCity());
   const ownAlerts = $derived(trip.alerts ?? []);
@@ -216,6 +219,9 @@
   const alertCount = $derived(ownAlerts.length + tripAnnouncements(ann.items, alertsCtx).length);
   const hasFeed = $derived(
     (zbCity === getPageCity() && hasOwnNews(zbCity)) || (zbCity === RAIL_NET && ann.rail),
+  );
+  const opName = $derived(
+    isGzmTrip ? (agency?.name ?? CITY[zbCity].name) : isMzkTrip ? "MZK Bielsko-Biała" : "Komunikacja Beskidzka",
   );
   /* the shared notes and ETA say "Pojazd"; a train's say "Pociąg" */
   const vehWord = (s: string): string => (rail ? s.replace(/^Pojazd\b/, "Pociąg").replace(/\bpojazd na:/, "pociąg na:") : s);
@@ -236,7 +242,7 @@
   /* a metro train placed by the timetable (`scheduled`): its position is no fix, so no "Na żywo" */
   const liveMark = $derived(tripMark(trip.canceled, currentVeh, isLiveWithLoc, predicted));
 
-  /* time since the app got the shown position (in the ⋮ menu), ticking each second while the menu is open. A new
+  /* time since the app got the shown position (named in the header once `stale`), ticking every 5 s while the tab is visible. A new
      `fix_at` (MZK: every ping, even a bus standing still; KB: only a changed position, upstream has no ping time)
      restarts it at 0; the first fix of an opened trip (the sheet is keyed by trip.gen) counts from `fix_at` itself,
      when it was taken. A timetable-placed metro train (`scheduled`) has no fix */
@@ -248,18 +254,19 @@
       if (fixSeen?.fix !== f) fixSeen = { fix: f, at: fixSeen ? serverNowSec() : f };
     });
   });
-  let nowEpoch = $state(0);
-  $effect(() => {
-    if (!isLiveWithLoc || !menuAt) return;
-    const tick = () => (nowEpoch = serverNowSec());
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  });
+  const ageClock = useNow(5000);
   const fixAge = $derived.by(() => {
+    void ageClock.current;
     if (!isLiveWithLoc || currentVeh?.scheduled || !fixSeen) return null;
-    return Math.max(0, Math.round(nowEpoch - fixSeen.at));
+    return Math.max(0, Math.round(serverNowSec() - fixSeen.at));
   });
+  const stale = $derived(fixAge != null && fixAge >= STALE_FIX_S);
+  /* the vehicle as the ⋮ menu's card row names it: model, then the side number (a train's is printed bare) */
+  const vehLabel = $derived(
+    [currentVeh?.model, currentVeh?.side_number && `${rail ? "" : "#"}${currentVeh.side_number}`]
+      .filter(Boolean)
+      .join(" · "),
+  );
 
   /* prefer the live poll's current stop over the snapshot; geo_seq (GPS, sent only while upstream's index is
      stale) beats current_stop_sequence: a stale hint puts a bus on the OUTBOUND leg of a loop */
@@ -370,18 +377,64 @@
     tripHeaderDelay(currentVeh, rawTimes[vti ?? -1]?.estimate?.time_diff, notStarted, trip.canceled),
   );
   const direction = $derived(trip.direction || vehMeta?.headsign);
+  const first = $derived(rawTimes[0]);
   const loopStops = $derived(detectLoopStops(rawTimes));
-  const eta = $derived(
-    loading || failed || trip.canceled
-      ? ""
-      : vehWord(notStarted ? notStartedEta(trip, now) : computeEta(trip, now, vti, isAtStop, headerDelay, rule)),
-  );
 
-  /* the same visit of the opened stop as the header ETA's */
+  /* the visit the header speaks of and the list centres: the opened stop's, else the next one */
   const scrollTargetIdx = $derived.by(() => {
     if (vti == null) return -1;
     const tappedIdx = trip.stop ? stopVisitIndex(rawTimes, trip.stop, vti, trip.isLive) : -1;
     return tappedIdx >= 0 ? tappedIdx : vti;
+  });
+
+
+  function delayPhrase(td: number): string {
+    if (Math.abs(td) <= 60) return "Na czas";
+    const m = delayMinutes(td);
+    return m > 0 ? `${m}\u00a0min spóźnienia` : `${-m}\u00a0min przed czasem`;
+  }
+
+  /* the header's one status line: segments joined by " · ", each a run of [text, class] pieces */
+  type Piece = readonly [text: string, cls: string];
+  const target = $derived.by((): Piece[][] => {
+    if (loading || failed || trip.canceled || notStarted) return [];
+    if (!trip.stop && !trip.isLive && !predicted) {
+      return first ? [[[`kurs ${first.departure_time} z ${displayStopName(first.stop_name)}`, ""]]] : [];
+    }
+    const idx = scrollTargetIdx;
+    const t = rawTimes[idx];
+    if (!t) return [];
+    const r = rowOf(t, idx);
+    const name: Piece = [displayStopName(r.coord?.onRequest ? withoutRequestTail(t.stop_name) : t.stop_name), "text-text"];
+    const soon = r.soon === "teraz" ? " teraz" : r.soon.endsWith(" min") ? ` za\u00a0${r.soon.replace(" ", "\u00a0")}` : "";
+    const seg: Piece[] =
+      isLiveWithLoc && idx === vti && isAtStop
+        ? [[rail ? "Na stacji " : "Na przystanku ", ""], name]
+        : (isLiveWithLoc || predicted) && r.passed
+          ? [name, [` ${rail ? "minięta" : "minięty"} ${r.clock}`, ""]]
+          : soon
+            ? [name, [soon, "font-semibold text-text"]]
+            : [name, [` o ${r.clock}`, ""]];
+    return r.status ? [seg, [[r.status, "text-late"]]] : [seg];
+  });
+  const statusSegs = $derived.by((): Piece[][] => {
+    if (liveMark === "canceled") return [[["Kurs odwołany", "font-medium text-late"]]];
+    if (liveMark === "waiting") {
+      const plan = notStartedEta(trip, now).split(" · ").slice(1);
+      return [[["Czeka na odjazd", "font-medium text-late"]], ...plan.map((s): Piece[] => [[s, ""]])];
+    }
+    const delay: Piece | null =
+      (isLiveWithLoc || predicted) && headerDelay != null
+        ? [delayPhrase(headerDelay), `font-medium ${delayClass(headerDelay)}`]
+        : null;
+    const lead: Piece[][] =
+      liveMark === "live"
+        ? [delay ? [["Na żywo, ", "sr-only"], delay] : [["Na żywo", "font-medium text-text"]]]
+        : [
+            [[liveMark === "predicted" ? "Prognoza" : liveMark === "timetable" ? "Z rozkładu" : "Rozkładowy", "font-medium text-text"]],
+            ...(delay ? [[delay]] : []),
+          ];
+    return [...lead, ...target];
   });
 
   /* centre the active row on open and while the user hasn't manually scrolled away: only scrolling input counts,
@@ -468,6 +521,11 @@
     currentVeh && Number.isFinite(currentVeh.lat) && Number.isFinite(currentVeh.lon) ? currentVeh : trip.vehicle,
   );
   const hasDetails = $derived(!loading && !failed);
+  /* the bar's one tonal button: back to the stop the course was opened from (left), else close (right) */
+  const exitLabel = $derived(onBack ? (backLabel ?? (rail ? "Wróć do stacji" : "Wróć do przystanku")) : "Zamknij trasę");
+  const followLabel = $derived(
+    following ? `Przestań śledzić ${rail ? "pociąg" : "pojazd"}` : `Śledź ${rail ? "pociąg" : "pojazd"} na mapie`,
+  );
 
   /** One stop row's figures (the tsx computed them inline in the list). */
   function rowOf(t: TripTime, idx: number) {
@@ -480,7 +538,7 @@
       !(isLiveWithLoc || predicted) || notStarted || planned == null
         ? null
         : passed
-          ? (trip.arrived?.[idx] ?? null)
+          ? (trip.arrived?.[idx] ?? (forecast != null ? planned + forecast : null))
           : forecast != null
             ? planned + forecast
             : null;
@@ -495,13 +553,14 @@
       planned,
       actual,
       rowDiff,
-      bigDiff: rowDiff != null && Math.abs(rowDiff) > 60,
+      left,
       clock: actual != null && planned != null && !canceled ? stopClock(planned, rowDiff) : t.departure_time,
       soon: !canceled && left < 3600 ? countdown(actual, now) : "",
       coord,
       plat: formatPlatform(t.platform, isBusStation(t.stop_name, coord), coord?.rail),
       canceled,
-      status: canceled ? (rail && !trip.canceled ? "bez postoju" : "odwołany") : passed && rowDiff != null ? delayStatus(rowDiff) : "",
+      /* a passed stop's deviation is the struck plan beside the recorded time, so only a cancellation needs words */
+      status: canceled ? (rail && !trip.canceled ? "bez postoju" : "odwołany") : "",
       selected,
       first: idx === 0,
       last,
@@ -517,16 +576,39 @@
   </span>
 {/snippet}
 
+<!-- The live bus on the rail: `top` places it `off` stop units below its row's middle (a unit is one card's height, from
+     a low passed row too: its middle is that far from the next card's). -->
+{#snippet bus(off: number, low: boolean)}
+  <span
+    class="absolute left-[17px] z-10 grid h-[26px] w-[26px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full text-[15px] text-white transition-[top] duration-300 ease-out-soft"
+    style:top="calc(50% + {off} * {low ? '3.5rem' : '100%'})"
+    style:box-shadow="0 0 0 2.5px var(--row-bg), 0 2px 6px rgb(0 0 0 / 0.4)"
+    style:background={lineColor}
+  >
+    <ModeIcon {mode} />
+  </span>
+{/snippet}
+
+<!-- back (left of the badge) or close (right of the controls): the bar's one tonal circle -->
+{#snippet exit()}
+  <button
+    type="button"
+    onclick={onBack ?? onClose}
+    aria-label={exitLabel}
+    title={exitLabel}
+    class="tap grid size-10 shrink-0 place-items-center rounded-full bg-surface-2 text-[19px] text-text transition-colors duration-150 ease-out-soft hover:bg-surface-3"
+  >
+    <Icon icon={onBack ? ArrowLeftIcon : XIcon} />
+  </button>
+{/snippet}
+
 <!-- opens at half (2/4) screen so route & map vehicle are both visible; swipe up to 3/4 or down to peek -->
 <BottomSheet {desktop} {onClose} ariaLabel={`Trasa linii ${trip.line}`} {initialSnap}>
   {#snippet header()}
-    <header class="px-4 pb-3 pt-2 md:pt-4">
-      <div class="flex items-center gap-2">
-        {#if onBack}
-          <IconButton label={rail ? "Wróć do stacji" : "Wróć do przystanku"} onClick={onBack}>
-            <Icon icon={CaretLeftIcon} />
-          </IconButton>
-        {/if}
+    <header class="pb-3 md:pt-2">
+      <!-- one bar: badge, direction and the live controls; sharing sits in the menu -->
+      <div class="flex min-h-16 items-center gap-2.5 py-1.5 pl-3 pr-2">
+        {#if onBack}{@render exit()}{/if}
         <LineBadge
           line={trip.line}
           operator={isGzmTrip ? "GZM" : isMzkTrip ? "MZK" : "KB"}
@@ -534,60 +616,29 @@
           agency={tripAgency}
           big
         />
-        <div class="min-w-0 flex-1 pl-0.5">
-          <h2 class="line-clamp-2 text-[16px] font-semibold leading-tight tracking-tight text-balance wrap-break-word text-text">
-            {loading ? "Wczytywanie…" : direction ? displayStopName(direction) : `Linia ${trip.line}`}
-          </h2>
-          <div class="mt-1 flex items-center gap-x-2 text-[12px] text-text-mute">
-            {#if liveMark === "canceled"}
-              <!-- the "Kurs odwołany" banner below says it all: no live, forecast or delay mark -->
-            {:else if liveMark === "waiting"}
-              <span class="inline-flex shrink-0 items-center gap-1.5 font-medium text-late">
-                <span class="h-1.5 w-1.5 rounded-full bg-late" aria-hidden="true"></span>
-                Czeka na odjazd
-              </span>
-            {:else if liveMark === "timetable"}
-              <span class="shrink-0 text-text-faint">Z rozkładu</span>
-            {:else if liveMark === "live"}
-              <span class="inline-flex shrink-0 items-center gap-1.5 font-medium text-good">
-                <span class="h-1.5 w-1.5 rounded-full bg-good" aria-hidden="true"></span>
-                Na żywo
-              </span>
-            {:else if liveMark === "predicted"}
-              <span class="shrink-0 font-medium text-good">Prognoza</span>
-            {:else}
-              <span class="shrink-0 text-text-faint">Rozkładowy</span>
-            {/if}
-            {#if (isLiveWithLoc || predicted) && headerDelay != null}
-              <span class="shrink-0 font-semibold tabular-nums {delayClass(headerDelay)}">{delayTxt(headerDelay)}</span>
-            {/if}
-            {#if trip.tripName}<span class="truncate tabular-nums {rail ? 'font-medium text-text' : ''}"
-                >{rail ? trainLabel(trip.tripName) : trip.tripName}</span
-              >{/if}
-            {#if trip.status === "routing"}
-              <span
-                class="inline-block h-3 w-3 animate-spin rounded-full border-[1.5px] border-text-faint border-t-text align-[-1px]"
-                aria-hidden="true"
-              ></span>
-            {/if}
-          </div>
-        </div>
-        <div class="flex shrink-0">
+        <h2
+          class="line-clamp-2 min-w-0 flex-1 text-[17px] font-[650] leading-[1.2] tracking-[-0.02em] text-balance wrap-break-word text-text"
+        >
+          {loading ? "Wczytywanie…" : direction ? displayStopName(direction) : `Linia ${trip.line}`}
+        </h2>
+        <div class="flex shrink-0 items-center">
           {#if isLiveWithLoc && locateFix}
             {@const fix = locateFix}
-            <IconButton
-              label={following
-                ? `Przestań śledzić ${rail ? "pociąg" : "pojazd"}`
-                : `Śledź ${rail ? "pociąg" : "pojazd"} na mapie`}
-              pressed={following}
-              grouped
-              onClick={() => {
+            <button
+              type="button"
+              onclick={() => {
                 if (!following) onLocate({ id: currentVeh?.id ?? trip.execId, lat: fix.lat, lon: fix.lon });
                 onToggleFollow();
               }}
+              aria-label={followLabel}
+              title={followLabel}
+              aria-pressed={following}
+              class="tap grid size-10 shrink-0 place-items-center rounded-full text-[19px] transition-colors duration-150 ease-out-soft {following
+                ? 'bg-primary-dim text-primary'
+                : 'text-text hover:bg-tint/8'}"
             >
               <Icon icon={CrosshairIcon} weight={following ? "fill" : "bold"} />
-            </IconButton>
+            </button>
           {/if}
           {#if hasDetails}
             <button
@@ -597,22 +648,18 @@
               aria-haspopup="true"
               aria-expanded={menuAt != null}
               onclick={toggleMenu}
-              class="tap relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-[18px] after:absolute after:inset-x-0 after:-inset-y-0.5 max-md:h-10 max-md:w-10 pointer-fine:md:h-9 pointer-fine:md:w-9 {menuAt
-                ? 'bg-tint/10 text-text'
-                : 'text-text-mute hover:bg-tint/8 hover:text-text'}"
+              class="tap relative grid size-10 shrink-0 place-items-center rounded-full text-[19px] text-text transition-colors duration-150 ease-out-soft {menuAt
+                ? 'bg-tint/10'
+                : 'hover:bg-tint/8'}"
             >
               <Icon icon={DotsThreeVerticalIcon} weight="bold" />
               {#if ownAlerts.length}
-                <span
-                  class="absolute right-2 top-2 h-2 w-2 rounded-full bg-late ring-2 ring-surface max-md:right-1.5 max-md:top-1.5 pointer-fine:md:right-1.5 pointer-fine:md:top-1.5"
-                  aria-hidden="true"
+                <span class="absolute right-1.5 top-1.5 size-2 rounded-full bg-late ring-2 ring-surface" aria-hidden="true"
                 ></span>
               {/if}
             </button>
           {/if}
-          <IconButton label="Zamknij trasę" onClick={onClose} grouped>
-            <Icon icon={XIcon} />
-          </IconButton>
+          {#if !onBack}<span class="ml-1 flex">{@render exit()}</span>{/if}
         </div>
       </div>
       {#if hasDetails && menuAt}
@@ -630,17 +677,40 @@
           style:right="{menuAt.right}px"
           style:max-height="calc({menuAt.maxH}px - env(safe-area-inset-bottom, 0px))"
         >
-          <div class="flex items-center gap-2 pl-3">
+          <div class="flex items-center gap-2 px-3 py-2">
             <span
               class="h-2 w-2 rounded-full {isGzmTrip ? 'bg-gzm' : isMzkTrip ? 'bg-mzk' : 'bg-kb'}"
               style:background={agency?.color ?? (rail ? CITY[zbCity].color : undefined)}
               aria-hidden="true"
             ></span>
-            <span class="flex-1 text-[12px] font-medium text-text-faint">
-              {isGzmTrip ? (agency?.name ?? CITY[zbCity].name) : isMzkTrip ? "MZK Bielsko-Biała" : "Komunikacja Beskidzka"}
-            </span>
-            <ShareLink title={`Linia ${trip.line}${direction ? ` → ${displayStopName(direction)}` : ""}`} />
+            <span class="min-w-0 flex-1 text-[12px] font-medium text-text-faint"
+              >{opName}{trip.tripName ? ` · ${trip.tripName}` : ""}</span
+            >
           </div>
+          <button
+            type="button"
+            onclick={async () => {
+              menuAt = null;
+              const title = `Linia ${trip.line}${direction ? ` → ${displayStopName(direction)}` : ""}`;
+              if (await share(title, window.location.href)) onShowToast("Skopiowano link");
+            }}
+            class="tap-row flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text hover:bg-tint/5 active:bg-tint/8"
+          >
+            <Icon icon={ShareNetworkIcon} class="text-[17px] text-text-mute" />
+            <span class="min-w-0 flex-1">Udostępnij kurs</span>
+          </button>
+          <!-- how old the shown position is: the header names it only once stale -->
+          {#if fixAge != null}
+            <p class="flex items-center gap-3 px-3 py-2.5 text-text">
+              <Icon icon={stale ? GpsSlashIcon : GpsFixIcon} class="shrink-0 text-[17px] {stale ? 'text-late' : 'text-text-mute'}" />
+              <span class="min-w-0 flex-1">
+                <span class="block">Ostatni sygnał GPS</span>
+                <span class="block text-[12px] tabular-nums {stale ? 'text-late' : 'text-text-mute'}"
+                  >{fixAge < 60 ? `${fixAge} s` : `${Math.floor(fixAge / 60)} min`} temu</span
+                >
+              </span>
+            </p>
+          {/if}
           {#if cardSide}
             {@const side = cardSide}
             <a
@@ -666,6 +736,12 @@
                 class="text-[14px] text-text-faint transition-transform duration-200 group-hover:translate-x-0.5"
               />
             </a>
+          {:else if vehLabel}
+            <!-- a vehicle without a fleet card (KB) is still named here, as the header's chip did -->
+            <p class="flex items-center gap-3 px-3 py-2.5 text-text">
+              <span class="shrink-0 text-[17px] text-text-mute"><ModeIcon {mode} weight="bold" /></span>
+              <span class="min-w-0 flex-1 truncate tabular-nums">{vehLabel}</span>
+            </p>
           {/if}
           {#if ownAlerts.length || hasFeed}
             <button
@@ -682,14 +758,6 @@
                 <span class="text-[12.5px] tabular-nums text-text-mute">{alertCount}</span>
               {/if}
             </button>
-          {/if}
-          {#if fixAge != null}
-            <p class="flex items-center gap-3 px-3 py-2.5 text-text">
-              <Icon icon={ClockIcon} class="text-[17px] text-text-mute" />
-              <span class="min-w-0 flex-1 tabular-nums">
-                Pozycja sprzed {fixAge < 60 ? `${fixAge} s` : `${Math.floor(fixAge / 60)} min`}
-              </span>
-            </p>
           {/if}
           {#if loopStops.length > 0}
             <p
@@ -717,21 +785,25 @@
           {/if}
         </div>
       {/if}
+      <!-- one sentence: live or not, late or not, when the opened (else the next) stop comes -->
+      <p class="mt-0.5 px-4 text-[13.5px] leading-[1.4] tabular-nums text-pretty text-text-mute" aria-live="polite">
+        {#if liveMark === "live"}<span
+            class="mr-1.5 inline-block size-2 rounded-full align-[1px] {stale ? 'bg-text-faint' : 'bg-good'}"
+            aria-hidden="true"
+          ></span>{/if}{#each statusSegs as seg, i (i)}{#if i}{"\u00a0· "}{/if}{#each seg as [text, cls], j (j)}<span
+              class={cls}>{text}</span
+            >{/each}{/each}{#if trip.status === "routing"}<span
+            class="ml-1.5 inline-block size-3 animate-spin rounded-full border-[1.5px] border-text-faint border-t-text align-[-1px]"
+            aria-hidden="true"
+          ></span>{/if}
+      </p>
+      {#if liveMark === "live" && stale && fixAge != null}
+        <p class="mt-0.5 px-4 text-[12.5px] tabular-nums text-text-faint">
+          Ostatni sygnał GPS {Math.floor(fixAge / 60)} min temu
+        </p>
+      {/if}
       {#if trip.note}
-        <p class="mt-2.5 inline-block rounded-full bg-late/10 px-2.5 py-0.5 text-[11.5px] font-medium text-late">
-          {vehWord(trip.note)}
-        </p>
-      {/if}
-      {#if trip.canceled}
-        <p role="status" class="mt-2.5 flex items-center gap-2 rounded-xl bg-late/10 px-3 py-2 text-[12.5px] font-medium text-late">
-          <Icon icon={WarningCircleIcon} class="shrink-0 text-[14px]" />
-          Kurs odwołany
-        </p>
-      {/if}
-      {#if eta}
-        <p class="mt-1.5 text-[12px] tabular-nums text-text-mute" aria-live="polite">
-          {eta}
-        </p>
+        <p class="mt-1.5 px-4 text-[12.5px] font-medium text-late">{vehWord(trip.note)}</p>
       {/if}
     </header>
   {/snippet}
@@ -740,17 +812,18 @@
     {#if failed}
       <ErrorState {onRetry} message={trip.errorMsg} />
     {:else if loading}
-      <div aria-hidden="true" class="px-5 pt-2" style:padding-bottom={SAFE_PAD}>
+      <div aria-hidden="true" class="flex flex-col gap-1.5 px-3 pt-2" style:padding-bottom={SAFE_PAD}>
         {#each { length: 8 }, i (i)}
-          <div class="flex items-center gap-4 py-3">
-            <div class="skeleton h-3.5 w-10"></div>
-            <div class="skeleton h-3 w-3 rounded-full"></div>
-            <div class="skeleton h-3.5 flex-1"></div>
+          <div class="flex min-h-14 items-center rounded-2xl bg-surface-2 pl-2 pr-4">
+            <span class="flex w-12 shrink-0 justify-end"><span class="skeleton block h-3.5 w-9"></span></span>
+            <span class="w-[34px] shrink-0"><span class="skeleton ml-[10px] block size-3.5 rounded-full"></span></span>
+            <span class="skeleton ml-1 h-3.5 flex-1"></span>
+            <span class="skeleton ml-4 h-3.5 w-12"></span>
           </div>
         {/each}
       </div>
     {:else if rawTimes.length === 0}
-      <p class="px-5 pb-6 pt-2 text-[13px] text-text-mute">
+      <p class="px-5 pb-6 pt-3 text-[13px] text-text-mute">
         {isLiveWithLoc
           ? `Przewoźnik nie podaje teraz kursu tego ${rail ? "pociągu" : "pojazdu"}: skończył kursy na dziś, jedzie do zajezdni albo ma przerwę. Pozycja na mapie jest na żywo.`
           : rail
@@ -758,114 +831,120 @@
             : "Brak przystanków tego kursu."}
       </p>
     {:else}
-      <ol class="flex flex-col px-4 pt-1" style:padding-bottom={SAFE_PAD}>
-        {#each rawTimes as t, idx (`${t.index}-${idx}`)}
-          {@const r = rowOf(t, idx)}
-          <li>
-            <div class="flex items-center rounded-xl {r.selected ? 'bg-primary-dim' : ''}">
+      <div class="px-3 pt-2" style:padding-bottom={SAFE_PAD}>
+        <!-- the time left, the countdown right, the stop's delay under its name; the stops still ahead are cards 6 px
+             apart, the passed ones lie flat and low on the sheet (a card fades out as the bus leaves it), the stop the
+             course was opened from is tinted -->
+        <ol class="stagger flex flex-col gap-1.5">
+          {#each rawTimes as t, idx (`${t.index}-${idx}`)}
+            {@const r = rowOf(t, idx)}
+            {@const here = r.isCurrent && !r.canceled}
+            {@const mins = r.left === Infinity || r.canceled ? null : Math.max(0, Math.round(r.left / 60))}
+            <!-- --row-bg: the card's colour, which the hollow dot and the bus's ring take -->
+            <li
+              class="rounded-2xl bg-(--row-bg) transition-[background-color,box-shadow] duration-300 ease-out-soft {r.passed
+                ? '[--row-bg:var(--color-surface)]'
+                : r.selected
+                  ? '[--row-bg:color-mix(in_srgb,var(--color-primary)_14%,var(--color-surface-2))]'
+                  : '[--row-bg:var(--color-surface-2)]'}"
+              style:box-shadow={here ? `inset 0 0 0 2px ${lineColor}` : "inset 0 0 0 2px transparent"}
+            >
               <button
                 type="button"
                 disabled={!r.coord}
                 onclick={() => r.coord && onFocusStop(r.coord)}
-                class="flex min-w-0 flex-1 items-stretch gap-3 rounded-xl text-left transition-colors focus-visible:-outline-offset-2 {r.coord
+                class="tap-row flex w-full items-center rounded-[inherit] pl-2 pr-4 text-left {r.passed ? 'min-h-11' : 'min-h-14'} focus-visible:-outline-offset-2 {r.coord
                   ? 'hover:bg-tint/5 active:bg-tint/8'
                   : ''}"
               >
-                <!-- time: the plan struck through above the actual one when they differ -->
-                <span class="w-12 shrink-0 self-center pl-1 text-right tabular-nums">
-                  {#if r.bigDiff && !r.canceled}
-                    <s class="block text-[11px] leading-tight text-text-faint">{t.departure_time}</s>
-                  {/if}
-                  <span
-                    class="block text-[13px] font-semibold {r.canceled
-                      ? 'text-text-faint line-through'
-                      : r.passed
-                        ? 'text-text-faint'
-                        : r.rowDiff != null
-                          ? delayClass(r.rowDiff)
-                          : 'text-text'}"
-                  >
-                    {r.clock}
-                  </span>
-                </span>
+                <!-- the live time where known, else the plan -->
+                <span
+                  class="w-12 shrink-0 text-right tabular-nums transition-colors duration-300 ease-out-soft {r.passed ? 'text-[13.5px] leading-[18px]' : 'text-[15px] leading-5'} {r.canceled
+                    ? 'text-text-faint line-through'
+                    : r.passed
+                      ? 'text-text-faint'
+                      : here
+                        ? 'font-[650] text-text'
+                        : 'text-text'}">{r.clock}</span
+                >
 
-                <!-- rail: the travelled part muted, the rest in the line colour; the live bus rides on it. Rows have no
-                     gap, so the halves of two rows meet and the rail runs on unbroken -->
-                <span class="relative w-6 shrink-0 self-stretch" aria-hidden="true">
+                <!-- rail: the travelled part at 45 %, the rest in the line colour; the live bus rides on it -->
+                <span class="relative w-[34px] shrink-0 self-stretch" aria-hidden="true">
                   {#if !r.first}
-                    <span class="absolute left-1/2 top-0 h-1/2 w-1.5 -translate-x-1/2" style:background={lineColor}>
+                    <!-- the rail reaches 3 px into the 6 px gap, meeting the next card's -->
+                    <span class="absolute -top-[3px] left-[15px] h-[calc(50%+3px)] w-1" style:background={railDim}>
                       <span
-                        class="absolute inset-0 origin-top transition-transform duration-200 ease-out-soft"
-                        style:transform="scaleY({railScale(railPos - idx + 0.5)})"
-                        style:background={RAIL_DONE}
+                        class="absolute inset-0 origin-bottom transition-transform duration-200 ease-out-soft"
+                        style:transform="scaleY({1 - railScale(railPos - idx + 0.5)})"
+                        style:background={lineColor}
                       ></span>
                     </span>
                   {/if}
                   {#if !r.last}
-                    <span class="absolute bottom-0 left-1/2 h-1/2 w-1.5 -translate-x-1/2" style:background={lineColor}>
+                    <span class="absolute -bottom-[3px] left-[15px] h-[calc(50%+3px)] w-1" style:background={railDim}>
                       <span
-                        class="absolute inset-0 origin-top transition-transform duration-200 ease-out-soft"
-                        style:transform="scaleY({railScale(railPos - idx)})"
-                        style:background={RAIL_DONE}
+                        class="absolute inset-0 origin-bottom transition-transform duration-200 ease-out-soft"
+                        style:transform="scaleY({1 - railScale(railPos - idx)})"
+                        style:background={lineColor}
                       ></span>
                     </span>
                   {/if}
                   <span
-                    class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full {r.first || r.last
-                      ? 'h-2.5 w-2.5'
-                      : 'h-1.5 w-1.5'}"
-                    style:background="var(--color-surface)"
-                    style:box-shadow="0 0 0 {r.first || r.last ? 3 : 2}px {r.passed ? RAIL_DONE : lineColor}"
+                    class="absolute left-[10px] top-1/2 -mt-[7px] size-3.5 rounded-full border-[3px] transition-[background-color,border-color,box-shadow] duration-300 ease-out-soft"
+                    style:background={here || (r.selected && !r.passed) ? lineColor : "var(--row-bg)"}
+                    style:border-color={here ? "var(--row-bg)" : r.passed ? railDim : lineColor}
+                    style:box-shadow={here ? `0 0 0 2px ${lineColor}` : undefined}
                   ></span>
                   {#if isLiveWithLoc && Math.round(railPos) === idx}
-                    <span
-                      class="absolute left-1/2 z-10 flex h-6 w-6 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full text-[14px] text-white transition-[top] duration-300 ease-out-soft"
-                      style:top="{50 + (railPos - idx) * 100}%"
-                      style:background={lineColor}
-                      style:box-shadow="0 0 0 3px var(--color-surface)"
-                    >
-                      <ModeIcon {mode} />
-                    </span>
+                    {@render bus(railPos - idx, r.passed)}
                   {/if}
                 </span>
 
-                <!-- name -->
-                <span class="min-w-0 flex-1 self-center py-3">
-                  <span class="flex min-w-0 items-center gap-1.5">
+                <span class="ml-1 flex min-w-0 flex-1 items-center self-stretch">
+                  <span class="min-w-0 flex-1 {r.passed ? 'py-2' : 'py-2.5'}">
                     <span
-                      class="truncate text-[13.5px] {r.canceled
+                      class="line-clamp-2 min-w-0 wrap-break-word transition-colors duration-300 ease-out-soft {r.passed
+                        ? 'text-[13.5px] leading-[18px]'
+                        : 'text-[15px] leading-5'} {here
+                        ? 'font-[650]'
+                        : r.selected && !r.passed && !r.canceled
+                          ? 'font-semibold'
+                          : 'font-[450]'} {r.canceled
                         ? 'text-text-faint line-through'
-                        : r.isCurrent
-                        ? 'font-semibold text-text'
                         : r.passed
                           ? 'text-text-faint'
-                          : r.selected
-                            ? 'font-semibold text-text'
-                            : 'font-medium text-text'}"
+                          : 'text-text'}"
                     >
                       {displayStopName(r.coord?.onRequest ? withoutRequestTail(t.stop_name) : t.stop_name)}
                     </span>
-                    {#if r.coord?.onRequest}
-                      <RequestStopTag dim={r.passed} />
+                    <!-- request stop, then the stop's own delay (recorded once passed, forecast ahead), then the platform -->
+                    {#if r.coord?.onRequest || r.status || r.rowDiff != null || r.plat}
+                      {@const delay = r.status || r.rowDiff != null}
+                      <span
+                        class="mt-0.5 block truncate tabular-nums text-text-faint {r.passed ? 'text-[12px]' : 'text-[12.5px]'}"
+                        >{#if r.coord?.onRequest}<RequestStopTag label dim={r.passed} />{delay || r.plat ? " · " : ""}{/if}{#if r.status}<span
+                            class="text-late">{r.status}</span
+                          >{:else if r.rowDiff != null}<span class={delayClass(r.rowDiff)}>{delayPhrase(r.rowDiff)}</span
+                          >{/if}{delay && r.plat ? " · " : ""}{r.plat}</span
+                      >
                     {/if}
                   </span>
-                  {#if r.status || r.plat}
-                    <span class="mt-0.5 block truncate text-[12px] text-text-faint"
-                      >{#if r.status}<span class={r.canceled ? "text-late" : r.rowDiff != null ? delayClass(r.rowDiff) : ""}>{r.status}</span
-                        >{/if}{r.status && r.plat ? " · " : ""}{r.plat}</span
+
+                  {#if mins != null}
+                    <span
+                      class="ml-3 shrink-0 text-right tabular-nums {here
+                        ? 'text-[14px] font-[650] text-text'
+                        : 'text-[13px] text-text-mute'}"
                     >
+                      {mins === 0 ? "teraz" : mins < 60 ? `za ${mins} min` : `za ${Math.floor(mins / 60)} h ${mins % 60} min`}
+                    </span>
                   {/if}
                 </span>
-                {#if r.soon}
-                  <span class="shrink-0 self-center pr-2 text-[12.5px] font-semibold tabular-nums text-text">
-                    {r.soon}
-                  </span>
-                {/if}
               </button>
-            </div>
-          </li>
-        {/each}
-      </ol>
+            </li>
+          {/each}
+        </ol>
+      </div>
     {/if}
   </div>
 </BottomSheet>

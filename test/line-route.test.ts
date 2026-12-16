@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { buildDirection, offTrunkRuns, onLine, placeVehicles, splitDirections } from "../lib/client/lineRoute";
+import { buildDirection, offTrunkRuns, onLine, patternNote, placeVehicles, splitDirections } from "../lib/client/lineRoute";
 import type { LineVariant, Vehicle } from "../lib/client/types";
 
 /** stops "a".."z" on a north-south line, 0.01° apart */
@@ -66,6 +66,7 @@ describe("line directions", () => {
     ]);
     // b: the trunk's three courses plus the short-turn's; c is the short-turn's last stop (an arrival, left out)
     assert.deepEqual(d.rows[2].times, [482, 482, 512, 542]);
+    assert.deepEqual(d.rows[2].trips, ["t1", "s1", "t2", "t3"]);
     assert.deepEqual(d.rows[3].times, [484, 514, 544]);
     assert.deepEqual(d.rows[4].times, []);
   });
@@ -89,6 +90,34 @@ describe("line directions", () => {
     const md = buildDirection(mzk, [0]);
     const [b] = placeVehicles(mzk, md, [veh({ operator: "MZK", trip_id: "77", next_stop_name: "B", lat: 50.01 })]);
     assert.equal(b.at, 1);
+    const kb = [{ ...vs[0], trips: ["5_KB_WEEKDAY"] }];
+    const kd = buildDirection(kb, [0]);
+    assert.equal(kd.rows[0].trips[0], "5");
+    const [k] = placeVehicles(kb, kd, [veh({ operator: "KB", trip_id: "x", sched_trip_id: "5", next_stop_name: "B", lat: 50.01 })]);
+    assert.equal(k.at, 1);
+  });
+});
+
+describe("pattern letters", () => {
+  const trunk = variant("abcdef", ["t1"]);
+  it("says where a pattern starts and ends, its detours by their middle stop and the trunk stops it leaves out", () => {
+    assert.equal(patternNote(variant("abcxyxcdef", []), trunk), "przez: Y");
+    assert.equal(patternNote(variant("bcde", []), trunk), "od: B, do: E");
+    assert.equal(patternNote(variant("abef", []), trunk), "bez: C");
+    assert.equal(patternNote(variant("qabcdef", []), trunk), "od: Q");
+    assert.equal(patternNote(variant("abcdef", []), trunk), "");
+  });
+  it("gives each distinct note a letter and marks every course with its pattern's", () => {
+    const vs = [trunk, variant("abcxyxcdef", ["v1"], 490), variant("bcde", ["s1"], 500), variant("bcde", ["s2"], 520), variant("abef", ["k1"], 540)];
+    const d = buildDirection(vs, [0, 1, 2, 3, 4], (n) => n.toLowerCase());
+    assert.deepEqual(d.legend, [
+      { mark: "A", note: "przez: y" },
+      { mark: "B", note: "od: b, do: e" },
+      { mark: "C", note: "bez: c" },
+    ]);
+    const b = d.rows.find((r) => r.id === "b")!;
+    assert.deepEqual(b.trips, ["t1", "v1", "s1", "s2", "k1"]);
+    assert.deepEqual(b.marks, ["", "A", "B", "B", "C"]);
   });
 });
 

@@ -29,8 +29,8 @@
   const syncPause = () => onPause?.(hovered || focusedWithin);
 </script>
 
-<!-- on a phone it keeps clear of MapApp's floating buttons at the same height (right-3, 44 px wide): 12 + 44 + 12 + 12 = 80.
-     The exit is global: the owner's {#if} unmounts it, not a block inside -->
+<!-- on a phone it drops below TopBar's chip row (pill 52 + 8 + chips 32 + 8 = 100). The exit is global: the owner's
+     {#if} unmounts it, not a block inside -->
 <div
   out:fly|global={{ y: prefersReducedMotion() ? 0 : -6, duration: 150, easing: quintOut }}
   role="status"
@@ -53,7 +53,7 @@
       syncPause();
     }
   }}
-  class="surface fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+0.75rem+60px)] z-[1100] flex w-max max-w-[min(400px,calc(100vw-24px))] -translate-x-1/2 items-center gap-2 rounded-[20px] py-1.5 pl-4 pr-1.5 text-[13px] text-text animate-drop max-md:left-3 max-md:max-w-[min(400px,calc(100vw-80px))] max-md:translate-x-0"
+  class="surface fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+0.75rem+60px)] z-[1100] flex w-max max-w-[min(400px,calc(100vw-24px))] -translate-x-1/2 items-center gap-2 rounded-[20px] py-1.5 pl-4 pr-1.5 text-[13px] text-text animate-drop max-md:top-[calc(env(safe-area-inset-top,0px)+0.75rem+100px)]"
 >
   <span class="min-w-0 flex-1 leading-snug">{text}</span>
   {#if actionLabel && onAction}

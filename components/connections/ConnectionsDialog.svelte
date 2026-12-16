@@ -117,10 +117,12 @@
   import { onMount, untrack } from "svelte";
 
   import type { ConnectionsModalProps } from "@/components/ConnectionsModal.svelte";
+  import { CLOSE_MS, morphCss, OPEN_MS, type MorphPart } from "@/components/connections/morph";
   import TimeInput24H from "@/components/connections/TimeInput24H.svelte";
   import { useLines, useNow } from "@/components/hooks.svelte";
   import Icon from "@/components/Icon.svelte";
   import {
+    ArrowLeftIcon,
     ArrowRightIcon,
     ArrowsClockwiseIcon,
     ArrowsDownUpIcon,
@@ -130,6 +132,7 @@
     CaretUpIcon,
     CheckIcon,
     CrosshairIcon,
+    GpsFixIcon,
     MapPinIcon,
     PathIcon,
     ShieldCheckIcon,
@@ -139,7 +142,7 @@
   } from "@/components/icon-paths";
   import JourneySummary from "@/components/connections/JourneySummary.svelte";
   import { registerSheetCover } from "@/components/sheet";
-  import { CHIP, chip, CHIP_OFF } from "@/components/ui";
+  import { CHIP, chip, CHIP_OFF, CHIP_ON } from "@/components/ui";
   import ErrorState from "@/components/ui/ErrorState.svelte";
   import IconButton from "@/components/ui/IconButton.svelte";
   import ModeIcon from "@/components/ui/ModeIcon.svelte";
@@ -172,13 +175,33 @@
     initialFrom,
     initialTo,
     initialPoint,
+    initialSlot,
     onSelectStop,
     onSelectConnection,
     onPreviewConnection,
     onResults,
     desktop = false,
     vehicles,
+    from,
+    shrink = false,
   }: Omit<ConnectionsModalProps, "open"> = $props();
+
+  /* opened from a phone's route end: the page grows out of it, and a close with the tab bar back under it shrinks it
+     into the end again (morph.ts). Each part is a bidirectional transition, so a motion cut short runs back from where
+     it is; its first run on an element is the open, a later one the close */
+  // svelte-ignore state_referenced_locally
+  const grow = from ?? null;
+  const opened = new WeakSet<Element>();
+  function morph(node: Element, part: MorphPart) {
+    const closing = opened.has(node);
+    opened.add(node);
+    const page = node.closest("[role=dialog]")?.getBoundingClientRect();
+    if (!grow || !page || (closing && !shrink)) return { duration: 0 };
+    return {
+      duration: closing ? CLOSE_MS : OPEN_MS,
+      css: (t: number) => morphCss(part, closing, closing ? 1 - t : t, grow, page),
+    };
+  }
 
   const clock = useNow();
   const vix = $derived(indexVehicles(vehicles));
@@ -548,6 +571,22 @@
     const s = placeStop(p);
     if (s) handlePickStop(s, target);
   }
+  // a saved place tapped on the map: the route there from the rider; an unset one is picked first, as the
+  // destination, so the route follows the pick. A stop of another network not loaded yet leaves "Dokąd" open.
+  // svelte-ignore state_referenced_locally
+  if (initialSlot) {
+    const p = places[initialSlot];
+    if (geoPos) [fromStop, fromGeo] = [null, { lat: geoPos.lat, lon: geoPos.lon }];
+    else if (p && onLocate) {
+      [fromStop, fromGeo] = [null, "pending"];
+      queueMicrotask(onLocate);
+    }
+    [toStop, toGeo] = [null, null];
+    connections = null;
+    if (p) applyPlace(p, "to", SLOT_LABEL[initialSlot]);
+    activeInput = !p || (!toStop && !toGeo) ? "to" : !fromStop && !fromGeo ? "from" : null;
+    if (!p) assign = initialSlot;
+  }
   function applyRoute(from: Place, to: Place, fromName: string, toName: string) {
     const f = placeStop(from);
     const t = placeStop(to);
@@ -803,23 +842,26 @@
   const nextSort = $derived(SORTS[(sortIdx + 1) % SORTS.length]);
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions, a11y_interactive_supports_focus -->
-<!-- the scrim is the ::before, so it fades on its own while the panel slides up through it -->
+<!-- a full-screen page on a phone; md+ a panel docked over a usable map -->
 <div
   role="dialog"
   aria-modal={!desktop}
   aria-label="Wyszukiwarka połączeń"
-  class="fixed inset-0 z-[2000] flex items-end justify-center before:absolute before:inset-0 before:bg-black/55 before:animate-scrim md:pointer-events-none md:before:hidden"
-  onclick={(e) => {
-    if (e.target === e.currentTarget) onClose();
-  }}
+  class="fixed inset-0 z-[2000] flex items-end justify-center {grow ? 'pointer-events-none' : ''} md:pointer-events-none"
 >
+  {#if grow}
+    <!-- dims the map under the growing page and keeps taps off it; inert, so passed through, while it shrinks -->
+    <div aria-hidden="true" class="pointer-events-auto absolute inset-0 bg-black/50" transition:morph|global={"scrim"}></div>
+  {/if}
   <div
     bind:this={dialogEl}
     tabindex="-1"
-    class="surface kb-scroll relative flex max-h-[92dvh] w-full flex-col overflow-y-auto rounded-t-3xl outline-none animate-sheet-in md:animate-rise md:pointer-events-auto md:absolute md:bottom-3 md:left-3 md:top-[72px] md:max-h-none md:w-[400px] md:overflow-hidden md:rounded-3xl xl:top-3"
+    transition:morph|global={"page"}
+    class="kb-scroll relative flex h-full w-full flex-col overflow-y-auto bg-bg outline-none {grow
+      ? ''
+      : 'animate-rise'} pointer-events-auto md:absolute md:bottom-3 md:left-3 md:top-[72px] md:h-auto md:w-[400px] md:overflow-hidden md:rounded-3xl md:border md:border-hairline md:bg-surface md:shadow-[var(--shadow-float)] xl:top-3"
   >
-    <!-- Header, desktop only: on a phone the close button stands over the swap one and the inputs stay on top instead -->
+    <!-- Header, desktop only: a phone has the app bar with its back button -->
     <header class="flex items-center justify-between gap-3 border-b border-hairline bg-surface py-2.5 pl-4 pr-2.5 max-md:hidden">
       <div class="min-w-0">
         <h2 class="text-[16px] font-semibold leading-tight tracking-tight text-text">Wyszukaj połączenie</h2>
@@ -834,136 +876,159 @@
       </IconButton>
     </header>
 
-    <!-- FROM / TO inputs; on a phone the whole sheet scrolls (the controls alone outgrow it) and only this row stays -->
-    <div
-      class="flex items-center gap-2 bg-surface px-4 pt-3 max-md:sticky max-md:top-0 max-md:z-10 max-md:border-b max-md:border-hairline max-md:pb-3"
-    >
-      <div class="min-w-0 flex-1 space-y-2">
-        <!-- FROM input -->
-        <div
-          class="relative flex h-11 items-center rounded-xl bg-tint/6 pl-3.5 pr-0.5 transition-colors focus-within:bg-tint/10 focus-within:ring-1 focus-within:ring-primary/50"
+    <!-- App bar and FROM / TO; on a phone the whole page scrolls (the controls alone outgrow it) and only these stay -->
+    <div transition:morph|global={0} class="pb-3 max-md:sticky max-md:top-0 max-md:z-10 max-md:bg-bg max-md:pt-[env(safe-area-inset-top,0px)] md:pt-3">
+      <div class="flex h-[52px] items-center gap-1.5 px-2 md:hidden">
+        <button
+          type="button"
+          onclick={onClose}
+          aria-label="Zamknij"
+          title="Zamknij"
+          class="tap grid h-10 w-10 shrink-0 place-items-center rounded-full text-[20px] text-text hover:bg-tint/8"
         >
-          <span class="mr-3 h-2 w-2 shrink-0 rounded-full bg-good" aria-hidden="true"></span>
-          <input
-            bind:this={fromInput}
-            type="text"
-            placeholder="Skąd: przystanek lub adres…"
-            value={activeInput === "from"
-              ? fromQuery
-              : fromGeo
-                ? (fromGeo !== "pending" && fromGeo.label) || "Moja lokalizacja"
-                : fromStop
-                  ? displayStopName(stopLabel(fromStop))
-                  : fromQuery}
-            onfocus={() => {
-              activeInput = "from";
-              if (fromStop) fromQuery = stopLabel(fromStop);
-            }}
-            onkeydown={(e) => {
-              if (e.key === "Enter" && suggestions.length > 0) {
-                e.preventDefault();
-                handlePickStop(suggestions[0].s, "from");
-              }
-            }}
-            oninput={(e) => {
-              fromQuery = e.currentTarget.value;
-              if (fromStop || fromGeo) {
-                fromStop = null;
-                fromGeo = null;
-                connections = null;
-              }
-            }}
-            class="no-focus-ring w-full min-w-0 bg-transparent text-base font-medium text-text outline-none ring-0 placeholder:font-normal placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:text-[14px]"
-          />
-          {#if fromStop || fromGeo || fromQuery}
-            <button
-              type="button"
-              aria-label="Wyczyść przystanek początkowy"
-              onclick={() => {
-                fromStop = null;
-                fromGeo = null;
-                fromQuery = "";
-                connections = null;
-                activeInput = "from";
-                fromInput?.focus();
-              }}
-              class="tap grid h-10 w-10 shrink-0 place-items-center rounded-full text-[14px] text-text-faint hover:bg-tint/8 hover:text-text"
-            >
-              <Icon icon={XIcon} />
-            </button>
-          {/if}
-        </div>
-
-        <!-- TO input -->
-        <div
-          class="relative flex h-11 items-center rounded-xl bg-tint/6 pl-3.5 pr-0.5 transition-colors focus-within:bg-tint/10 focus-within:ring-1 focus-within:ring-primary/50"
-        >
-          <span class="mr-3 h-2 w-2 shrink-0 rounded-full bg-primary" aria-hidden="true"></span>
-          <input
-            bind:this={toInput}
-            type="text"
-            placeholder="Dokąd: przystanek lub adres…"
-            value={activeInput === "to"
-              ? toQuery
-              : toGeo
-                ? toGeo.label || "Moja lokalizacja"
-                : toStop
-                  ? displayStopName(stopLabel(toStop))
-                  : toQuery}
-            onfocus={() => {
-              activeInput = "to";
-              if (toStop) toQuery = stopLabel(toStop);
-            }}
-            onkeydown={(e) => {
-              if (e.key === "Enter" && suggestions.length > 0) {
-                e.preventDefault();
-                handlePickStop(suggestions[0].s, "to");
-              }
-            }}
-            oninput={(e) => {
-              toQuery = e.currentTarget.value;
-              if (toStop || toGeo) {
-                toStop = null;
-                toGeo = null;
-                connections = null;
-              }
-            }}
-            class="no-focus-ring w-full min-w-0 bg-transparent text-base font-medium text-text outline-none ring-0 placeholder:font-normal placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none md:text-[14px]"
-          />
-          {#if toStop || toGeo || toQuery}
-            <button
-              type="button"
-              aria-label="Wyczyść przystanek docelowy"
-              onclick={() => {
-                toStop = null;
-                toGeo = null;
-                toQuery = "";
-                connections = null;
-                activeInput = "to";
-                toInput?.focus();
-              }}
-              class="tap grid h-10 w-10 shrink-0 place-items-center rounded-full text-[14px] text-text-faint hover:bg-tint/8 hover:text-text"
-            >
-              <Icon icon={XIcon} />
-            </button>
-          {/if}
-        </div>
+          <Icon icon={ArrowLeftIcon} />
+        </button>
+        <h2 class="text-[21px] font-[650] tracking-[-0.02em] text-text">Trasa</h2>
       </div>
 
-      <!-- Swap button; on a phone the close button over it: 44 + 8 + 44 = the two inputs and their gap -->
-      <div class="flex shrink-0 flex-col items-center gap-2">
-        <div class="md:hidden">
-          <IconButton label="Zamknij" onClick={onClose}>
-            <Icon icon={XIcon} />
-          </IconButton>
+      <div class="relative max-md:mt-2">
+        <div class="grouped mx-3">
+          <!-- FROM input -->
+          <div
+            class="relative flex h-14 items-center gap-3.5 pl-4 pr-16 focus-within:ring-1 focus-within:ring-inset focus-within:ring-primary"
+          >
+            <span class="mx-1 h-3 w-3 shrink-0 rounded-full border-[3px] border-primary" aria-hidden="true"></span>
+            <label class="min-w-0 flex-1 cursor-text">
+              <span class="block text-[11.5px] text-text-mute">Skąd</span>
+              <span class="mt-0.5 flex items-center gap-1.5">
+                {#if fromGeo && (fromGeo === "pending" || !fromGeo.label) && activeInput !== "from"}
+                  <Icon icon={GpsFixIcon} class="shrink-0 text-[16px] text-primary" />
+                {/if}
+                <!-- 15.5 px: the map page's viewport (maximum-scale=1) keeps iOS from zooming on focus -->
+                <input
+                  bind:this={fromInput}
+                  type="text"
+                  placeholder="Przystanek lub adres…"
+                  value={activeInput === "from"
+                    ? fromQuery
+                    : fromGeo
+                      ? (fromGeo !== "pending" && fromGeo.label) || "Moja lokalizacja"
+                      : fromStop
+                        ? displayStopName(stopLabel(fromStop))
+                        : fromQuery}
+                  onfocus={() => {
+                    activeInput = "from";
+                    if (fromStop) fromQuery = stopLabel(fromStop);
+                  }}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter" && suggestions.length > 0) {
+                      e.preventDefault();
+                      handlePickStop(suggestions[0].s, "from");
+                    }
+                  }}
+                  oninput={(e) => {
+                    fromQuery = e.currentTarget.value;
+                    if (fromStop || fromGeo) {
+                      fromStop = null;
+                      fromGeo = null;
+                      connections = null;
+                    }
+                  }}
+                  class="no-focus-ring w-full min-w-0 bg-transparent text-[15.5px] font-[560] text-text outline-none ring-0 placeholder:font-normal placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none"
+                />
+              </span>
+            </label>
+            {#if activeInput === "from" && (fromStop || fromGeo || fromQuery)}
+              <button
+                type="button"
+                aria-label="Wyczyść przystanek początkowy"
+                onclick={() => {
+                  fromStop = null;
+                  fromGeo = null;
+                  fromQuery = "";
+                  connections = null;
+                  activeInput = "from";
+                  fromInput?.focus();
+                }}
+                class="tap -ml-2 grid h-10 w-10 shrink-0 place-items-center rounded-full text-[14px] text-text-faint hover:bg-tint/8 hover:text-text"
+              >
+                <Icon icon={XIcon} />
+              </button>
+            {/if}
+          </div>
+
+          <!-- TO input -->
+          <div
+            class="relative flex h-14 items-center gap-3.5 pl-4 pr-16 focus-within:ring-1 focus-within:ring-inset focus-within:ring-primary"
+          >
+            <Icon icon={MapPinIcon} weight="fill" class="shrink-0 text-[20px] text-text" />
+            <label class="min-w-0 flex-1 cursor-text">
+              <span class="block text-[11.5px] text-text-mute">Dokąd</span>
+              <span class="mt-0.5 flex items-center gap-1.5">
+                {#if toGeo && !toGeo.label && activeInput !== "to"}
+                  <Icon icon={GpsFixIcon} class="shrink-0 text-[16px] text-primary" />
+                {/if}
+                <input
+                  bind:this={toInput}
+                  type="text"
+                  placeholder="Przystanek lub adres…"
+                  value={activeInput === "to"
+                    ? toQuery
+                    : toGeo
+                      ? toGeo.label || "Moja lokalizacja"
+                      : toStop
+                        ? displayStopName(stopLabel(toStop))
+                        : toQuery}
+                  onfocus={() => {
+                    activeInput = "to";
+                    if (toStop) toQuery = stopLabel(toStop);
+                  }}
+                  onkeydown={(e) => {
+                    if (e.key === "Enter" && suggestions.length > 0) {
+                      e.preventDefault();
+                      handlePickStop(suggestions[0].s, "to");
+                    }
+                  }}
+                  oninput={(e) => {
+                    toQuery = e.currentTarget.value;
+                    if (toStop || toGeo) {
+                      toStop = null;
+                      toGeo = null;
+                      connections = null;
+                    }
+                  }}
+                  class="no-focus-ring w-full min-w-0 bg-transparent text-[15.5px] font-[560] text-text outline-none ring-0 placeholder:font-normal placeholder:text-text-faint focus:outline-none focus:ring-0 focus-visible:outline-none"
+                />
+              </span>
+            </label>
+            {#if activeInput === "to" && (toStop || toGeo || toQuery)}
+              <button
+                type="button"
+                aria-label="Wyczyść przystanek docelowy"
+                onclick={() => {
+                  toStop = null;
+                  toGeo = null;
+                  toQuery = "";
+                  connections = null;
+                  activeInput = "to";
+                  toInput?.focus();
+                }}
+                class="tap -ml-2 grid h-10 w-10 shrink-0 place-items-center rounded-full text-[14px] text-text-faint hover:bg-tint/8 hover:text-text"
+              >
+                <Icon icon={XIcon} />
+              </button>
+            {/if}
+          </div>
         </div>
+
+        <!-- over the seam of the two fields; the ring in the page's colour cuts it out of them -->
         <button
           type="button"
           aria-label="Zamień kierunki"
           title="Zamień kierunki"
           onclick={handleSwap}
           disabled={fromGeo === "pending"}
-          class="tap grid h-11 w-11 shrink-0 place-items-center rounded-full bg-tint/6 text-[18px] text-text-mute hover:bg-tint/10 hover:text-text disabled:opacity-40"
+          class="tap absolute right-[26px] top-1/2 z-[1] -mt-5 grid h-10 w-10 place-items-center rounded-[14px] bg-surface-3 text-[20px] text-text shadow-[0_0_0_3px_var(--color-bg)] disabled:opacity-40 md:shadow-[0_0_0_3px_var(--color-surface)]"
         >
           <Icon icon={ArrowsDownUpIcon} />
         </button>
@@ -972,20 +1037,20 @@
 
     <!-- Time and options as two chips, each opening its panel, as jakdojade does. On a phone hidden while a
          stop is being picked, so the suggestions sit under the inputs instead of under the keyboard -->
-    <div class="flex flex-col gap-3 border-b border-hairline px-4 py-3 {activeInput ? 'max-md:hidden' : ''}">
-      <div class="flex items-center gap-1.5">
+    <div transition:morph|global={1} class="flex flex-col gap-3 px-3 pb-3.5 md:border-b md:border-hairline {activeInput ? 'max-md:hidden' : ''}">
+      <div class="flex items-center gap-2">
         <button
           type="button"
           onclick={() => togglePanel("time")}
           aria-expanded={panel === "time"}
           aria-controls="conn-time"
-          class={chip(panel === "time")}
+          class="{CHIP} {CHIP_ON} px-2.5"
         >
-          <Icon icon={ClockIcon} class="text-[14px]" />
+          <Icon icon={ClockIcon} class="text-[16px]" />
           <span class="tabular-nums">{whenLabel}</span>
           <Icon
             icon={CaretDownIcon}
-            class="text-[13px] transition-transform duration-200 {panel === 'time' ? 'rotate-180' : ''}"
+            class="text-[16px] transition-transform duration-200 {panel === 'time' ? 'rotate-180' : ''}"
           />
         </button>
         <button
@@ -993,10 +1058,10 @@
           onclick={() => togglePanel("options")}
           aria-expanded={panel === "options"}
           aria-controls="conn-options"
-          class="{chip(panel === 'options' || activeFilters > 0)} ml-auto"
+          class="{CHIP} {CHIP_OFF} px-3.5"
         >
+          <Icon icon={SlidersHorizontalIcon} class="text-[16px]" />
           <span>Opcje{activeFilters ? ` (${activeFilters})` : ""}</span>
-          <Icon icon={SlidersHorizontalIcon} class="text-[14px]" />
         </button>
       </div>
 
@@ -1253,7 +1318,7 @@
     {/snippet}
 
     <!-- Modal body -->
-    <div class="kb-scroll p-4 pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] md:min-h-0 md:flex-1 md:overflow-y-auto md:pb-4">
+    <div transition:morph|global={2} class="kb-scroll px-3 pb-[calc(env(safe-area-inset-bottom,0px)+1.25rem)] md:min-h-0 md:flex-1 md:overflow-y-auto md:pb-4 md:pt-3">
       <!-- Autocomplete suggestion list when user is picking stops -->
       {#if activeInput}
         {@const target = activeInput}
@@ -1400,9 +1465,9 @@
         </div>
       {:else if loading}
         <!-- Loading skeletons, shaped like the result cards -->
-        <div aria-hidden="true" class="space-y-2.5">
+        <div aria-hidden="true" class="space-y-2">
           {#each [1, 2, 3] as i (i)}
-            <div class="space-y-3 rounded-xl bg-tint/4 p-3.5">
+            <div class="space-y-3 rounded-[20px] bg-surface-2 px-4 pb-[13px] pt-3.5">
               <div class="flex items-center justify-between">
                 <div class="skeleton h-5 w-32"></div>
                 <div class="skeleton h-5 w-20 rounded-full"></div>
@@ -1510,7 +1575,7 @@
             </div>
 
             <!-- one entrance per result list: every search, refresh and earlier / later page mounts a new list -->
-            <div class="stagger space-y-2.5">
+            <div class="stagger space-y-2">
               {#each connections as conn, idx (`${conn.departureTime}-${conn.arrivalTime}-${idx}`)}
                 {@const startPole = conn.legs[0]?.fromStopName ?? ""}
                 <!-- the exact pole when the search named a whole stop (GZM) or a location -->
@@ -1528,7 +1593,7 @@
                   }}
                   onmouseenter={() => (hovered = conn)}
                   onfocus={() => (hovered = conn)}
-                  class="block w-full rounded-xl bg-tint/4 p-3.5 text-left transition-[background-color,scale] duration-150 [transition-timing-function:var(--ease-spring)] hover:bg-tint/8 active:scale-[0.985] motion-reduce:active:scale-100 active:bg-tint/10
+                  class="tap-row block w-full rounded-[20px] bg-surface-2 px-4 pb-[13px] pt-3.5 text-left hover:bg-[color-mix(in_srgb,var(--color-tint)_5%,var(--color-surface-2))] active:bg-[color-mix(in_srgb,var(--color-tint)_8%,var(--color-surface-2))]
                     {previewConn === conn ? 'ring-1 ring-primary/50' : ''}"
                 >
                   <JourneySummary
@@ -1579,4 +1644,15 @@
       {/if}
     </div>
   </div>
+  {#if grow}
+    <!-- the route end's colour and icon over the page, fading through to it; at rest they are not seen -->
+    <div aria-hidden="true" class="pointer-events-none absolute inset-0 bg-primary opacity-0" transition:morph|global={"veil"}></div>
+    <span
+      aria-hidden="true"
+      class="pointer-events-none absolute left-0 top-0 grid size-6 place-items-center text-[24px] text-surface opacity-0"
+      transition:morph|global={"icon"}
+    >
+      <Icon icon={PathIcon} weight="bold" />
+    </span>
+  {/if}
 </div>

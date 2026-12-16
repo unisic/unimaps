@@ -83,8 +83,10 @@ for (const [name, theme] of [
     const off = chipColors(theme, CHIP_OFF, surface);
     assert.ok(ratio(on.label, on.fill) >= 4.5, `on label: ${ratio(on.label, on.fill).toFixed(2)}`);
     assert.ok(ratio(off.label, off.fill) >= 4.5, `off label: ${ratio(off.label, off.fill).toFixed(2)}`);
-    assert.ok(on.ring, "a selected chip has a ring");
-    assert.ok(ratio(on.ring, surface) >= 3, `on ring against the surface: ${ratio(on.ring, surface).toFixed(2)}`);
+    // the shape is the cue beyond hue: a pill (r18) tightens to r12 when selected, and callers lead with a check
+    const corner = (classes: string) => classes.split(/\s+/).find((k) => /^rounded-/.test(k));
+    assert.ok(corner(CHIP_ON) && corner(CHIP_OFF), "both chip states set their corners");
+    assert.notEqual(corner(CHIP_ON), corner(CHIP_OFF), "a selected chip changes shape");
   });
 
   test(`the passed "na żądanie" tag holds 4.5:1 on a selected row, ${name} theme`, () => {

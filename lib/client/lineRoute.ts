@@ -21,6 +21,10 @@ export interface LineRow {
   trunk: boolean;
   /** every course's departure here (minutes from the date's midnight, sorted); a pattern's last stop adds none */
   times: number[];
+  /** the router trip id of each `times` entry ("" when the answer has none) */
+  trips: string[];
+  /** the letter of each `times` entry's pattern ("" = the trunk, or a pattern without a note) */
+  marks: string[];
 }
 
 export interface LineDirection {
@@ -30,6 +34,8 @@ export interface LineDirection {
   rows: LineRow[];
   /** per entry of `variants`, its stop index -> row index */
   rowOf: number[][];
+  /** what each letter in `marks` means, in letter order */
+  legend: { mark: string; note: string }[];
 }
 
 /** A direction as the map draws it: the trunk's shape through every row, the other patterns dashed where they leave it. */
@@ -60,6 +66,49 @@ export function offTrunkRuns(v: LineVariant, trunk: ReadonlySet<string>): [numbe
   }
   if (run.length >= 2) out.push(run);
   return out;
+}
+
+/** Runs of consecutive stops that `keep` holds. */
+function runs<T>(stops: readonly T[], keep: (s: T) => boolean): T[][] {
+  const out: T[][] = [];
+  let cur: T[] = [];
+  for (const s of stops) {
+    if (keep(s)) cur.push(s);
+    else if (cur.length) {
+      out.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+/* ponytail: a run is named by its middle stop (an out-and-back detour's turning point, 120's loop to "SZCZYRK BIŁA");
+   a per-line name table when one reads wrong */
+const mid = <T>(run: readonly T[]): T => run[(run.length - 1) >> 1];
+
+/** How pattern `v` differs from the trunk `t`, its parts in the nominative after a colon ("od: X, przez: Y, bez: Z,
+ *  do: W"): where it starts and ends when not at the trunk's termini, each detour off the trunk and each run of trunk
+ *  stops it leaves out; "" when it has none of these. */
+export function patternNote(v: LineVariant, t: LineVariant, nameOf: (raw: string) => string = (s) => s): string {
+  const first = v.stops[0];
+  const last = v.stops.at(-1);
+  if (!first || !last) return "";
+  const inT = new Set(t.stops.map((s) => s.id));
+  const inV = new Set(v.stops.map((s) => s.id));
+  const a = t.stops.findIndex((s) => inV.has(s.id));
+  const b = t.stops.findLastIndex((s) => inV.has(s.id));
+  const via = runs(v.stops, (s) => !inT.has(s.id)).filter((r) => r[0] !== first && r.at(-1) !== last);
+  const skip = a < 0 ? [] : runs(t.stops.slice(a, b + 1), (s) => !inV.has(s.id));
+  const names = (rs: { name: string }[][]) => rs.map((r) => nameOf(mid(r).name)).join(", ");
+  return [
+    first.id !== t.stops[0]?.id ? `od: ${nameOf(first.name)}` : "",
+    via.length ? `przez: ${names(via)}` : "",
+    skip.length ? `bez: ${names(skip)}` : "",
+    last.id !== t.stops.at(-1)?.id ? `do: ${nameOf(last.name)}` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 /** Net count of consecutive shared stops `v` passes in `m`'s order (+) or against it (-). */
@@ -98,10 +147,23 @@ export function splitDirections(vs: readonly LineVariant[]): number[][] {
 }
 
 /** One direction's merged stop list: the trunk's stops, each other pattern's own stops inserted after the last
- *  stop it shares with the list so far (before the first one for a pattern that starts elsewhere). */
-export function buildDirection(vs: readonly LineVariant[], idxs: readonly number[]): LineDirection {
+ *  stop it shares with the list so far (before the first one for a pattern that starts elsewhere). Each other
+ *  pattern with a note (`patternNote`, names through `nameOf`) gets a letter, A on, one per distinct note, at most 26. */
+export function buildDirection(
+  vs: readonly LineVariant[],
+  idxs: readonly number[],
+  nameOf?: (raw: string) => string,
+): LineDirection {
   const trunk = vs[idxs[0]];
-  const order: LineRow[] = trunk.stops.map((s) => ({ ...s, trunk: true, times: [] }));
+  const legend: { mark: string; note: string }[] = [];
+  const marks = idxs.map((vi, n) => {
+    const note = n ? patternNote(vs[vi], trunk, nameOf) : "";
+    if (!note) return "";
+    let l = legend.find((x) => x.note === note);
+    if (!l && legend.length < 26) legend.push((l = { mark: String.fromCharCode(65 + legend.length), note }));
+    return l?.mark ?? "";
+  });
+  const order: LineRow[] = trunk.stops.map((s) => ({ ...s, trunk: true, times: [], trips: [], marks: [] }));
   const mine: LineRow[][] = [order.slice()];
   for (const vi of idxs.slice(1)) {
     const rows: LineRow[] = [];
@@ -110,7 +172,7 @@ export function buildDirection(vs: readonly LineVariant[], idxs: readonly number
       let j = order.findIndex((r, k) => k > at && r.id === s.id);
       if (j < 0) {
         j = at + 1;
-        order.splice(j, 0, { ...s, trunk: false, times: [] });
+        order.splice(j, 0, { ...s, trunk: false, times: [], trips: [], marks: [] });
       }
       rows.push(order[j]);
       at = j;
@@ -121,23 +183,39 @@ export function buildDirection(vs: readonly LineVariant[], idxs: readonly number
   idxs.forEach((vi, n) => {
     const v = vs[vi];
     const last = v.stops.length - 1;
-    for (const t of v.times) {
+    v.times.forEach((t, k) => {
       const lim = Math.min(last, t.length);
-      for (let p = 0; p < lim; p++) mine[n][p].times.push(t[p]);
-    }
+      for (let p = 0; p < lim; p++) {
+        mine[n][p].times.push(t[p]);
+        mine[n][p].trips.push(tripOf(v.trips?.[k] ?? ""));
+        mine[n][p].marks.push(marks[n]);
+      }
+    });
   });
-  for (const r of order) r.times.sort((x, y) => x - y);
+  for (const r of order) {
+    const ix = r.times.map((_, i) => i).sort((x, y) => r.times[x] - r.times[y]);
+    r.times = ix.map((i) => r.times[i]);
+    r.trips = ix.map((i) => r.trips[i]);
+    r.marks = ix.map((i) => r.marks[i]);
+  }
   return {
     variants: [...idxs],
     headsign: trunk.headsign || trunk.stops[trunk.stops.length - 1]?.name || "",
     rows: order,
     rowOf: mine.map((rows) => rows.map((r) => index.get(r) ?? 0)),
+    legend,
   };
 }
 
-/** A router trip id as a vehicle names it: an MZK course without its `:<variant>` tail. */
+/** A router trip id as `/api/trip/<id>` and a KB bus name it: a KB trip without the built feed's `_<service>` tail
+ *  (`50763958_KB_WEEKDAY` -> `50763958`, as `legVehicle` reads a connection leg). */
+export function tripOf(id: string): string {
+  return /^\d+_/.test(id) ? id.slice(0, id.indexOf("_")) : id;
+}
+
+/** A router trip id as a vehicle names it: a KB trip without its service tail, an MZK course without its `:<variant>` tail. */
 function courseKey(id: string): string {
-  if (!id.startsWith("mzk:")) return id;
+  if (!id.startsWith("mzk:")) return tripOf(id);
   const cut = id.indexOf(":", 4);
   return cut < 0 ? id : id.slice(0, cut);
 }
