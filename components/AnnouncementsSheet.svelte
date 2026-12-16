@@ -9,7 +9,7 @@
   import IconButton from "@/components/ui/IconButton.svelte";
   import SkeletonRows from "@/components/ui/SkeletonRows.svelte";
   import SwitchRow from "@/components/ui/SwitchRow.svelte";
-  import { newsPushOn, setNewsPush } from "@/lib/client/alerts";
+  import { newsPushOn, switchNewsPush } from "@/lib/client/alerts";
   import {
     announcementsOf,
     hasOwnNews,
@@ -49,21 +49,8 @@
     push = on;
     pushHint = null;
     try {
-      if (on && typeof Notification !== "undefined" && Notification.permission === "default") {
-        await Notification.requestPermission();
-      }
-      const ok = await setNewsPush(city, on);
-      if (!ok) {
-        push = prev;
-        if (on) {
-          pushHint =
-            typeof Notification !== "undefined" && Notification.permission === "denied"
-              ? "Powiadomienia są zablokowane w ustawieniach przeglądarki."
-              : "Powiadomienia push nie działają w tej przeglądarce (na iPhonie dodaj aplikację do ekranu początkowego).";
-        } else {
-          pushHint = "Nie udało się wyłączyć powiadomień. Spróbuj ponownie.";
-        }
-      }
+      pushHint = await switchNewsPush(city, on);
+      if (pushHint) push = prev;
     } finally {
       pushBusy = false;
     }
@@ -75,7 +62,7 @@
     <header class="px-4 pb-3 pt-2 md:pt-4">
       <div class="flex items-center gap-2">
         <div class="min-w-0 flex-1">
-          <h2 class="truncate text-[16px] font-semibold leading-tight tracking-tight text-text">Utrudnienia</h2>
+          <h2 class="truncate text-[22px] font-semibold leading-tight tracking-tight text-text">Utrudnienia</h2>
           <p class="mt-0.5 text-[12px] text-text-faint">
             {CITY[network].news ?? CITY[network].name}
           </p>
@@ -87,11 +74,12 @@
     </header>
   {/snippet}
   <div
-    class="kb-scroll h-full overflow-y-auto px-4"
+    class="kb-scroll h-full overflow-y-auto"
     style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)"
   >
     {#if showPush}
-      <div class="mb-3 rounded-xl bg-tint/4">
+      <!-- overflow-hidden: SwitchRow's own 12 px press tint stays inside the 16 px card -->
+      <div class="mx-3 mb-3 overflow-hidden rounded-2xl bg-surface-2">
         <SwitchRow
           checked={push}
           onToggle={() => void togglePush()}
@@ -101,11 +89,11 @@
       </div>
     {/if}
     {#if alerts.length}
-      <h3 class="mb-2 text-[12px] font-medium text-text-faint">{rail ? "Ten pociąg" : "Ten kurs"}</h3>
-      <ul class="mb-4 space-y-2">
+      <h3 class="mb-2 px-4 text-[12px] font-medium text-text-faint">{rail ? "Ten pociąg" : "Ten kurs"}</h3>
+      <ul class="grouped mx-3 mb-4">
         {#each alerts as text, i (i)}
-          <li class="flex items-start gap-2 rounded-xl bg-late/10 px-3 py-2 text-[13px] text-late">
-            <Icon icon={WarningCircleIcon} class="mt-0.5 shrink-0 text-[14px]" />
+          <li class="flex items-start gap-2 bg-late/10 px-4 py-3 text-[13.5px] text-late">
+            <Icon icon={WarningCircleIcon} class="mt-0.5 shrink-0 text-[15px]" />
             {text}
           </li>
         {/each}
@@ -116,10 +104,10 @@
     {:else if status === "ready" && items.length === 0}
       {#if !alerts.length}<EmptyState text="Brak komunikatów o utrudnieniach." />{/if}
     {:else if status === "ready"}
-      {#if alerts.length}<h3 class="mb-2 text-[12px] font-medium text-text-faint">Komunikaty przewoźnika</h3>{/if}
-      <ul class="stagger divide-y divide-hairline">
+      {#if alerts.length}<h3 class="mb-2 px-4 text-[12px] font-medium text-text-faint">Komunikaty przewoźnika</h3>{/if}
+      <ul class="stagger grouped mx-3">
         {#each items as a (`${a.id}-${a.rev}`)}
-          <li class="py-3">
+          <li class="px-4 py-3">
             <!-- upstream marks headlines with markdown **bold**; the odd split parts are the bold runs -->
             <p class="max-w-[65ch] whitespace-pre-line text-[13.5px] leading-relaxed text-text">{#each a.content_markdown.split(/\*\*([\s\S]+?)\*\*/) as part, i (i)}{#if i % 2}<strong class="font-semibold">{part}</strong>{:else}{part}{/if}{/each}</p>
             {#if a.url}
@@ -127,7 +115,7 @@
                 href={a.url}
                 target="_blank"
                 rel="noopener"
-                class="inline-flex min-h-10 items-center text-[13px] font-medium text-primary hover:underline"
+                class="-mb-2 inline-flex min-h-10 items-center text-[13px] font-medium text-primary hover:underline"
               >
                 Pełna treść
               </a>

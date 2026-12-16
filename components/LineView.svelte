@@ -1,3 +1,15 @@
+<script module lang="ts">
+  import type { LineResponse } from "@/lib/client/types";
+
+  /* the view a course was opened from: the covered line unmounts, and the trip's back mounts it again as it was */
+  let back: { key: string; data: LineResponse; dirIdx: number; open: number | null; scroll: number } | null = null;
+
+  /** Drops the view kept for the trip's back (the line closed under it). */
+  export function forgetLineView(): void {
+    back = null;
+  }
+</script>
+
 <script lang="ts">
   import { onMount, untrack } from "svelte";
 
@@ -13,6 +25,7 @@
   import { fetchJSON, isWarming } from "@/lib/client/api";
   import { CITY, cityOfId, cityUrl, GZM_LOADING, type City } from "@/lib/client/city";
   import { agencyStyle } from "@/lib/shared/cities";
+  import { warsawDayTs } from "@/lib/shared/departures";
   import {
     delayTxt,
     displayStopName,
@@ -24,8 +37,8 @@
     pociagPlural,
     serviceMinute,
   } from "@/lib/client/format";
-  import { buildDirection, onLine, placeVehicles, splitDirections, type LinePattern } from "@/lib/client/lineRoute";
-  import type { LineInfo, LineResponse, Stop, Vehicle } from "@/lib/client/types";
+  import { buildDirection, onLine, placeVehicles, splitDirections, type LinePattern, type LineRow } from "@/lib/client/lineRoute";
+  import type { LineInfo, Stop, Vehicle } from "@/lib/client/types";
 
   /** A line as zbiorkom.live shows it: one direction at a time (all of its patterns merged into one stop list), the
    *  line's live vehicles on that list, each stop's departures of every course one tap away. Mounted only while open. */
@@ -37,6 +50,7 @@
     resolveStop,
     onSelectStop,
     onPickVehicle,
+    onShowStatic,
     onVariant,
     onClose,
   }: {
@@ -50,6 +64,8 @@
     resolveStop: (id: string) => Stop | null;
     onSelectStop: (s: Stop) => void;
     onPickVehicle: (v: Vehicle) => void;
+    /** a departure tapped in a stop's hour grid: its course, planned departure there (epoch s) and the stop */
+    onShowStatic: (tripId: string, planTs: number | null, stop: Stop | null) => void;
     /** the direction on screen as one pattern (trunk shape, merged stops) for the map layer; null on close */
     onVariant: (v: LinePattern | null) => void;
     onClose: () => void;
@@ -60,25 +76,35 @@
   /* a stop row's height (px): the rail circle and the vehicles between stops are placed on it */
   const ROW = 48;
 
+  /** indices into `mins` by hour */
   function byHour(mins: number[]): Map<number, number[]> {
     const hours = new Map<number, number[]>();
-    for (const m of mins) {
+    mins.forEach((m, i) => {
       const h = Math.floor(m / 60);
       const list = hours.get(h);
-      if (list) list.push(m);
-      else hours.set(h, [m]);
-    }
+      if (list) list.push(i);
+      else hours.set(h, [i]);
+    });
     return hours;
   }
 
   /* fixed at open: a sheet left open past midnight keeps the day it was showing */
   const date = todayISO();
-  let data = $state.raw<LineResponse | null>(null);
+  const key = untrack(() => `${city}|${line.operator}|${line.name}|${date}`);
+  const memo = back?.key === key ? back : null;
+  back = null;
+  let data = $state.raw<LineResponse | null>(memo?.data ?? null);
   let err = $state<false | "error" | "warming">(false);
   let attempt = $state(0);
-  let dirIdx = $state(0);
+  let dirIdx = $state(memo?.dirIdx ?? 0);
   /* expanded row of the direction */
-  let open = $state<number | null>(null);
+  let open = $state<number | null>(memo?.open ?? null);
+  let scroller = $state<HTMLDivElement>();
+  onMount(() => {
+    if (memo && scroller) scroller.scrollTop = memo.scroll;
+  });
+  /* a view put back already has its answer */
+  let kept = memo != null;
   /* Warsaw minute of the day and date, for dimming departures already gone */
   let today = $state(todayISO());
   let clock = $state(Math.floor(nowSecs() / 60));
@@ -94,6 +120,10 @@
   const op = $derived(line.operator === "MZK" ? "MZK" : "KB");
   $effect(() => {
     void attempt;
+    if (kept) {
+      kept = false;
+      return;
+    }
     const ctrl = new AbortController();
     const p = new URLSearchParams({ name, op, date });
     fetchJSON<LineResponse>(cityUrl(`/api/line?${p.toString()}`, city), { signal: ctrl.signal })
@@ -109,7 +139,7 @@
 
   const dirs = $derived.by(() => {
     const d = data;
-    return d ? splitDirections(d.variants).map((ix) => buildDirection(d.variants, ix)) : [];
+    return d ? splitDirections(d.variants).map((ix) => buildDirection(d.variants, ix, displayStopName)) : [];
   });
   const dir = $derived(dirs[dirIdx] ?? null);
   $effect(() => {
@@ -148,22 +178,54 @@
     dirIdx = (dirIdx + 1) % dirs.length;
     open = null;
   }
+
+  function showCourse(r: LineRow, i: number) {
+    const d = data;
+    if (!d || !r.trips[i]) return;
+    back = { key, data: d, dirIdx, open, scroll: scroller?.scrollTop ?? 0 };
+    onShowStatic(r.trips[i], warsawDayTs(d.date, r.times[i] * 60), resolveStop(r.id));
+  }
 </script>
 
-<!-- Departures at one stop as an hour grid; the ones already gone today are dimmed. -->
-{#snippet hourGrid(mins: number[], nowMin: number | null)}
-  <dl class="grid grid-cols-[2.25rem_1fr] gap-x-2 gap-y-1 text-[13px] tabular-nums">
-    {#each [...byHour(mins)] as [h, list] (h)}
+<!-- Departures at one stop as an hour grid, each one opening its course; the ones already gone today are dimmed,
+     the next one is marked as on the stop's timetable, a course of another pattern carries its letter, explained
+     under the grid. -->
+{#snippet hourGrid(r: LineRow, nowMin: number | null)}
+  {@const nextIdx = nowMin == null ? -1 : r.times.findIndex((m) => m >= nowMin)}
+  {@const notes = new Map(dir?.legend.map((l) => [l.mark, l.note]))}
+  {@const used = dir?.legend.filter((l) => r.marks.includes(l.mark)) ?? []}
+  <dl class="grid grid-cols-[2.25rem_1fr] gap-x-1 gap-y-0.5 rounded-2xl bg-surface-2 px-2 py-1.5 tabular-nums">
+    {#each [...byHour(r.times)] as [h, list] (h)}
       <div class="contents">
-        <dt class="font-semibold text-text">{pad(h % 24)}</dt>
-        <dd class="flex flex-wrap gap-x-2.5">
-          {#each list as m, i (i)}
-            <span class={nowMin != null && m < nowMin ? "text-text-faint" : "text-text"}>{pad(m % 60)}</span>
+        <dt class="pl-1 text-[14px] font-semibold leading-[30px] text-text">{pad(h % 24)}</dt>
+        <dd class="flex flex-wrap gap-0.5">
+          {#each list as i (i)}
+            {@const m = r.times[i]}
+            {@const mk = r.marks[i]}
+            <button
+              type="button"
+              disabled={!r.trips[i]}
+              aria-label={`Kurs o ${hhmm(m)}${mk ? `, ${notes.get(mk)}` : ""}`}
+              aria-current={i === nextIdx ? "time" : undefined}
+              onclick={() => showCourse(r, i)}
+              class="tap flex h-[30px] min-w-10 items-center justify-center rounded-[10px] px-1 text-[14px] {i === nextIdx
+                ? 'bg-primary-dim font-bold text-primary'
+                : `font-medium hover:bg-tint/5 ${nowMin != null && m < nowMin ? 'text-text-faint' : 'text-text'}`}"
+            >
+              {pad(m % 60)}{#if mk}<span class="-mt-2 ml-px text-[10px] font-bold">{mk}</span>{/if}
+            </button>
           {/each}
         </dd>
       </div>
     {/each}
   </dl>
+  {#if used.length}
+    <ul class="mt-2 flex flex-col gap-0.5 px-1 text-[12px] text-text-mute">
+      {#each used as l (l.mark)}
+        <li><span class="mr-1.5 font-bold text-text">{l.mark}</span>{l.note}</li>
+      {/each}
+    </ul>
+  {/if}
 {/snippet}
 
 <BottomSheet {desktop} {onClose} ariaLabel={`Linia ${line.name}`} initialSnap="half">
@@ -172,7 +234,7 @@
       <div class="flex items-center gap-3">
         <LineBadge line={line.name} operator={line.operator} {city} agency={line.agency} big />
         <div class="min-w-0 flex-1">
-          <h2 class="flex min-w-0 items-center gap-1 text-[16px] font-semibold leading-tight tracking-tight text-text">
+          <h2 class="flex min-w-0 items-center gap-1 text-[20px] font-semibold leading-tight tracking-tight text-text">
             {#if dir}<Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" /><span class="sr-only">kierunek</span>{/if}
             <span class="truncate">{dir ? displayStopName(dir.headsign) : `Linia ${line.name}`}</span>
           </h2>
@@ -184,19 +246,29 @@
                 : "brak wozów na trasie"}
           </p>
         </div>
-        {#if dirs.length > 1}
-          <IconButton label="Zmień kierunek" onClick={swap}>
-            <Icon icon={ArrowsDownUpIcon} />
+        <div class="flex shrink-0 items-center gap-1">
+          {#if dirs.length > 1}
+            <!-- 40 px tile, its ::after keeps the hit area 44 px -->
+            <button
+              type="button"
+              onclick={swap}
+              aria-label="Zmień kierunek"
+              title="Zmień kierunek"
+              class="tap relative grid size-10 shrink-0 place-items-center rounded-[14px] bg-tint/8 text-[18px] text-text after:absolute after:-inset-0.5 hover:bg-tint/12"
+            >
+              <Icon icon={ArrowsDownUpIcon} />
+            </button>
+          {/if}
+          <IconButton label="Zamknij" onClick={onClose}>
+            <Icon icon={XIcon} />
           </IconButton>
-        {/if}
-        <IconButton label="Zamknij" onClick={onClose}>
-          <Icon icon={XIcon} />
-        </IconButton>
+        </div>
       </div>
     </header>
   {/snippet}
 
   <div
+    bind:this={scroller}
     class="kb-scroll h-full overflow-y-auto pb-4"
     style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)"
   >
@@ -279,7 +351,7 @@
             {#if expanded}
               <div class="pb-3 pl-12 pr-4 pt-1">
                 {#if r.times.length > 0}
-                  {@render hourGrid(r.times, nowMin)}
+                  {@render hourGrid(r, nowMin)}
                 {:else}
                   <p class="text-[12.5px] text-text-faint">
                     {i === rows.length - 1 ? (rail ? "Stacja końcowa." : "Przystanek końcowy.") : "Tu kursy tylko kończą bieg."}

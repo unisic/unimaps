@@ -25,6 +25,8 @@
     onOpenLine: (l: LineInfo, city?: City) => void;
     onClearView: () => void;
     onOpenNearby: () => void;
+    /** a phone's "W pobliżu" chip under the pill, shown when MapApp would show NearbyButton */
+    showNearby: boolean;
     onOpenConnections?: () => void;
     /** an address from the search; absent = no address search */
     onPickPlace?: (g: GeoHit) => void;
@@ -32,11 +34,19 @@
     operatorFilter: "all" | "kb" | "mzk";
     onOperatorFilter: (op: "all" | "kb" | "mzk") => void;
     onShowToast?: (msg: string) => void;
+    /** the settings: MapApp binds it, a phone's bottom nav and avatar open its SettingsView page */
+    menu?: boolean;
+    /** md+: the settings are this bar's dropdown menu */
+    desktop: boolean;
+    /** a phone's search pill, at the bottom over the tab bar: shown over the bare map only, like the tab bar */
+    pill: boolean;
+    /** a phone's search input has focus: MapApp hides the tab bar and the pill takes its place over the keyboard */
+    searching?: boolean;
   }
 </script>
 
 <script lang="ts">
-  import type { Snippet } from "svelte";
+  import { tick, untrack, type Snippet } from "svelte";
 
   import Icon from "@/components/Icon.svelte";
   import {
@@ -44,10 +54,10 @@
     BugIcon,
     CardsIcon,
     CaretDownIcon,
+    ClockIcon,
     DownloadSimpleIcon,
     HeartIcon,
     MoonIcon,
-    NavigationArrowIcon,
     SlidersHorizontalIcon,
     SunIcon,
     XIcon,
@@ -55,15 +65,23 @@
   } from "@/components/icon-paths";
   import CityCard from "@/components/city/CityCard.svelte";
   import TopBarSearch from "@/components/TopBarSearch.svelte";
-  import { BASE_LAYERS } from "@/components/topbar";
+  import MapCredits from "@/components/MapCredits.svelte";
+  import {
+    LAYER_OPTIONS,
+    OP_DOT,
+    OPERATOR_OPTIONS,
+    THEME_OPTIONS,
+  } from "@/components/topbar";
+  import { CHIP } from "@/components/ui";
   import Segmented from "@/components/ui/Segmented.svelte";
   import SwitchRow from "@/components/ui/SwitchRow.svelte";
   import { announcer, setAnnouncer } from "@/lib/client/announcer";
-  import { CITY, getPageCity, PAGE_CITIES, switchCity, withCity } from "@/lib/client/city";
+  import { getPageCity, PAGE_CITIES, switchCity, withCity } from "@/lib/client/city";
   import { isFleetCity } from "@/lib/client/fleet";
   import { IOS_INSTALL_HINT, install, promptInstall } from "@/lib/client/install";
+  import { prefersReducedMotion } from "@/lib/client/motion";
   import { setSmoothMotion, smoothMotion } from "@/lib/client/smoothMotion";
-  import { setThemePref, themePref, type ThemePref } from "@/lib/client/theme";
+  import { setThemePref, themePref } from "@/lib/client/theme";
 
   let {
     count,
@@ -82,56 +100,71 @@
     onOpenLine,
     onClearView,
     onOpenNearby,
+    showNearby,
     onOpenConnections,
     onPickPlace,
     searchRef,
     operatorFilter,
     onOperatorFilter,
     onShowToast,
+    menu = $bindable(false),
+    desktop,
+    pill,
+    searching = $bindable(false),
   }: TopBarProps = $props();
-
-  const OP_DOT = { kb: "bg-kb", mzk: "bg-mzk", gzm: "bg-gzm" } as const;
-
-  const OPERATOR_OPTIONS: { id: "all" | "kb" | "mzk"; label: string; title?: string }[] = [
-    { id: "all", label: "Wszyscy" },
-    { id: "kb", label: "KB", title: "Komunikacja Beskidzka" },
-    { id: "mzk", label: "MZK", title: "MZK Bielsko-Biała" },
-  ];
-
-  const THEME_OPTIONS: Array<{ id: ThemePref; label: string }> = [
-    { id: "system", label: "Auto" },
-    { id: "light", label: "Jasny" },
-    { id: "dark", label: "Ciemny" },
-  ];
 
   const LAYER_LEAD: Record<BaseLayerId, IconDef> = {
     kb: SunIcon,
     dark: MoonIcon,
   };
 
-  const LAYER_OPTIONS = (Object.keys(BASE_LAYERS) as BaseLayerId[]).map((id) => ({ id, label: BASE_LAYERS[id].name }));
-
-  let menu = $state(false);
   let cityPick = $state(false);
   const closeMenuOnDropdown = (isOpen: boolean) => {
     if (isOpen) menu = false;
   };
   let root = $state<HTMLDivElement>();
+  let pillEl = $state<HTMLDivElement>();
   let menuBtn = $state<HTMLButtonElement>();
   let menuEl = $state<HTMLDivElement>();
   const city = getPageCity();
   const bb = city === "bb";
+  /* a chip over the map, 34 px (CHIP is a sheet's 32; the row is phone-only, so the max-md: override always wins):
+     glass on the map's shadow */
+  const MAP_CHIP = `${CHIP} pointer-events-auto max-md:h-[34px] glass rounded-[18px] px-3.5 text-text shadow-[var(--shadow-float)] ring-1 ring-inset ring-hairline`;
+
+  /* a hidden pill (display: none) takes the focus from its input: the flag goes with it, whatever focusout the engine sends */
+  $effect(() => {
+    if (!pill) searching = false;
+  });
+
+  /* a phone's pill drops onto the keyboard while the input has focus and rises back after it: the class swap moves
+     it at once, this plays the way between, measured before and after the swap (WAAPI takes no var(): --ease-spring) */
+  let flip: Animation | undefined;
+  $effect.pre(() => {
+    void searching;
+    const el = untrack(() => pillEl);
+    if (!el) return;
+    const y0 = el.getBoundingClientRect().top;
+    void tick().then(() => {
+      const dy = y0 - el.getBoundingClientRect().top;
+      flip?.cancel();
+      if (dy && !prefersReducedMotion())
+        flip = el.animate({ translate: [`0 ${dy}px`, "0 0"] }, { duration: 320, easing: "cubic-bezier(0.32, 0.72, 0, 1)" });
+    });
+  });
 
   /* close the menu on outside tap or Escape; focus inside it goes back to the button instead of <body> */
   $effect(() => {
-    if (!menu) return;
+    if (!menu || !desktop) return;
+    cityPick = false;
+    searchRef?.current?.blur();
     const close = () => {
       const refocus = menuEl?.contains(document.activeElement);
       menu = false;
       if (refocus) menuBtn?.focus();
     };
     const onDown = (e: PointerEvent) => {
-      if (root && !root.contains(e.target as Node)) close();
+      if (root && e.target instanceof Node && !root.contains(e.target)) close();
     };
     // capture phase: BottomSheet's window listener, registered first, would close the sheet under the menu too
     const onKey = (e: KeyboardEvent) => {
@@ -173,12 +206,25 @@
   </div>
 {/snippet}
 
+<!-- a phone: fixed at the bottom, 80 px over the safe area (the tab bar's 12 + 58 and a 10 px gap), 16 px while the
+     input has focus (the tab bar is hidden then), the results opening upwards; md+: centred at the top -->
 <div
   bind:this={root}
-  class="absolute left-3 top-[calc(env(safe-area-inset-top,0px)+0.75rem)] z-[1002] w-[min(440px,calc(100vw-24px))] md:left-1/2 md:-translate-x-1/2"
+  class="z-[1002] max-md:fixed max-md:inset-x-3 max-md:flex max-md:flex-col-reverse {searching
+    ? 'max-md:bottom-[calc(env(safe-area-inset-bottom,0px)+16px)]'
+    : 'max-md:bottom-[calc(env(safe-area-inset-bottom,0px)+80px)]'} md:absolute md:left-1/2 md:top-[calc(env(safe-area-inset-top,0px)+0.75rem)] md:w-[min(440px,calc(100vw-24px))] md:-translate-x-1/2"
 >
-  <!-- Search pill with live inline search input -->
-  <div class="surface flex h-12 items-center gap-1 rounded-full pl-3.5 pr-1.5">
+  <!-- Search pill with live inline search input. md+ spells .surface out: that class is unlayered CSS, a phone's
+       bg-surface-2 utility could not override it. `searching` follows the input's own focus: TopBarSearch's
+       isFocused outlives a tap on the map while the query is empty -->
+  <div
+    bind:this={pillEl}
+    onfocusin={(e) => (searching = e.target instanceof HTMLInputElement)}
+    onfocusout={() => (searching = false)}
+    class="flex items-center rounded-full shadow-[var(--shadow-float)] max-md:glass max-md:h-[52px] max-md:gap-3 max-md:px-[18px] max-md:ring-1 max-md:ring-inset max-md:ring-hairline md:h-12 md:gap-1 md:border md:border-hairline md:bg-surface md:pl-3.5 md:pr-1.5 {pill
+      ? ''
+      : 'max-md:hidden'}"
+  >
     <TopBarSearch
       {stops}
       {railStops}
@@ -201,14 +247,14 @@
       onDropdownChange={closeMenuOnDropdown}
     />
 
-    <!-- Active operator filter: visible only while it hides part of the fleet -->
+    <!-- Active operator filter: visible only while it hides part of the fleet; a phone's Ustawienia page says it -->
     {#if operatorFilter !== "all"}
       <button
         type="button"
         onclick={() => onOperatorFilter("all")}
         aria-label="Filtr przewoźnika: {operatorFilter.toUpperCase()}. Pokaż wszystkich"
         title="Pokaż wszystkich przewoźników"
-        class="tap flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-tint/8 pl-2.5 pr-2 text-[12px] font-semibold text-text hover:bg-tint/12"
+        class="tap flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-tint/8 pl-2.5 pr-2 text-[12px] font-semibold text-text hover:bg-tint/12 max-md:hidden"
       >
         {@render operatorDot(operatorFilter)}{operatorFilter.toUpperCase()}<Icon
           icon={XIcon}
@@ -217,9 +263,9 @@
       </button>
     {/if}
 
-    <!-- Online vehicles count -->
+    <!-- Online vehicles count; md+ only, the phone's pill holds the search alone -->
     <span
-      class="flex shrink-0 items-center gap-1.5 px-2 text-[12.5px] font-semibold tabular-nums text-text-mute"
+      class="flex shrink-0 items-center gap-1.5 px-2 text-[12.5px] font-semibold tabular-nums text-text-mute max-md:hidden"
       title={offline ? "Brak połączenia" : "Pojazdy online"}
     >
       <span class="sr-only">
@@ -229,19 +275,15 @@
       ></span><span aria-hidden="true">{count ?? "…"}</span>
     </span>
 
-    <!-- Map settings button -->
+    <!-- Settings and city, md+: the menu holds both (a phone's are the tab bar's Ustawienia page) -->
     <button
       bind:this={menuBtn}
       type="button"
-      aria-label="Ustawienia mapy"
+      aria-label="Ustawienia i miasto"
       aria-expanded={menu}
-      title="Ustawienia mapy"
-      onclick={() => {
-        menu = !menu;
-        cityPick = false;
-        searchRef?.current?.blur();
-      }}
-      class="tap grid h-10 w-10 shrink-0 place-items-center rounded-full text-[19px] md:h-9 md:w-9 md:text-[18px] {menu
+      title="Ustawienia i miasto"
+      onclick={() => (menu = !menu)}
+      class="tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-[18px] max-md:hidden {menu
         ? 'bg-tint/10 text-text'
         : 'text-text-mute hover:bg-tint/8 hover:text-text'}"
     >
@@ -249,159 +291,154 @@
     </button>
   </div>
 
-  <!-- Settings dropdown menu -->
-  {#if menu}
-    <!-- 5rem = the bar above (top offset + height + gap) and safe-area margin below -->
+  <!-- a phone's chips along the top edge, hidden under the results. The scroller clips: its padding keeps the
+       chips' shadow and focus ring inside it -->
+  {#if !menu && !searching && showNearby}
+    <div
+      class="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top,0px)+7px)] flex gap-2 overflow-x-auto px-3 pb-8 pt-2.5 [scrollbar-width:none] md:hidden"
+    >
+      <button
+        type="button"
+        onclick={onOpenNearby}
+        aria-label="Odjazdy w pobliżu"
+        title="Odjazdy w pobliżu"
+        class={MAP_CHIP}
+      >
+        <Icon icon={ClockIcon} size={16} class="shrink-0" />W pobliżu
+      </button>
+    </div>
+  {/if}
+
+  <!-- Settings dropdown menu, md+ (a phone's is MapApp's SettingsView) -->
+  {#if menu && desktop}
+    <!-- 5.5rem = the bar above (top offset + height + gap) and a margin below. The fill sits on this box and the
+         scroll on the one inside: beside a scroller with an opaque fill Chrome stopped drawing the map's canvas in a
+         band (Leaflet's grey container showed through) -->
     <div
       bind:this={menuEl}
-      class="surface kb-scroll mt-2 max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-5.5rem)] origin-top-right overflow-y-auto rounded-[20px] p-2 text-[13.5px] animate-drop"
+      class="surface mt-2 flex max-h-[calc(100dvh-env(safe-area-inset-top,0px)-env(safe-area-inset-bottom,0px)-5.5rem)] origin-top-right animate-drop flex-col overflow-hidden rounded-[20px] text-[13.5px]"
     >
-      <!-- the page's city; the others unfold under it: a city is switched once, the settings below are the menu -->
-      <div class="flex flex-col gap-1 px-1">
-        <CityCard id={city} expanded={cityPick} onClick={() => (cityPick = !cityPick)}>
-          {#snippet trailing()}
-            <span class="flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-primary">
-              Zmień<Icon icon={CaretDownIcon} class="text-[12px] transition-transform duration-200 {cityPick ? 'rotate-180' : ''}" />
-            </span>
+      <div class="kb-scroll min-h-0 overflow-y-auto p-2">
+        <!-- the page's city; the others unfold under it: a city is switched once, the settings below are the menu -->
+        <div class="flex flex-col gap-1 px-1">
+          <CityCard id={city} expanded={cityPick} onClick={() => (cityPick = !cityPick)}>
+            {#snippet trailing()}
+              <span class="flex shrink-0 items-center gap-1 text-[12.5px] font-medium text-primary">
+                Zmień<Icon icon={CaretDownIcon} class="text-[12px] transition-transform duration-200 {cityPick ? 'rotate-180' : ''}" />
+              </span>
+            {/snippet}
+          </CityCard>
+          {#if cityPick}
+            <div class="flex flex-col gap-1 animate-fade">
+              {#each PAGE_CITIES.filter((c) => c !== city) as c (c)}
+                <CityCard id={c} onClick={() => switchCity(c)} />
+              {/each}
+            </div>
+          {/if}
+        </div>
+
+        <div class="mt-2 border-t border-hairline pt-1">
+          {@render menuLabel("Mapa")}
+          {#if LAYER_OPTIONS.length > 1}
+            {#snippet layerPick()}
+              <Segmented label="Styl mapy" value={baseLayer} options={LAYER_OPTIONS} onChange={onBaseLayer} lead={layerLead} />
+            {/snippet}
+            {@render setting("Styl", layerPick)}
+          {/if}
+          {#if bb}
+            {#snippet operatorPick()}
+              <Segmented
+                label="Wybór przewoźnika"
+                value={operatorFilter}
+                options={OPERATOR_OPTIONS}
+                onChange={onOperatorFilter}
+                lead={operatorLead}
+              />
+            {/snippet}
+            {@render setting("Przewoźnik", operatorPick)}
+          {/if}
+          <SwitchRow checked={stopsVisible} onToggle={onToggleStops} label="Przystanki na mapie" />
+          <SwitchRow
+            checked={smoothMotion.current}
+            onToggle={() => setSmoothMotion(!smoothMotion.current)}
+            label="Płynny ruch pojazdów"
+            hint="Szacuje pozycję autobusu między aktualizacjami"
+          />
+          <!-- recordings exist for GZM only -->
+          {#if city === "gzm"}
+            <SwitchRow
+              checked={announcer.current}
+              onToggle={() => setAnnouncer(!announcer.current)}
+              label="Zapowiedzi przystanków"
+              hint="Głosowo podaje następny przystanek w otwartym kursie"
+            />
+          {/if}
+        </div>
+
+        <div class="mt-1 border-t border-hairline pt-1">
+          {@render menuLabel("Aplikacja")}
+          {#snippet themePick()}
+            <Segmented label="Motyw aplikacji" value={themePref.current} options={THEME_OPTIONS} onChange={setThemePref} />
           {/snippet}
-        </CityCard>
-        {#if cityPick}
-          <div class="flex flex-col gap-1 animate-fade">
-            {#each PAGE_CITIES.filter((c) => c !== city) as c (c)}
-              <CityCard id={c} onClick={() => switchCity(c)} />
-            {/each}
+          {@render setting("Motyw", themePick)}
+        </div>
+
+        <!-- the fleet tracker exists for BB (MZK) and the "fleet" cities only: /brygady?city=<other> would show BB -->
+        {#if isFleetCity(city)}
+          <a
+            href="/brygady{withCity('', city)}"
+            class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5 active:bg-tint/8"
+          >
+            <Icon icon={CardsIcon} class="text-[17px] text-text-mute" />
+            <span class="flex-1">Karty brygad i tabor na żywo</span>
+            {@render arrow()}
+          </a>
+        {/if}
+        {#if install.current === "prompt"}
+          <button
+            type="button"
+            onclick={() => void promptInstall()}
+            class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text hover:bg-tint/5 active:bg-tint/8"
+          >
+            <Icon icon={DownloadSimpleIcon} class="text-[17px] text-text-mute" />
+            <span class="flex-1">Zainstaluj aplikację</span>
+            {@render arrow()}
+          </button>
+        {/if}
+        {#if install.current === "ios"}
+          <div class="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-text">
+            <Icon icon={DownloadSimpleIcon} class="mt-0.5 shrink-0 text-[17px] text-text-mute" />
+            <span class="flex flex-col gap-0.5">
+              <span>Zainstaluj aplikację</span>
+              <span class="text-[12px] leading-snug text-text-mute">
+                {IOS_INSTALL_HINT}. Powiadomienia działają tylko w zainstalowanej aplikacji.
+              </span>
+            </span>
           </div>
         {/if}
-      </div>
-
-      <div class="mt-2 border-t border-hairline pt-1">
-        {@render menuLabel("Mapa")}
-        {#if LAYER_OPTIONS.length > 1}
-          {#snippet layerPick()}
-            <Segmented label="Styl mapy" value={baseLayer} options={LAYER_OPTIONS} onChange={onBaseLayer} lead={layerLead} />
-          {/snippet}
-          {@render setting("Styl", layerPick)}
-        {/if}
-        {#if bb}
-          {#snippet operatorPick()}
-            <Segmented
-              label="Wybór przewoźnika"
-              value={operatorFilter}
-              options={OPERATOR_OPTIONS}
-              onChange={onOperatorFilter}
-              lead={operatorLead}
-            />
-          {/snippet}
-          {@render setting("Przewoźnik", operatorPick)}
-        {/if}
-        <SwitchRow checked={stopsVisible} onToggle={onToggleStops} label="Przystanki na mapie" />
-        <SwitchRow
-          checked={smoothMotion.current}
-          onToggle={() => setSmoothMotion(!smoothMotion.current)}
-          label="Płynny ruch pojazdów"
-          hint="Szacuje pozycję autobusu między aktualizacjami"
-        />
-        <!-- recordings exist for GZM only -->
-        {#if city === "gzm"}
-          <SwitchRow
-            checked={announcer.current}
-            onToggle={() => setAnnouncer(!announcer.current)}
-            label="Zapowiedzi przystanków"
-            hint="Głosowo podaje następny przystanek w otwartym kursie"
-          />
-        {/if}
-      </div>
-
-      <div class="mt-1 border-t border-hairline pt-1">
-        {@render menuLabel("Aplikacja")}
-        {#snippet themePick()}
-          <Segmented label="Motyw aplikacji" value={themePref.current} options={THEME_OPTIONS} onChange={setThemePref} />
-        {/snippet}
-        {@render setting("Motyw", themePick)}
-      </div>
-
-      <!-- the fleet tracker exists for BB (MZK) and the "fleet" cities only: /brygady?city=<other> would show BB -->
-      {#if isFleetCity(city)}
         <a
-          href="/brygady{withCity('', city)}"
+          href="https://ko-fi.com/unisic"
+          target="_blank"
+          rel="noopener noreferrer"
           class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5 active:bg-tint/8"
         >
-          <Icon icon={CardsIcon} class="text-[17px] text-text-mute" />
-          <span class="flex-1">Karty brygad i tabor na żywo</span>
+          <Icon icon={HeartIcon} weight="fill" class="text-[17px] text-primary" />
+          <span class="flex-1">Wesprzyj nas</span>
           {@render arrow()}
         </a>
-      {/if}
-      {#if install.current === "prompt"}
-        <button
-          type="button"
-          onclick={() => void promptInstall()}
-          class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text hover:bg-tint/5 active:bg-tint/8"
+        <a
+          href="https://github.com/unisic/unimaps/issues/new"
+          target="_blank"
+          rel="noopener"
+          class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5 active:bg-tint/8"
         >
-          <Icon icon={DownloadSimpleIcon} class="text-[17px] text-text-mute" />
-          <span class="flex-1">Zainstaluj aplikację</span>
+          <Icon icon={BugIcon} class="text-[17px] text-text-mute" />
+          <span class="flex-1">Zgłoś błąd lub pomysł</span>
           {@render arrow()}
-        </button>
-      {/if}
-      {#if install.current === "ios"}
-        <div class="flex w-full items-start gap-3 rounded-xl px-3 py-2.5 text-text">
-          <Icon icon={DownloadSimpleIcon} class="mt-0.5 shrink-0 text-[17px] text-text-mute" />
-          <span class="flex flex-col gap-0.5">
-            <span>Zainstaluj aplikację</span>
-            <span class="text-[12px] leading-snug text-text-mute">
-              {IOS_INSTALL_HINT}. Powiadomienia działają tylko w zainstalowanej aplikacji.
-            </span>
-          </span>
-        </div>
-      {/if}
-      <a
-        href="https://ko-fi.com/unisic"
-        target="_blank"
-        rel="noopener noreferrer"
-        class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5 active:bg-tint/8"
-      >
-        <Icon icon={HeartIcon} weight="fill" class="text-[17px] text-primary" />
-        <span class="flex-1">Wesprzyj nas</span>
-        {@render arrow()}
-      </a>
-      <a
-        href="https://github.com/unisic/unimaps/issues/new"
-        target="_blank"
-        rel="noopener"
-        class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5 active:bg-tint/8"
-      >
-        <Icon icon={BugIcon} class="text-[17px] text-text-mute" />
-        <span class="flex-1">Zgłoś błąd lub pomysł</span>
-        {@render arrow()}
-      </a>
+        </a>
 
-      <div
-        class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-hairline px-3 pb-1.5 pt-3 text-[12px] text-text-mute"
-      >
-        {#if !bb}
-          <span class="inline-flex items-center gap-1.5">
-            {@render operatorDot("gzm")}{CITY[city].name}
-          </span>
-        {:else}
-          <span class="inline-flex items-center gap-1.5">
-            {@render operatorDot("kb")}KB
-          </span>
-          <span class="inline-flex items-center gap-1.5">
-            {@render operatorDot("mzk")}MZK
-          </span>
-        {/if}
-        <span class="inline-flex items-center gap-1.5">
-          <Icon icon={NavigationArrowIcon} weight="fill" class="rotate-45 text-[11px]" />kierunek jazdy
-        </span>
+        <MapCredits class="mt-1 border-t border-hairline px-3 pb-1.5 pt-3" />
       </div>
-      <p class="px-3 pb-1.5 text-[11px] leading-snug text-text-faint [&_a]:text-text-mute [&_a:hover]:text-text">
-        Mapa: ©
-        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>,
-        <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>, ©
-        <a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">OpenMapTiles</a>. Trasy:
-        <a href="https://project-osrm.org/" target="_blank" rel="noopener">OSRM</a
-        >{#if CITY[city].attribution}. Dane: {CITY[city].attribution}{/if}.
-        <a href="/prywatnosc">Prywatność i dane</a>
-      </p>
     </div>
   {/if}
 </div>

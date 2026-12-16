@@ -39,6 +39,9 @@ function cubicBezier(x1: number, y1: number, x2: number, y2: number): (t: number
  *  function: the camera glides on the same curve as the sheet it opens with. */
 export const easeSpring = cubicBezier(0.32, 0.72, 0, 1);
 
+/** The design system's `--ease-out-soft`, cubic-bezier(0.22, 1, 0.36, 1); x'(u) ≥ 0.66 */
+export const easeOutSoft = cubicBezier(0.22, 1, 0.36, 1);
+
 /** CSS `ease`, cubic-bezier(0.25, 0.1, 0.25, 1): the fly to a bus starts gently and settles in slowly. */
 export const easeFly = cubicBezier(0.25, 0.1, 0.25, 1);
 

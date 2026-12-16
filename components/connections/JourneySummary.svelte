@@ -3,9 +3,10 @@
   import { fly } from "svelte/transition";
 
   import Icon from "@/components/Icon.svelte";
-  import { ArrowRightIcon, PersonSimpleWalkIcon } from "@/components/icon-paths";
+  import { ClockIcon, PersonSimpleWalkIcon } from "@/components/icon-paths";
+  import ModeIcon from "@/components/ui/ModeIcon.svelte";
   import { delayClass, delayTxt, minsToLeave, operatorColor } from "@/lib/client/format";
-  import { journeySegments, legCity } from "@/lib/client/journey";
+  import { journeySegments, legCity, legMode } from "@/lib/client/journey";
   import { prefersReducedMotion } from "@/lib/client/motion";
   import type { ConnectionItinerary } from "@/lib/client/types";
 
@@ -37,68 +38,77 @@
   const mins = $derived(live ? minsToLeave(it.departureSecs + (delays[0] ?? 0), now) : null);
   const segments = $derived(journeySegments(it));
   const walk = $derived(it.walkMinutes ?? segments.reduce((a, s) => a + (s.kind === "walk" ? s.mins : 0), 0));
+  // past three rides the mode glyphs would push the last line numbers out of a phone-wide strip
+  const glyphs = $derived(segments.filter((s) => s.kind === "ride").length <= 3);
   const xfers = $derived(it.transfersCount === 1 ? "1 przesiadka" : it.transfersCount < 5 ? `${it.transfersCount} przesiadki` : `${it.transfersCount} przesiadek`);
   // the new minute drops in from above, like a departure board; local to the {#key}, so a card's own entrance skips it
   const tick = () => ({ y: "-60%", duration: prefersReducedMotion() ? 0 : 240, easing: quintOut });
 </script>
 
 <span class="block">
-  <span class="flex items-end justify-between gap-3">
-    <span class="flex min-w-0 items-baseline gap-1.5 tabular-nums">
-      <span class="text-[19px] font-semibold tracking-tight text-text">{board?.departureTime ?? it.departureTime}</span>
-      <Icon icon={ArrowRightIcon} class="shrink-0 text-[12px] text-text-faint" />
-      <span class="sr-only">przyjazd</span>
-      <span class="text-[15px] font-medium text-text-mute">{alight?.arrivalTime ?? it.arrivalTime}</span>
-      {#if it.arrivesNextDay}<span class="text-[12px] font-medium text-late" title="Przyjazd następnego dnia">+1 d.</span>{/if}
+  <span class="flex items-center justify-between gap-3">
+    <span class="min-w-0 text-[19px] font-[650] tracking-[-0.02em] tabular-nums text-text">
+      {board?.departureTime ?? it.departureTime}<span aria-hidden="true" class="mx-1 font-medium text-text-mute">→</span><span
+        class="sr-only">przyjazd</span
+      >{alight?.arrivalTime ?? it.arrivalTime}
+      {#if it.arrivesNextDay}<span class="text-[12px] font-medium tracking-normal text-late" title="Przyjazd następnego dnia">+1 d.</span>{/if}
     </span>
-    <span class="shrink-0 text-right leading-none">
-      {#if mins != null}
-        <span class="text-[11px] text-text-mute">{it.accessWalkMins ? (mins ? "wyjdź za" : "wyjdź") : mins ? "za" : ""}</span>
-        <span class="inline-block overflow-hidden align-bottom">
+    {#if mins != null}
+      <span
+        class="inline-flex h-[22px] shrink-0 items-center gap-1 rounded-[11px] px-2 text-[12px] font-semibold tabular-nums {it.accessWalkMins
+          ? 'bg-good/14 text-good'
+          : 'bg-surface-3 text-text-mute'}"
+      >
+        {#if it.accessWalkMins || mins}<span>{it.accessWalkMins ? (mins ? "Wyjdź za" : "Wyjdź") : "za"}</span>{/if}
+        <span class="inline-block overflow-hidden">
           {#key mins}
-            <span in:fly={tick()} class="inline-block text-[24px] font-semibold tracking-tight tabular-nums text-primary"
-              >{mins === 0 ? "teraz" : mins}</span
-            >
+            <span in:fly={tick()} class="inline-block">{mins === 0 ? "teraz" : mins}</span>
           {/key}
         </span>
-        {#if mins > 0}<span class="text-[12px] font-semibold text-primary">min</span>{/if}
-      {:else if dayLabel && dayLabel !== "Dziś"}
-        <span class="text-[12px] font-medium text-text-mute">{dayLabel}</span>
-      {/if}
-    </span>
+        {#if mins > 0}<span>min</span>{/if}
+      </span>
+    {:else if dayLabel && dayLabel !== "Dziś"}
+      <span class="inline-flex h-[22px] shrink-0 items-center rounded-[11px] bg-surface-3 px-2 text-[12px] font-semibold text-text-mute">{dayLabel}</span>
+    {/if}
   </span>
 
   <!-- the strip draws in left to right, the way the journey goes (.journey-strip) -->
   {#if strip}
-    <span class="journey-strip mt-2.5 flex h-[22px] gap-[3px] overflow-hidden rounded-md">
+    <span class="journey-strip mt-3 mb-2.5 flex h-[26px] gap-[3px] overflow-hidden">
       {#each segments as s, i (i)}
         {#if s.kind === "ride"}
+          <!-- no min width: a ride never shrinks below its glyph and number -->
           <span
-            class="flex min-w-[34px] items-center justify-center overflow-hidden rounded-md px-1 text-[12px] font-semibold tabular-nums text-white"
-            style:flex-grow={s.mins}
+            class="flex items-center justify-center gap-[3px] whitespace-nowrap rounded-[7px] px-1.5 text-[12.5px] font-[650] tabular-nums text-white"
+            style:flex="{s.mins} 1 0%"
             style:background={operatorColor(s.leg.operator, s.leg.line, legCity(s.leg), s.leg.agency)}
-            title="Linia {s.leg.line}, {s.mins} min">{s.leg.line}</span
+            title="Linia {s.leg.line}, {s.mins} min"
+            >{#if glyphs}<span class="text-[14px]"><ModeIcon mode={legMode(s.leg)} /></span>{/if}{s.leg.line}</span
           >
         {:else if s.kind === "walk"}
           <span
-            class="flex min-w-[20px] items-center justify-center rounded-md bg-tint/8 text-[12px] text-text-mute"
-            style:flex-grow={s.mins}
+            class="flex min-w-[22px] items-center justify-center rounded-[7px] bg-surface-3 text-[14px] text-text-mute"
+            style:flex="{s.mins} 1 0%"
             title="Pieszo {s.mins} min"><Icon icon={PersonSimpleWalkIcon} /></span
           >
         {:else}
-          <span class="min-w-1 rounded-md bg-tint/4" style:flex-grow={s.mins} title="Czekasz {s.mins} min"></span>
+          <span
+            class="min-w-3 rounded-[7px] bg-[image:repeating-linear-gradient(90deg,var(--color-surface-3)_0_3px,transparent_3px_6px)]"
+            style:flex="{s.mins} 1 0%"
+            title="Czekasz {s.mins} min"
+          ></span>
         {/if}
       {/each}
     </span>
   {/if}
 
-  <span class="mt-2 flex items-center gap-1.5 text-[12px] tabular-nums text-text-mute">
-    <span class="font-medium text-text">{it.totalDurationMins} min</span>
-    <span aria-hidden="true">·</span>
+  <span class="{strip ? '' : 'mt-2'} flex items-center gap-3 text-[12.5px] tabular-nums text-text-mute">
+    <span class="flex items-center gap-1"><Icon icon={ClockIcon} class="text-[14px]" />{it.totalDurationMins} min</span>
     <span>{it.transfersCount ? xfers : "bez przesiadek"}</span>
     {#if walk > 0}
-      <span aria-hidden="true">·</span>
-      <span>{walk} min pieszo</span>
+      <span class="flex items-center gap-1"
+        ><Icon icon={PersonSimpleWalkIcon} class="text-[14px]" />{walk} min<span class="sr-only"> pieszo</span></span
+      >
     {/if}
     {#if delays[0] != null}
       <span class="ml-auto font-medium {delayClass(delays[0])}">{delayTxt(delays[0])}</span>

@@ -83,6 +83,33 @@
   const lineKey = (row: DepartureRow) => `${row.operator ?? ""}:${row.line_name || row.symbol || "?"}`;
   const onLine = (row: DepartureRow, sel: string | null) => sel == null || lineKey(row) === sel;
 
+  /* the stuck tabs ride this far into the scroller's top edge: of their 14 px top padding 4 stay under the bar */
+  const TUCK = 10;
+  /* the bar's round buttons: 20 px glyphs in the text colour, a pressed one (the starred stop) keeps its primary */
+  const BAR_ICONS = "flex *:text-[20px] *:not-aria-pressed:text-text";
+  /* a board row: the 62 px departure card of the grouped list */
+  const ROW =
+    "tap-row flex min-h-[62px] w-full min-w-0 items-center gap-3 rounded-[inherit] py-2 pl-3 pr-3.5 text-left hover:bg-tint/5 active:bg-tint/8";
+
+  /** One minute of the "Rozkład" grid. `mark`: the legend letter of a course unlike its group (destination, stand). */
+  interface TtCell {
+    s: SchedItem;
+    key: string;
+    mark: string | null;
+    label: string;
+  }
+  /** A line and direction of the "Rozkład" grid, an hour per row. */
+  interface TtGroup {
+    key: string;
+    line: string;
+    operator?: DepartureRow["operator"];
+    agency?: string;
+    dir: string;
+    plat: string;
+    rows: { hour: string; cells: TtCell[] }[];
+    legend: string[];
+  }
+
   type Ext = ReturnType<typeof boardExtension<SchedItem>>;
 
   /** Filtered AFTER boardExtension: which timetable rows the live board already lists must not depend on the filter. */
@@ -112,15 +139,17 @@
   import {
     CalendarBlankIcon,
     CaretDownIcon,
-    CaretRightIcon,
     CaretUpIcon,
+    CheckIcon,
+    DotsThreeVerticalIcon,
     PathIcon,
+    PersonSimpleWalkIcon,
     RssSimpleIcon,
     WarningCircleIcon,
     WheelchairIcon,
     XIcon,
   } from "@/components/icon-paths";
-  import { chip } from "@/components/ui";
+  import { chip, CHIP, CHIP_OFF } from "@/components/ui";
   import EmptyState from "@/components/ui/EmptyState.svelte";
   import ErrorState from "@/components/ui/ErrorState.svelte";
   import IconButton from "@/components/ui/IconButton.svelte";
@@ -144,7 +173,7 @@
     operatorColor,
     withoutRequestTail,
   } from "@/lib/client/format";
-  import { formatDistance, formatWalk } from "@/lib/client/geo";
+  import { formatWalk } from "@/lib/client/geo";
   import { createLivePoll, LIVE_STALE_MS, type LivePoll } from "@/lib/client/live-poll";
   import { isReplacementBus, trainLabel, viaText } from "@/lib/client/rail";
   import { loadDay, NO_WARNINGS, type Warnings } from "@/lib/client/timetable";
@@ -154,6 +183,7 @@
     AUTO_AHEAD_SEC,
     autoLaterHorizon,
     compareLines,
+    delayMinutes,
     etaClock,
     etaLabel,
     hhmm,
@@ -170,6 +200,7 @@
     type Timing,
   } from "@/lib/shared/departures";
   import { agencyStyle } from "@/lib/shared/cities";
+  import { gzmStopKey } from "@/lib/shared/gzm-stop-key";
 
   let {
     stop,
@@ -229,6 +260,85 @@
   const isStation = $derived(isBusStation(stop.name, stop));
   /* the stop's network: a rail station's lines take that network's colours on any page */
   const stopCity = $derived(cityOfId(stop.designator));
+  /* the title and its post badge: a zbiorkom pole's number is the tail of its name, a BB stop's is its symbol */
+  const head = $derived.by(() => {
+    const raw = stop.onRequest ? withoutRequestTail(stop.name) : stop.name;
+    if (stop.operator !== "GZM" || stop.rail) return { name: displayStopName(raw), post: stop.symbol ?? "" };
+    const key = gzmStopKey(raw);
+    return { name: displayStopName(key), post: raw.slice(key.length).trim() };
+  });
+
+  /* the big title scrolled out under the stuck tabs: the bar takes the name and the tabs' tone (an observer, no
+     scroll handler); the ⋮ leaves the bar then, so its menu closes */
+  let titleEl: HTMLDivElement | undefined = $state();
+  let collapsed = $state(false);
+  $effect(() => {
+    const root = scrollEl;
+    const el = titleEl;
+    if (!root || !el) return;
+    const io = new IntersectionObserver(
+      ([e]) => {
+        collapsed = !e.isIntersecting;
+        if (collapsed) menuAt = null;
+      },
+      { root, rootMargin: `${TUCK}px 0px 0px 0px` },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  });
+
+  /* the ⋮ menu's anchor (viewport px) while it is open, flipped upward if near the bottom */
+  let menuAt = $state.raw<{ top?: number; bottom?: number; right: number; maxH: number } | null>(null);
+  let menuBtn: HTMLButtonElement | undefined = $state();
+  let menuEl: HTMLDivElement | undefined = $state();
+
+  /** Mounts the fixed menu on document.body so BottomSheet's translate3d does not trap its containing block. */
+  function portal(node: HTMLElement) {
+    document.body.appendChild(node);
+    return {
+      destroy() {
+        node.remove();
+      },
+    };
+  }
+
+  /* close the ⋮ menu on a tap outside (including sheet drags), resize, or Escape (claimed: the sheet stays open) */
+  $effect(() => {
+    if (!menuAt) return;
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (!menuEl?.contains(t) && !menuBtn?.contains(t)) menuAt = null;
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      menuAt = null;
+      menuBtn?.focus();
+    };
+    const onDismiss = () => (menuAt = null);
+    document.addEventListener("pointerdown", onDown);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", onDismiss);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", onDismiss);
+    };
+  });
+
+  function menuPos(): { top?: number; bottom?: number; right: number; maxH: number } | null {
+    const r = menuBtn?.getBoundingClientRect();
+    if (!r) return null;
+    const right = Math.max(12, window.innerWidth - r.right);
+    const spaceBelow = window.innerHeight - r.bottom - 18;
+    const spaceAbove = r.top - 18;
+    // at the peek snap the button sits near the bottom: open upward so the menu never clips off-screen
+    if (spaceBelow < 220 && spaceAbove > spaceBelow) {
+      return { bottom: window.innerHeight - r.top + 6, right, maxH: Math.max(160, spaceAbove) };
+    }
+    return { top: r.bottom + 6, right, maxH: Math.max(160, spaceBelow) };
+  }
 
   /* live departures: poll controller (lib/client/live-poll), 10 s cadence while visible, per-request timeout,
      backoff, immediate catch-up on visibility/pageshow/focus/online, never two requests in flight, a failing
@@ -322,7 +432,6 @@
   const lifeAc = new AbortController();
   onDestroy(() => {
     lifeAc.abort();
-    cancelAnimationFrame(thumbRaf);
     for (const ac of dayAborts.values()) ac.abort();
     dayAborts.clear();
     dayLoads.clear();
@@ -559,7 +668,92 @@
   });
   const ttHiddenCount = $derived(ttWindowed ? (ttItems?.length ?? 0) - ttVisibleHours.reduce((n, h) => n + h.items.length, 0) : 0);
 
+  /* the grid of a bus stop's day (a rail station keeps its list: trains carry numbers and platforms) */
+  const ttGroups = $derived.by((): TtGroup[] => {
+    const items = ttItems;
+    const first = ttVisibleHours[0];
+    const last = ttVisibleHours[ttVisibleHours.length - 1];
+    if (!items || stop.rail || !first || !last) return [];
+    const platOf = (s: SchedItem) => formatPlatform(s.row.platform, isStation);
+    const counts = new Map<string, Map<string, number>>();
+    for (const s of items) {
+      const lk = lineKey(s.row);
+      const d = s.row.direction ?? "";
+      const m = counts.get(lk) ?? new Map<string, number>();
+      counts.set(lk, m.set(d, (m.get(d) ?? 0) + 1));
+    }
+    const main = new Map<string, [string, number]>();
+    for (const [lk, m] of counts) for (const [d, n] of m) if (n > (main.get(lk)?.[1] ?? 0)) main.set(lk, [d, n]);
+    /* ponytail: a direction with under a third of its line's busiest one is a short working, a letter in that one's
+       grid ("kurs do X"); any other gets a grid of its own. The feeds carry no direction id: per-trip stop patterns
+       would tell a variant from the opposite way */
+    const groupDir = (lk: string, d: string) => {
+      const [md, mn] = main.get(lk) ?? [d, 0];
+      return (counts.get(lk)?.get(d) ?? 0) * 3 < mn ? md : d;
+    };
+    const plats = new Map<string, Map<string, number>>();
+    for (const s of items) {
+      const lk = lineKey(s.row);
+      const gk = `${lk}|${groupDir(lk, s.row.direction ?? "")}`;
+      const p = platOf(s);
+      const m = plats.get(gk) ?? new Map<string, number>();
+      plats.set(gk, m.set(p, (m.get(p) ?? 0) + 1));
+    }
+    const groups = new Map<string, TtGroup & { n: number; marks: Map<string, string> }>();
+    for (let i = first.from; i < last.from + last.items.length; i++) {
+      const s = items[i];
+      const lk = lineKey(s.row);
+      const d = s.row.direction ?? "";
+      const gd = groupDir(lk, d);
+      const gk = `${lk}|${gd}`;
+      let g = groups.get(gk);
+      if (!g) {
+        const plat = [...(plats.get(gk) ?? [])].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+        g = {
+          key: gk,
+          line: s.row.line_name || "?",
+          operator: s.row.operator,
+          agency: s.row.agency,
+          dir: gd,
+          plat,
+          rows: [],
+          legend: [],
+          n: counts.get(lk)?.get(gd) ?? 0,
+          marks: new Map(),
+        };
+        groups.set(gk, g);
+      }
+      const p = platOf(s);
+      const note = [d !== gd && d ? `kurs do ${displayStopName(d)}` : null, p !== g.plat && p ? p : null]
+        .filter(Boolean)
+        .join(", ");
+      let mark: string | null = null;
+      if (note) {
+        mark = g.marks.get(note) ?? null;
+        if (mark == null) {
+          mark = (g.marks.size + 10).toString(36);
+          g.marks.set(note, mark);
+          g.legend.push(`${mark}: ${note}`);
+        }
+      }
+      const time = hhmm(s.planTs);
+      const cell: TtCell = { s, key: ttKeys[i], mark, label: note ? `${time}, ${note}` : time };
+      const row = g.rows[g.rows.length - 1];
+      if (row?.hour === time.slice(0, 2)) row.cells.push(cell);
+      else g.rows.push({ hour: time.slice(0, 2), cells: [cell] });
+    }
+    return [...groups.values()].sort((a, b) => compareLines(a.line, b.line) || b.n - a.n || (a.key < b.key ? -1 : 1));
+  });
+  const ttPast = (s: SchedItem) => ttDay === day0 && s.planTs < nowTs;
+  /** the group's next departure today (the highlighted minute) */
+  const ttNext = (g: TtGroup) => {
+    if (ttDay !== day0) return null;
+    for (const r of g.rows) for (const c of r.cells) if (c.s.planTs >= nowTs) return c.key;
+    return null;
+  };
+
   let scrollEl: HTMLDivElement | undefined = $state();
+  let segH = $state(0);
   /* scrolls when switching tabs, day or line; never when the clock ticks */
   const ttScroll = $derived(tab === "tt" && ttItems !== null ? `${ttDay}|${lineSel}|${ttWindowed ? "w" : "a"}` : null);
   $effect(() => {
@@ -571,36 +765,30 @@
     }
     if (ttScroll == null) return;
     untrack(() => {
-      if (ttWindowed) {
+      const a = ttWindowed ? null : box.querySelector<HTMLElement>("[data-anchor]");
+      if (!a) {
         box.scrollTop = 0;
         return;
       }
-      const sections = box.querySelectorAll<HTMLElement>("section");
-      box.scrollTop = sections[ttAnchorHourIdx]?.offsetTop ?? 0;
+      /* the hour before the next departure (else its line's header) stays in sight, just under the stuck tabs */
+      const t =
+        a.dataset.anchor === "row" ? (a.previousElementSibling ?? a.parentElement?.previousElementSibling ?? a) : a;
+      box.scrollTop += t.getBoundingClientRect().top - box.getBoundingClientRect().top - (segH - TUCK);
     });
   });
 
+  const chipsShown = $derived(tab !== "live" || lines.length > 1 || poles > 1);
   let chipsEl: HTMLDivElement | undefined = $state();
-  /* the days take the whole-stop chip's place on a tab switch: the chips row starts at its first chip again */
+  /* the day chip takes the whole-stop chip's place on a tab switch: the chips row starts at its first chip again */
   $effect(() => {
     void tab;
     if (chipsEl) chipsEl.scrollLeft = 0;
   });
-  const hasChips = $derived(tab !== "live" || lines.length > 1 || poles > 1);
-  /* beside the 159 px tabs a 390 px header leaves the chips 209 px: "Cały przystanek" or the three days fill them */
-  const chipsOwnRow = $derived(lines.length > 1 && (tab !== "live" || poles > 1));
 
-  /* a keyboard switch moves the thumb instantly: the marker lives until the frame after the one that applied it
-     (a single rAF would run before that frame's style recalc and the thumb would still slide) */
-  let thumbInstant = $state(false);
-  let thumbRaf = 0;
   function onTabKeyDown(e: KeyboardEvent) {
     if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
       e.preventDefault();
       const next: Tab = e.key === "Home" ? "live" : e.key === "End" ? "tt" : tab === "live" ? "tt" : "live";
-      thumbInstant = true;
-      cancelAnimationFrame(thumbRaf);
-      thumbRaf = requestAnimationFrame(() => (thumbRaf = requestAnimationFrame(() => (thumbInstant = false))));
       tab = next;
       const root = (e.currentTarget as HTMLElement).parentElement;
       root?.querySelector<HTMLButtonElement>(`[data-tab="${next}"]`)?.focus();
@@ -608,84 +796,7 @@
   }
 </script>
 
-{#snippet chevron()}
-  <Icon icon={CaretRightIcon} class="shrink-0 text-[13px] text-text-faint" />
-{/snippet}
-
-<!-- the chips: the whole stop or the timetable's days, then the line filter; py-1 keeps their 40 px hit areas and
-     their focus rings inside the scroller, which clips. `place` puts it beside the tabs or on a row of its own -->
-{#snippet chipRow(place: string)}
-  <div bind:this={chipsEl} class="flex gap-1.5 overflow-x-auto [scrollbar-width:none] {place}" style:touch-action="pan-x">
-    {#if tab === "live" && poles > 1}
-      <button type="button" aria-pressed={wholeStop} onclick={toggleWhole} class={chip(wholeStop)}>
-        Cały przystanek
-      </button>
-    {:else if tab !== "live"}
-      <div role="group" aria-label="Dzień rozkładu" class="flex shrink-0 gap-1.5">
-        <button type="button" aria-pressed={ttDay === day0} onclick={() => pickDate(null)} class={chip(ttDay === day0)}>
-          Dziś
-        </button>
-        <button type="button" aria-pressed={ttDay === day1} onclick={() => pickDate(day1)} class={chip(ttDay === day1)}>
-          Jutro
-        </button>
-        <!-- the picker covers the chip's 40 px hit area and sits above its ::after: a tap lands on the input itself -->
-        <label
-          class="{chip(ttDay !== day0 && ttDay !== day1)} cursor-pointer select-none overflow-x-clip focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
-        >
-          <Icon icon={CalendarBlankIcon} class="shrink-0" />
-          {ttDay !== day0 && ttDay !== day1 ? formatDayLabel(ttDay, day0) : "Inny dzień"}
-          <input
-            type="date"
-            aria-label="Wybierz dzień rozkładu"
-            min={day0}
-            value={ttDay}
-            onclick={(e) => {
-              try {
-                e.currentTarget.showPicker();
-              } catch {
-                /* no picker API: the native control still opens on tap */
-              }
-            }}
-            onchange={(e) => {
-              const v = e.currentTarget.value;
-              if (v) pickDate(v === day0 ? null : v);
-            }}
-            class="absolute inset-x-0 -top-1 z-[1] h-[calc(100%+0.5rem)] w-full min-w-0 cursor-pointer opacity-0"
-          />
-        </label>
-      </div>
-    {/if}
-    {#if chipsOwnRow}
-      <span class="my-1.5 w-px shrink-0 bg-hairline" aria-hidden="true"></span>
-    {/if}
-    {#if lines.length > 1}
-      <div role="group" aria-label="Pokaż jedną linię" class="flex shrink-0 gap-1.5">
-        <button
-          type="button"
-          aria-pressed={lineSel == null}
-          onclick={() => selectLine(null)}
-          class={chip(lineSel == null)}
-        >
-          Wszystkie
-        </button>
-        {#each lines as [k, l] (k)}
-          <button
-            type="button"
-            aria-pressed={lineSel === k}
-            onclick={() => selectLine(lineSel === k ? null : k)}
-            class="{chip(lineSel === k)} tabular-nums"
-          >
-            <span class="h-2 w-2 rounded-full" style:background={operatorColor(l.operator, l.line, stopCity, l.agency)} aria-hidden="true"
-            ></span>
-            {l.line}
-          </button>
-        {/each}
-      </div>
-    {/if}
-  </div>
-{/snippet}
-
-<!-- a zbiorkom city's or agency's full name truncates when it leads the one-line meta, else it drops whole -->
+<!-- a zbiorkom city's or agency's full name truncates, the KB / MZK tag never does -->
 {#snippet operatorTag(op: keyof typeof OP_DOT, label: string, color?: string)}
   <span class="inline-flex items-center gap-1.5 {op === 'gzm' ? 'min-w-0' : 'shrink-0'}">
     <span class="h-2 w-2 shrink-0 rounded-full {OP_DOT[op]}" style:background={color} aria-hidden="true"></span>
@@ -694,44 +805,43 @@
 {/snippet}
 
 <!--
-  Right column of a board row: the big text (countdown or clock), a live mark when the time comes from the bus,
-  under it the clock when the big text is a countdown, and the delay. A timetable-only row is just its time.
-  `note` replaces the clock line of a row without a live time ("w trasie"). A `past` row's big text is muted.
+  Right column of a board row: the big text (countdown or clock), green with a live mark when the time comes from the
+  bus, under it the clock when the big text is a countdown, and the delay. A cancelled row shows its plan under
+  "odwołany". `note` replaces the clock line of a row without a live time ("w trasie"). A `past` row's big text is muted.
 -->
 {#snippet timeCell(timing: Timing, big: string, note: string | null, past = false)}
   {@const est = timing.estimated && !timing.canceled}
-  {@const td = timing.delaySec}
   {@const clock = etaClock(timing)}
   {@const clockLine = clock && clock !== big ? clock : null}
+  {@const dm = est && timing.delaySec != null ? delayMinutes(timing.delaySec) : 0}
+  {@const waiting = !est && !timing.canceled && timing.source === "waiting"}
   {@const small = timing.canceled
-    ? null
+    ? timing.planTs != null
+      ? hhmm(timing.planTs)
+      : null
     : est
-      ? [clockLine, delayTxt(td)].filter(Boolean).join(" · ")
-      : timing.source === "waiting"
+      ? clockLine
+      : waiting
         ? "czeka na odjazd"
         : (note ?? clockLine)}
   <div class="shrink-0 text-right">
     <p
-      class="flex items-center justify-end gap-1 text-[15px] font-semibold tabular-nums {timing.canceled
-        ? 'text-text-faint line-through'
+      class="flex items-center justify-end gap-1 text-[17px] font-[650] tabular-nums tracking-[-0.02em] {timing.canceled
+        ? 'text-late'
         : past
           ? 'text-text-mute'
           : est
-            ? delayClass(td)
+            ? 'text-good'
             : 'text-text'}"
     >
       {#if est}<LiveMark />{/if}
       {big}
     </p>
-    {#if small}
-      <p
-        class="text-[12px] tabular-nums {est
-          ? `font-medium ${delayClass(td)}`
-          : timing.source === 'waiting'
-            ? 'font-medium text-late'
-            : 'text-text-faint'}"
-      >
-        {small}
+    {#if small || dm !== 0}
+      <p class="mt-0.5 text-[12.5px] tabular-nums {waiting ? 'font-medium text-late' : 'text-text-mute'}">
+        {small}{#if dm !== 0}{small ? " " : ""}<span class={delayClass(timing.delaySec)}
+            >{dm > 0 ? "+" : ""}{dm}<span class="sr-only"> min</span></span
+          >{/if}
       </p>
     {/if}
   </div>
@@ -762,7 +872,7 @@
 
 <!--
   A rail station's row, departure-board style: the planned time (struck when the train runs late, the live one beside
-  it), the line, destination, train, platform and the stations it runs through; the delay or "odwołany" on the right.
+  it), the line, destination, train, platform and the stations it runs through; the delay or "odwołany" under the time.
 -->
 {#snippet railRow(row: DepartureRow, timing: Timing, past: boolean, day: string | null, onOpen: () => void)}
   {@const line = row.line_name || row.symbol || "?"}
@@ -779,43 +889,37 @@
     .join(" · ")}
   {@const via = viaText(row.via)}
   {@const dest = row.direction}
-  <button
-    type="button"
-    onclick={onOpen}
-    class="tap-row flex w-full min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
-  >
+  <button type="button" onclick={onOpen} class={ROW}>
     <!-- rail-board style: the status under the time, so the text column keeps the row's width -->
     <span class="flex w-[5.75rem] shrink-0 flex-col self-start tabular-nums">
       <span class="flex items-baseline gap-1.5">
         <span
           class={timing.canceled || late
             ? "text-[12.5px] text-text-faint line-through"
-            : `text-[15px] font-semibold ${past ? "text-text-mute" : "text-text"}`}>{plan}</span
+            : `text-[17px] font-[650] tracking-[-0.02em] ${past ? "text-text-mute" : "text-text"}`}>{plan}</span
         >
-        {#if late}<span class="text-[15px] font-semibold {delayClass(timing.delaySec)}">{live}</span>{/if}
+        {#if late}<span class="text-[17px] font-[650] tracking-[-0.02em] {delayClass(timing.delaySec)}">{live}</span>{/if}
       </span>
       {#if timing.canceled}
-        <span class="mt-0.5 text-[12px] font-semibold text-late">odwołany</span>
+        <span class="mt-0.5 text-[12.5px] font-semibold text-late">odwołany</span>
       {:else if live}
-        <span class="mt-0.5 flex items-center gap-1 text-[12px] font-semibold {delayClass(timing.delaySec)}"
+        <span class="mt-0.5 flex items-center gap-1 text-[12.5px] font-semibold {delayClass(timing.delaySec)}"
           ><LiveMark />{delayTxt(timing.delaySec)}</span
         >
       {/if}
     </span>
-    <LineBadge {line} operator={row.operator} city={stopCity} agency={row.agency} />
+    <LineBadge {line} big operator={row.operator} city={stopCity} agency={row.agency} />
     <span class="min-w-0 flex-1">
       <span
-        class="block truncate text-[13.5px] font-medium {timing.canceled
-          ? 'text-text-faint line-through'
+        class="block truncate text-[15px] font-[560] {timing.canceled
+          ? 'text-text-faint line-through decoration-[1.5px]'
           : past
             ? 'text-text-mute'
-            : 'text-text'}"
-        >{dest ? displayStopName(dest) : `Linia ${line}`}</span
+            : 'text-text'}">{dest ? displayStopName(dest) : `Linia ${line}`}</span
       >
-      {#if sub}<span class="mt-0.5 block truncate text-[12px] tabular-nums text-text-faint">{sub}</span>{/if}
-      {#if via}<span class="mt-0.5 line-clamp-2 text-[12px] text-text-faint">{via}</span>{/if}
+      {#if sub}<span class="mt-0.5 block truncate text-[12.5px] tabular-nums text-text-mute">{sub}</span>{/if}
+      {#if via}<span class="mt-0.5 line-clamp-2 text-[12.5px] text-text-mute">{via}</span>{/if}
     </span>
-    {@render chevron()}
   </button>
 {/snippet}
 
@@ -826,7 +930,7 @@
 
 <!-- An upstream source failed: the list is incomplete, not empty (a failed MZK fetch used to look like "no MZK buses"). -->
 {#snippet sourceWarning(sources: Warnings)}
-  <p role="status" class="mx-4 mt-3 flex items-center gap-2 rounded-xl bg-late/10 px-3 py-2 text-[12px] text-late">
+  <p role="status" class="mx-4 mt-3 flex items-center gap-2 rounded-2xl bg-late/10 px-3 py-2 text-[12px] text-late">
     <Icon icon={WarningCircleIcon} class="shrink-0 text-[14px]" />
     Brak danych z {sources.map((s) => s.toUpperCase()).join(" i ")}, lista może być niepełna.
   </p>
@@ -852,140 +956,273 @@
       veh ? onShowLive(veh.id, item.trip_id) : onShowStatic(item.trip_id, item.planTs),
     )}
   {:else}
-  <button
-    type="button"
-    onclick={() => (veh ? onShowLive(veh.id, item.trip_id) : onShowStatic(item.trip_id, item.planTs))}
-    class="tap-row flex w-full items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
-  >
-    <LineBadge {line} operator={row.operator} city={stopCity} agency={row.agency} />
-    <div class="min-w-0 flex-1">
-      <p class="truncate text-[13.5px] font-medium {past ? 'text-text-mute' : 'text-text'}">
-        {dest ? displayStopName(dest) : `Linia ${line}`}
-      </p>
-      {#if sub || lowFloor}
-        <p class="mt-0.5 flex min-w-0 items-center gap-1 text-[12px] tabular-nums text-text-faint">
-          {#if lowFloor}{@render lowFloorMark()}{/if}
-          {#if sub}<span class="min-w-0 truncate">{sub}</span>{/if}
+    <button
+      type="button"
+      onclick={() => (veh ? onShowLive(veh.id, item.trip_id) : onShowStatic(item.trip_id, item.planTs))}
+      class={ROW}
+    >
+      <LineBadge {line} big operator={row.operator} city={stopCity} agency={row.agency} />
+      <div class="min-w-0 flex-1">
+        <p class="truncate text-[15px] font-[560] {past ? 'text-text-mute' : 'text-text'}">
+          {dest ? displayStopName(dest) : `Linia ${line}`}
         </p>
-      {/if}
-    </div>
-    {@render timeCell(timing, timeText, veh && !past ? "w trasie" : null, past)}
-    {@render chevron()}
-  </button>
+        {#if sub || lowFloor}
+          <p class="mt-0.5 flex min-w-0 items-center gap-1 text-[12.5px] tabular-nums text-text-mute">
+            {#if lowFloor}{@render lowFloorMark()}{/if}
+            {#if sub}<span class="min-w-0 truncate">{sub}</span>{/if}
+          </p>
+        {/if}
+      </div>
+      {@render timeCell(timing, timeText, veh && !past ? "w trasie" : null, past)}
+    </button>
   {/if}
 {/snippet}
 
 <BottomSheet {desktop} {onClose} ariaLabel={`Odjazdy z${stop.rail ? "e stacji" : " przystanku"} ${displayStopName(stop.name)}`} initialSnap="half">
   {#snippet header()}
-    <header class="px-4 pb-3 pt-2 md:pt-4">
-      <div class="flex items-start gap-2">
-        <div class="min-w-0 flex-1">
-          <h2 class="text-[16px] font-semibold leading-tight tracking-tight text-balance wrap-break-word text-text">
-            {displayStopName(stop.onRequest ? withoutRequestTail(stop.name) : stop.name)}{#if stop.symbol}<span
-                class="ml-1.5 font-normal text-text-faint">{stop.symbol}</span
-              >{/if}
-            <!-- beside the name, so the one-line meta below can never clip it -->
-            {#if stop.onRequest}<RequestStopTag />{/if}
-          </h2>
-          <!-- one line; an entry that does not fit wraps out of sight whole, the last first: walk time, type, operator -->
-          <div class="mt-1 flex h-[1lh] flex-wrap items-center gap-x-2.5 overflow-hidden text-[12px] text-text-mute">
-            {#if walkM != null}
-              <span class="tabular-nums text-text-faint">{formatDistance(walkM)}</span>
-            {/if}
-            <!-- a zbiorkom name behind the distance truncates on this line rather than wrap away with all after it;
-                 4rem holds the widest distance ("99,9 km", about 45 px) and the gap -->
-            <span
-              class="inline-flex min-w-0 gap-x-2.5 {stop.operator === 'GZM' && walkM != null ? 'max-w-[calc(100%-4rem)]' : ''}"
-            >
-              {#if stop.operator === "BOTH"}
-                {@render operatorTag("kb", "KB")}
-                {@render operatorTag("mzk", "MZK")}
-              {:else if stop.operator === "MZK"}
-                {@render operatorTag("mzk", "MZK")}
-              {:else if stop.operator === "GZM"}
-                {@const ag = agencyStyle(cityOfId(stop.designator), stop.agency)}
-                {@render operatorTag("gzm", ag?.name ?? CITY[stopCity].name, ag?.color ?? (stop.rail ? (CITY[stopCity].color ?? undefined) : undefined))}
-              {:else}
-                {@render operatorTag("kb", "KB")}
-              {/if}
-            </span>
-            {#if stop.rail || isStation}
-              <span class="text-text-faint">{stop.rail ? "Stacja kolejowa" : "Dworzec autobusowy"}</span>
-            {/if}
-            {#if walkM != null}
-              <span class="tabular-nums text-text-faint">{formatWalk(walkM)}</span>
-            {/if}
-          </div>
-        </div>
-        <div class="flex shrink-0">
-          {#if onPlanRoute}
-            <IconButton label="Wyznacz trasę stąd" onClick={() => onPlanRoute?.(stop)} grouped>
-              <Icon icon={PathIcon} />
-            </IconButton>
+    <div class="relative flex h-12 items-center gap-1 px-2 md:mt-2">
+      <!-- the collapsed bar's tone, reaching up under the handle (the sheet's corners clip it); -z keeps the handle and
+           the buttons above it inside the sheet's stacking context -->
+      <span
+        class="absolute inset-x-0 -top-[18px] bottom-0 -z-[1] bg-surface-2 transition-opacity duration-200 md:-top-2 {collapsed
+          ? ''
+          : 'opacity-0'}"
+        aria-hidden="true"
+      ></span>
+      <span class="{BAR_ICONS} {collapsed ? '' : '*:bg-surface-2'}">
+        <IconButton label="Zamknij panel przystanku" onClick={onClose} grouped>
+          <Icon icon={XIcon} />
+        </IconButton>
+      </span>
+      <!-- the name moves into the bar once the big title has scrolled away, and at the peek snap, where it is hidden -->
+      <p
+        class="min-w-0 flex-1 truncate pl-1 text-[17px] font-[620] tracking-[-0.015em] text-text transition-opacity duration-200 {collapsed
+          ? ''
+          : 'opacity-0 in-data-[snap=peek]:opacity-100'}"
+        aria-hidden="true"
+      >
+        {head.name}
+      </p>
+      <span class={BAR_ICONS}>
+        <IconButton
+          label={fav ? "Usuń z ulubionych" : "Dodaj do ulubionych"}
+          onClick={() => favorites.toggle(stop.designator)}
+          pressed={fav}
+          grouped
+        >
+          <StarIcon filled={fav} />
+        </IconButton>
+        <ShareLink title={`${stop.rail ? "Stacja" : "Przystanek"} ${displayStopName(stop.name)}`} grouped />
+      </span>
+      {#if !collapsed}
+        <button
+          bind:this={menuBtn}
+          type="button"
+          aria-label="Więcej opcji przystanku"
+          aria-haspopup="true"
+          aria-expanded={menuAt != null}
+          onclick={() => (menuAt = menuAt ? null : menuPos())}
+          class="tap relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-[20px] text-text after:absolute after:inset-x-0 after:-inset-y-0.5 max-md:h-10 max-md:w-10 pointer-fine:md:h-9 pointer-fine:md:w-9 {menuAt
+            ? 'bg-tint/10'
+            : 'hover:bg-tint/8'}"
+        >
+          <Icon icon={DotsThreeVerticalIcon} weight="bold" />
+        </button>
+      {/if}
+    </div>
+    {#if menuAt}
+      <!-- portaled to body: BottomSheet's translate3d would otherwise become the fixed containing block and shift it off-screen -->
+      <div
+        use:portal
+        bind:this={menuEl}
+        role="presentation"
+        onpointerdown={(e) => e.stopPropagation()}
+        class="surface kb-scroll fixed z-[1050] w-[min(300px,calc(100vw-24px))] overflow-y-auto rounded-[20px] p-2 text-[13.5px] animate-drop {menuAt.bottom !=
+        null
+          ? 'origin-bottom-right'
+          : 'origin-top-right'}"
+        style:top={menuAt.top != null ? `${menuAt.top}px` : undefined}
+        style:bottom={menuAt.bottom != null ? `${menuAt.bottom}px` : undefined}
+        style:right="{menuAt.right}px"
+        style:max-height="calc({menuAt.maxH}px - env(safe-area-inset-bottom, 0px))"
+      >
+        <div class="flex min-w-0 items-center gap-2.5 px-3 py-2 text-[12px] font-medium text-text-faint">
+          {#if stop.operator === "BOTH"}
+            {@render operatorTag("kb", "KB")}
+            {@render operatorTag("mzk", "MZK")}
+          {:else if stop.operator === "MZK"}
+            {@render operatorTag("mzk", "MZK")}
+          {:else if stop.operator === "GZM"}
+            {@const ag = agencyStyle(stopCity, stop.agency)}
+            {@render operatorTag(
+              "gzm",
+              ag?.name ?? CITY[stopCity].name,
+              ag?.color ?? (stop.rail ? (CITY[stopCity].color ?? undefined) : undefined),
+            )}
+          {:else}
+            {@render operatorTag("kb", "KB")}
           {/if}
-          <ShareLink title={`${stop.rail ? "Stacja" : "Przystanek"} ${displayStopName(stop.name)}`} grouped />
-          <IconButton
-            label={fav ? "Usuń z ulubionych" : "Dodaj do ulubionych"}
-            onClick={() => favorites.toggle(stop.designator)}
-            pressed={fav}
-            grouped
+        </div>
+        {#if onPlanRoute}
+          <button
+            type="button"
+            onclick={() => {
+              menuAt = null;
+              onPlanRoute?.(stop);
+            }}
+            class="tap-row flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text hover:bg-tint/5 active:bg-tint/8"
           >
-            <StarIcon filled={fav} />
-          </IconButton>
-          <IconButton label="Zamknij panel przystanku" onClick={onClose} grouped>
-            <Icon icon={XIcon} />
-          </IconButton>
-        </div>
-      </div>
-
-      <!-- the tabs open the chips row, unless the leading chips (whole stop, or the timetable's days) would leave no line
-           chip in sight beside them: then the chips take their own row -->
-      <div class="mt-2.5 flex items-center gap-1.5">
-        <!-- segmented tabs with sliding thumb; a tab's ::after fills the track's padding: a 40 px hit area -->
-        <div class="relative grid shrink-0 grid-cols-2 rounded-full bg-tint/5 p-1" role="tablist" aria-label="Widok przystanku">
-          <span
-            class="absolute inset-y-1 left-1 w-[calc(50%-4px)] rounded-full bg-surface-3 transition-transform {thumbInstant
-              ? 'duration-0'
-              : 'duration-200'} {tab === 'tt' ? 'translate-x-full' : 'translate-x-0'}"
-            style:transition-timing-function="var(--ease-spring)"
-            aria-hidden="true"
-          ></span>
-          {#each TABS as [key, label] (key)}
-            <button
-              type="button"
-              role="tab"
-              data-tab={key}
-              tabindex={tab === key ? 0 : -1}
-              aria-selected={tab === key}
-              onclick={() => (tab = key)}
-              onkeydown={onTabKeyDown}
-              class="relative z-10 grid min-h-8 place-items-center rounded-full px-3 text-[13px] transition-colors after:absolute after:inset-x-0 after:-inset-y-1 {tab ===
-              key
-                ? 'font-semibold text-text'
-                : 'font-medium text-text-mute hover:text-text'}"
-            >
-              <span class="col-start-1 row-start-1">{label}</span>
-              <!-- reserves the semibold width, so the row beside the tabs does not move when the weight does -->
-              <span class="invisible col-start-1 row-start-1 font-semibold">{label}</span>
-            </button>
-          {/each}
-        </div>
-        {#if hasChips && !chipsOwnRow}
-          {@render chipRow("-my-1 -mr-4 -ml-1 min-w-0 flex-1 py-1 pl-1 pr-4")}
+            <Icon icon={PathIcon} class="text-[17px] text-text-mute" />
+            Wyznacz trasę stąd
+          </button>
         {/if}
       </div>
-      {#if chipsOwnRow}
-        {@render chipRow("-mx-4 mt-1.5 px-4 py-1")}
-      {/if}
-    </header>
+    {/if}
   {/snippet}
 
   <div bind:this={scrollEl} class="kb-scroll relative h-full overflow-y-auto pb-4">
+    <div bind:this={titleEl}>
+      <h2 class="px-[18px] text-[25px] font-[650] leading-[1.15] tracking-[-0.025em] text-balance wrap-break-word text-text">
+        {head.name}{#if head.post}<span class="sr-only"> {head.post}</span>{/if}
+        {#if stop.onRequest}<RequestStopTag />{/if}
+      </h2>
+      {#if head.post || stop.rail || isStation || walkM != null}
+        <p class="flex items-center gap-1.5 px-[18px] pt-[5px] text-[13.5px] text-text-mute">
+          {#if head.post}
+            <span
+              class="grid h-5 shrink-0 place-items-center rounded-md bg-surface-3 px-1.5 text-[11.5px] font-[650] text-text"
+              aria-hidden="true">{head.post}</span
+            >
+          {/if}
+          {#if stop.rail || isStation}
+            <span class="min-w-0 truncate">{stop.rail ? "Stacja kolejowa" : "Dworzec autobusowy"}</span>
+          {/if}
+          {#if walkM != null}
+            {#if head.post || stop.rail || isStation}<span aria-hidden="true">·</span>{/if}
+            <Icon icon={PersonSimpleWalkIcon} class="shrink-0 text-[15px]" />
+            <span class="shrink-0 tabular-nums"
+              >{formatWalk(walkM).replace(/^~| pieszo$/g, "")}<span class="sr-only"> pieszo</span></span
+            >
+          {/if}
+        </p>
+      {/if}
+    </div>
+
+    <!-- the tabs stick under the bar; stuck, they take the bar's tone (`collapsed`) and keep 4 px of it above them -->
+    <div
+      bind:offsetHeight={segH}
+      class="sticky z-[11] pb-3 pt-3.5 transition-[background-color,box-shadow] duration-200 {collapsed
+        ? 'bg-surface-2 shadow-[0_1px_0_var(--color-hairline),0_6px_14px_-10px_rgba(0,0,0,0.3)]'
+        : 'bg-surface'}"
+      style:top="-{TUCK}px"
+    >
+      <div
+        class="mx-4 flex h-10 rounded-[20px] p-[3px] transition-colors duration-200 {collapsed
+          ? 'bg-surface-3'
+          : 'bg-surface-2'}"
+        role="tablist"
+        aria-label="Widok przystanku"
+      >
+        {#each TABS as [key, label] (key)}
+          {@const on = tab === key}
+          <!-- ::after fills the track's padding: a 40 px hit area -->
+          <button
+            type="button"
+            role="tab"
+            data-tab={key}
+            tabindex={on ? 0 : -1}
+            aria-selected={on}
+            onclick={() => (tab = key)}
+            onkeydown={onTabKeyDown}
+            class="relative flex flex-1 items-center justify-center gap-1.5 rounded-[17px] text-[14px] font-semibold transition-[background-color,color,box-shadow] duration-200 after:absolute after:inset-x-0 after:-inset-y-[3px] {on
+              ? collapsed
+                ? 'bg-surface text-primary shadow-[0_1px_3px_rgba(0,0,0,0.12)]'
+                : 'bg-primary-dim text-primary'
+              : 'text-text-mute hover:text-text'}"
+          >
+            {#if on}<Icon icon={CheckIcon} class="shrink-0 text-[16px]" />{/if}
+            {label}
+          </button>
+        {/each}
+      </div>
+    </div>
+
+    <!-- py-1 keeps the chips' 40 px hit areas and focus rings inside the scroller, which clips; -my-1 takes it back -->
+    {#if chipsShown}
+      <div bind:this={chipsEl} class="-my-1 flex gap-1.5 overflow-x-auto px-4 py-1 [scrollbar-width:none]" style:touch-action="pan-x">
+        {#if tab === "live" && poles > 1}
+          <button type="button" aria-pressed={wholeStop} onclick={toggleWhole} class={chip(wholeStop)}>
+            {#if wholeStop}<Icon icon={CheckIcon} class="shrink-0 text-[16px]" />{/if}
+            Cały przystanek
+          </button>
+        {/if}
+        {#if lines.length > 1}
+          <div role="group" aria-label="Pokaż jedną linię" class="flex shrink-0 gap-1.5">
+            <button
+              type="button"
+              aria-pressed={lineSel == null}
+              onclick={() => selectLine(null)}
+              class={chip(lineSel == null)}
+            >
+              {#if lineSel == null}<Icon icon={CheckIcon} class="shrink-0 text-[16px]" />{/if}
+              Wszystkie
+            </button>
+            {#each lines as [k, l] (k)}
+              {@const on = lineSel === k}
+              {@const color = operatorColor(l.operator, l.line, stopCity, l.agency)}
+              <!-- the picked line fills with its own colour, a check in place of its swatch -->
+              <button
+                type="button"
+                aria-pressed={on}
+                onclick={() => selectLine(on ? null : k)}
+                class="{CHIP} tabular-nums {on ? 'rounded-xl pl-2 pr-3 text-white' : `px-3 ${CHIP_OFF}`}"
+                style:background={on ? color : undefined}
+              >
+                {#if on}
+                  <Icon icon={CheckIcon} class="shrink-0 text-[16px]" />
+                {:else}
+                  <span class="size-[9px] shrink-0 rounded-[3px]" style:background={color} aria-hidden="true"></span>
+                {/if}
+                {l.line}
+              </button>
+            {/each}
+          </div>
+        {/if}
+        {#if tab !== "live"}
+          <!-- the picker covers the chip's 40 px hit area and sits above its ::after: a tap lands on the input itself -->
+          <label
+            class="{chip(ttDay !== day0)} cursor-pointer select-none overflow-x-clip focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+          >
+            <Icon icon={CalendarBlankIcon} class="shrink-0 text-[16px]" />
+            {formatDayLabel(ttDay, day0)}
+            <input
+              type="date"
+              aria-label="Wybierz dzień rozkładu"
+              min={day0}
+              value={ttDay}
+              onclick={(e) => {
+                try {
+                  e.currentTarget.showPicker();
+                } catch {
+                  /* no picker API: the native control still opens on tap */
+                }
+              }}
+              onchange={(e) => {
+                const v = e.currentTarget.value;
+                if (v) pickDate(v === day0 ? null : v);
+              }}
+              class="absolute inset-x-0 -top-1 z-[1] h-[calc(100%+0.5rem)] w-full min-w-0 cursor-pointer opacity-0"
+            />
+          </label>
+        {/if}
+      </div>
+    {/if}
+
     {#if tab === "live" ? liveWarn.length > 0 && !liveErr : ttWarn.length > 0}
       {@render sourceWarning(tab === "live" ? liveWarn : ttWarn)}
     {/if}
     {#if tab !== "live" && ttOffline}
-      <p role="status" class="mx-4 mt-3 rounded-xl bg-tint/6 px-3 py-2 text-[12px] text-text-mute">
+      <p role="status" class="mx-4 mt-3 rounded-2xl bg-tint/6 px-3 py-2 text-[12px] text-text-mute">
         Bez sieci: zapisany rozkład.
       </p>
     {/if}
@@ -995,9 +1232,9 @@
       {:else if liveLoading}
         <SkeletonRows />
       {:else}
-        <div style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)">
+        <div class={chipsShown ? "pt-3" : ""} style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)">
           {#if lastOkMs > 0 && nowMs - lastOkMs > LIVE_STALE_MS}
-            <p class="mx-4 mt-2 text-[12px] text-late" role="status">
+            <p class="mx-4 mb-2 text-[12px] text-late" role="status">
               Dane sprzed {Math.round((nowMs - lastOkMs) / 1000)} s.
               <button
                 type="button"
@@ -1018,12 +1255,12 @@
             {/if}
           {/if}
           {#if earlierShown.length > 0}
-            <ul class="px-2" aria-label="Wcześniejsze odjazdy z rozkładu">
+            <ul class="grouped mx-3" aria-label="Wcześniejsze odjazdy z rozkładu">
               {#each earlierShown as { s, veh, timing }, i (earlierKeys[i])}
                 <li>{@render scheduleRow(s, veh, timing, true)}</li>
               {/each}
             </ul>
-            <div class="mx-4 my-1 border-t border-hairline" aria-hidden="true"></div>
+            <div class="mx-4 my-2.5 border-t border-hairline" aria-hidden="true"></div>
           {/if}
           {#if board.length === 0}
             {#if ttPending}
@@ -1032,7 +1269,7 @@
               <EmptyState text={`Brak odjazdów${lineSel ? " tej linii" : ""} w najbliższych godzinach.`} />
             {/if}
           {:else}
-            <ul class="{fresh ? 'stagger ' : ''}px-2">
+            <ul class="{fresh ? 'stagger ' : ''}grouped mx-3">
               {#each board as { row, veh, timing, key, sched: s } (key)}
                 {#if s}
                   <li>{@render scheduleRow(s, veh, timing, false)}</li>
@@ -1046,7 +1283,14 @@
                     wholeStop && row.pole
                       ? `${cityOfId(stop.designator) === "bb" ? "kier." : "słupek"} ${row.pole}`
                       : null}
-                  {@const sub = [pole, row.trip_name, plat, vehDetails, row.from_prev ? "z poprzedniego kursu" : null]
+                  {@const sub = [
+                    timing.canceled ? "kurs odwołany" : null,
+                    pole,
+                    row.trip_name,
+                    plat,
+                    vehDetails,
+                    row.from_prev ? "z poprzedniego kursu" : null,
+                  ]
                     .filter(Boolean)
                     .join(" · ")}
                   {@const lowFloor = !!(row.features ?? veh?.features)?.lowFloor}
@@ -1054,35 +1298,40 @@
                        `directions` map, the live vehicle's headsign is the fallback -->
                   {@const dest = row.direction || veh?.headsign}
                   {@const destText = dest ? displayStopName(dest) : `Linia ${line}`}
-                  <li>
-                    <div class="flex items-center">
-                      <!-- a row matched to its bus by trip carries no exec id: that bus is the exec, so the trip opens live, on it -->
-                      {#if stop.rail}
-                        {@render railRow(row, timing, false, null, () =>
-                          onShowLive(row.trip_execution_id || veh?.id || "", row.trip_id ?? null),
-                        )}
-                      {:else}
+                  <!-- a row matched to its bus by trip carries no exec id: that bus is the exec, so the trip opens live, on it -->
+                  {#if stop.rail}
+                    <li>
+                      {@render railRow(row, timing, false, null, () =>
+                        onShowLive(row.trip_execution_id || veh?.id || "", row.trip_id ?? null),
+                      )}
+                    </li>
+                  {:else}
+                    <li>
                       <button
                         type="button"
                         onclick={() => onShowLive(row.trip_execution_id || veh?.id || "", row.trip_id ?? null)}
-                        class="tap-row flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
+                        class={ROW}
                       >
-                        <LineBadge {line} operator={row.operator} city={stopCity} agency={row.agency} />
+                        <LineBadge {line} big operator={row.operator} city={stopCity} agency={row.agency} />
                         <div class="min-w-0 flex-1">
-                          <p class="truncate text-[13.5px] font-medium text-text">{destText}</p>
+                          <p
+                            class="truncate text-[15px] font-[560] {timing.canceled
+                              ? 'text-text-mute line-through decoration-[1.5px]'
+                              : 'text-text'}"
+                          >
+                            {destText}
+                          </p>
                           {#if sub || lowFloor}
-                            <p class="mt-0.5 flex min-w-0 items-center gap-1 text-[12px] tabular-nums text-text-faint">
+                            <p class="mt-0.5 flex min-w-0 items-center gap-1 text-[12.5px] tabular-nums text-text-mute">
                               {#if lowFloor}{@render lowFloorMark()}{/if}
                               {#if sub}<span class="min-w-0 truncate">{sub}</span>{/if}
                             </p>
                           {/if}
                         </div>
                         {@render timeCell(timing, etaLabel(timing, nowTs, row.time ?? ""), null)}
-                        {@render chevron()}
                       </button>
-                      {/if}
-                    </div>
-                  </li>
+                    </li>
+                  {/if}
                 {/if}
               {/each}
             </ul>
@@ -1120,7 +1369,7 @@
     {:else}
       <div style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)">
         {#if ttWindowed && ttAnchorHourIdx > 0}
-          <div class="flex justify-center px-4 py-1.5">
+          <div class="flex justify-center px-4 pt-2">
             <button
               type="button"
               onclick={() => (ttShowAll = true)}
@@ -1131,45 +1380,99 @@
             </button>
           </div>
         {/if}
-        {#each ttVisibleHours as { hour, from, items } (`${hour}:${from}`)}
-          <section>
-            <h3 class="sticky top-0 z-[1] bg-surface px-4 py-1.5 text-[12px] font-semibold tabular-nums text-text-mute">
-              {hour}:00
-            </h3>
-            <ul class="px-2">
-              {#each items as s, j (ttKeys[from + j])}
-                {@const line = s.row.line_name || "?"}
-                {@const dir = s.row.direction}
-                {@const plat = [
-                  stop.rail && s.row.trip_name ? trainLabel(s.row.trip_name) : s.row.trip_name,
-                  formatPlatform(s.row.platform, isStation, stop.rail),
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-                {@const past = ttDay === day0 && s.planTs < nowTs}
-                <li>
-                  <button
-                    type="button"
-                    onclick={() => onShowStatic(s.trip_id, s.planTs)}
-                    class="tap-row flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left hover:bg-tint/5 active:bg-tint/8"
+        {#if stop.rail}
+          {#each ttVisibleHours as { hour, from, items }, hi (`${hour}:${from}`)}
+            <section data-anchor={!ttWindowed && ttDay === day0 && hi === ttAnchorHourIdx ? "section" : undefined}>
+              <h3
+                class="sticky z-[1] bg-surface px-[18px] pb-2 pt-3.5 text-[14px] font-semibold tabular-nums text-text-mute"
+                style:top="{segH - TUCK}px"
+              >
+                {hour}:00
+              </h3>
+              <ul class="grouped mx-3">
+                {#each items as s, j (ttKeys[from + j])}
+                  {@const line = s.row.line_name || "?"}
+                  {@const dir = s.row.direction}
+                  {@const plat = [s.row.trip_name ? trainLabel(s.row.trip_name) : null, formatPlatform(s.row.platform, isStation, true)]
+                    .filter(Boolean)
+                    .join(" · ")}
+                  {@const past = ttPast(s)}
+                  <li>
+                    <button type="button" onclick={() => onShowStatic(s.trip_id, s.planTs)} class={ROW}>
+                      <span
+                        class="w-12 shrink-0 text-[17px] font-[650] tabular-nums tracking-[-0.02em] {past
+                          ? 'text-text-mute'
+                          : 'text-text'}"
+                      >
+                        {hhmm(s.planTs)}
+                      </span>
+                      <LineBadge {line} big operator={s.row.operator} city={stopCity} agency={s.row.agency} />
+                      <div class="min-w-0 flex-1">
+                        <p class="truncate text-[15px] font-[560] {past ? 'text-text-mute' : 'text-text'}">
+                          {dir ? displayStopName(dir) : `Linia ${line}`}
+                        </p>
+                        {#if plat}<p class="mt-0.5 truncate text-[12.5px] text-text-mute">{plat}</p>{/if}
+                      </div>
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            </section>
+          {/each}
+        {:else}
+          {#each ttGroups as g (g.key)}
+            {@const nx = ttNext(g)}
+            <section>
+              <h3 class="flex items-center gap-2.5 px-[18px] pb-2 pt-3.5 text-[14px] font-semibold text-text">
+                <LineBadge line={g.line} operator={g.operator} city={stopCity} agency={g.agency} />
+                <span class="min-w-0 truncate">{g.dir ? displayStopName(g.dir) : `Linia ${g.line}`}</span>
+                <span class="shrink-0 font-medium text-text-mute"
+                  >· {formatDayLabel(ttDay, day0).toLowerCase()}{g.plat ? ` · ${g.plat}` : ""}</span
+                >
+              </h3>
+              <ul class="grouped mx-3">
+                {#each g.rows as r (r.cells[0].key)}
+                  {@const rowPast = r.cells.every((c) => ttPast(c.s))}
+                  <!-- the hour of the next departure anchors the scroll: the hour before it stays in sight -->
+                  <li
+                    class="flex items-start gap-1 py-[7px] pr-3"
+                    data-anchor={nx != null && r.cells.some((c) => c.key === nx) ? "row" : undefined}
                   >
-                    <span class="w-11 shrink-0 text-[15px] font-semibold tabular-nums {past ? 'text-text-mute' : 'text-text'}">
-                      {hhmm(s.planTs)}
+                    <span
+                      class="grid h-[30px] w-[50px] shrink-0 place-items-center text-[16px] font-[650] tabular-nums {rowPast
+                        ? 'text-text-faint'
+                        : 'text-text'}">{r.hour}</span
+                    >
+                    <span class="flex min-w-0 flex-1 flex-wrap gap-1">
+                      {#each r.cells as c (c.key)}
+                        <button
+                          type="button"
+                          aria-label={c.label}
+                          aria-current={c.key === nx ? "time" : undefined}
+                          onclick={() => onShowStatic(c.s.trip_id, c.s.planTs)}
+                          class="tap relative grid h-[30px] w-11 place-items-center rounded-[10px] text-[15px] tabular-nums {c.key ===
+                          nx
+                            ? 'bg-primary-dim font-bold text-primary'
+                            : `font-medium hover:bg-tint/5 ${ttPast(c.s) ? 'text-text-faint' : 'text-text'}`}"
+                        >
+                          {hhmm(c.s.planTs).slice(3)}{#if c.mark}<sup
+                              class="absolute right-1 top-0.5 text-[9.5px] font-medium leading-none text-text-mute"
+                              >{c.mark}</sup
+                            >{/if}
+                        </button>
+                      {/each}
                     </span>
-                    <LineBadge {line} operator={s.row.operator} city={stopCity} agency={s.row.agency} />
-                    <div class="min-w-0 flex-1">
-                      <p class="truncate text-[13.5px] font-medium {past ? 'text-text-mute' : 'text-text'}">
-                        {dir ? displayStopName(dir) : `Linia ${line}`}
-                      </p>
-                      {#if plat}<p class="mt-0.5 truncate text-[12px] text-text-faint">{plat}</p>{/if}
-                    </div>
-                    {@render chevron()}
-                  </button>
-                </li>
-              {/each}
-            </ul>
-          </section>
-        {/each}
+                  </li>
+                {/each}
+              </ul>
+              {#if g.legend.length}
+                <div class="px-[18px] py-2.5 text-[12.5px] text-text-mute">
+                  {#each g.legend as l (l)}<p>{l}</p>{/each}
+                </div>
+              {/if}
+            </section>
+          {/each}
+        {/if}
         {#if ttWindowed && ttHiddenCount > 0}
           <div class="flex justify-center px-4 py-2">
             <button

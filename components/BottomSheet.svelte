@@ -4,6 +4,7 @@
   import {
     FULL,
     HALF,
+    handoffBack,
     handoffFrom,
     PEEK,
     registerSheetCover,
@@ -59,10 +60,19 @@
   // svelte-ignore state_referenced_locally
   let snap = $state<Snap>(initialSnap);
   let isDragging = $state(false);
+  /** the content's list has left its top: only then the fade under the header shows, at rest it would veil the
+      first line (a stop's title) */
+  let scrolled = $state(false);
+  /** scroll does not bubble, so the content listens in the capture phase; a scroller with no vertical overflow (a
+      chip row) says nothing about the list */
+  function onContentScroll(e: Event) {
+    const t = e.target as Element;
+    if (t.scrollHeight > t.clientHeight) scrolled = t.scrollTop > 0;
+  }
   /** where the sheet this one replaces rested (a stop then its trip, bus to bus), null when nothing was open before */
   const from = handoffFrom(performance.now());
-  /** the swapped-in sheet's content fades in; the surface stays */
-  const swapFade = from != null ? "animate-swap" : "";
+  /** the swapped-in sheet's content slides in the way the user went (back: from the left); the surface stays */
+  const swapIn = from == null ? "" : handoffBack(performance.now()) ? "animate-swap-back" : "animate-swap";
   /** the sheet's translate while it is not at its snap: entering (reduced motion: none) or swiped away */
   let parked = $state<number | "100%" | null>(prefersReducedMotion() ? null : (from ?? "100%"));
   let winH = $state(typeof window !== "undefined" ? window.innerHeight : 800);
@@ -420,10 +430,10 @@
     aria-label={ariaLabel}
     class="surface absolute bottom-3 left-3 top-[72px] z-[1001] flex w-[400px] flex-col overflow-hidden rounded-3xl outline-none {from != null ? '' : 'animate-rise'} xl:top-3"
   >
-    <div class="shrink-0 {swapFade}">{@render header()}</div>
-    <div class="relative flex min-h-0 flex-1 flex-col {swapFade}">
+    <div class="shrink-0 {swapIn}">{@render header()}</div>
+    <div class="relative flex min-h-0 flex-1 flex-col {swapIn}" onscrollcapture={onContentScroll}>
       <div
-        class="pointer-events-none absolute inset-x-0 top-0 z-10 h-3 bg-gradient-to-b from-surface to-transparent"
+        class="pointer-events-none absolute inset-x-0 top-0 z-10 h-3 bg-gradient-to-b from-surface to-transparent transition-opacity duration-150 ease-out-soft {scrolled ? '' : 'opacity-0'}"
         aria-hidden="true"
       ></div>
       {@render children()}
@@ -437,9 +447,9 @@
     role="dialog"
     aria-label={ariaLabel}
     data-snap={snap}
-    class="surface absolute inset-x-0 z-[1001] flex flex-col overflow-hidden rounded-t-[24px] outline-none {isDragging
+    class="surface absolute inset-x-0 z-[1001] flex flex-col overflow-hidden rounded-t-[28px] outline-none {isDragging
       ? 'select-none'
-      : ''} {from != null ? '' : 'motion-reduce:animate-swap'}"
+      : ''} {from != null ? '' : 'motion-reduce:animate-fade'}"
     style:bottom="-{BLEED}px"
     style:padding-bottom="{BLEED}px"
     style:height="calc(min(75dvh, 100dvh - env(safe-area-inset-top, 0px) - 3.5rem) + {BLEED}px)"
@@ -463,16 +473,17 @@
       <div class="flex w-full items-center justify-center pb-1.5 pt-2" aria-hidden="true">
         <div class="h-1 w-9 rounded-full bg-tint/20 transition-colors hover:bg-tint/35 active:bg-tint/45"></div>
       </div>
-      <div class={swapFade}>{@render header()}</div>
+      <div class={swapIn}>{@render header()}</div>
     </div>
     <div
       bind:this={content}
-      class="relative min-h-0 flex-1 overflow-hidden {swapFade}"
+      class="relative min-h-0 flex-1 overflow-hidden {swapIn}"
+      onscrollcapture={onContentScroll}
       style:touch-action="pan-y"
       style:padding-bottom="{heldPad ?? settledOffset}px"
     >
       <div
-        class="pointer-events-none absolute inset-x-0 top-0 z-10 h-3 bg-gradient-to-b from-surface to-transparent"
+        class="pointer-events-none absolute inset-x-0 top-0 z-10 h-3 bg-gradient-to-b from-surface to-transparent transition-opacity duration-150 ease-out-soft {scrolled ? '' : 'opacity-0'}"
         aria-hidden="true"
       ></div>
       {@render children()}

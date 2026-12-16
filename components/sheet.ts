@@ -84,6 +84,16 @@ export function handoffFrom(now: number): number | null {
   return now - handoff.gone < 100 ? handoff.offset : null;
 }
 
+/** A back step (a trip back to the stop it was opened from): the sheet mounting right after it slides its content in
+ *  from the left, the way back, instead of from the right. */
+let backAt = -Infinity;
+export function markBack(): void {
+  backAt = performance.now();
+}
+export function handoffBack(now: number): boolean {
+  return now - backAt < 100;
+}
+
 /** The sheet left on top, to take focus when a closing sheet's own target is gone. */
 export function topSheet(): HTMLElement | undefined {
   return newest()?.el();
