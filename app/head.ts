@@ -95,9 +95,10 @@ export function head(page: Page): string {
   const isMap = page.path === "/";
   // Only the map page locks pinch-zoom (Leaflet owns touch zoom); text and table pages stay zoomable for accessibility.
   // not black-translucent: iOS 26 standalone then sizes the web view one status bar short and leaves a
-  // dead strip at the bottom (WebKit bug 301108); viewport-fit=cover: safe-area insets per component
+  // dead strip at the bottom (WebKit bug 301108); viewport-fit=cover: safe-area insets per component.
+  // The map's keyboard lies over the page as on iOS (resizes-visual): resizing the layout shrank the map under it
   const viewport = isMap
-    ? "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"
+    ? "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-visual"
     : "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content";
   return [
     `<meta charset="utf-8">`,

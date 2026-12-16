@@ -2031,13 +2031,13 @@
     onShowToast={showToast}
   />
 
-  <!-- the bottom right column: a phone's LocateButton 14 px over the search pill (80 + 52), or over the safe area
+  <!-- the bottom right column: a phone's LocateButton 14 px over the search pill (80 + 52), or 16 px over --safe-b
        where the tab bar and the pill are hidden, the saved places above it (Trasa ends the tab bar); md+ the
        LocateButton / RouteButton / NearbyButton column -->
   <div
     class="pointer-events-none fixed right-3 z-[1000] flex flex-col-reverse items-end gap-2 {navShown
-      ? 'max-md:bottom-[calc(146px+env(safe-area-inset-bottom,0px))]'
-      : 'max-md:bottom-[calc(16px+env(safe-area-inset-bottom,0px))]'} md:bottom-[calc(102px+env(safe-area-inset-bottom,0px))]"
+      ? 'max-md:bottom-[calc(146px+var(--safe-b))]'
+      : 'max-md:bottom-[calc(16px+var(--safe-b))]'} md:bottom-[calc(102px+env(safe-area-inset-bottom,0px))]"
   >
     <LocateButton status={geo.status} following={geoFollowing} onLocate={handleLocate} />
     <RouteButton onClick={openConnModal} />

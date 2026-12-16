@@ -150,7 +150,7 @@
   onpointerup={release}
   onpointercancel={release}
   onclickcapture={click}
-  class="glass bar @container fixed inset-x-3 bottom-[calc(12px+env(safe-area-inset-bottom,0px))] z-[1004] h-[58px] touch-pan-y rounded-full p-1 shadow-[var(--shadow-float)] ring-1 ring-hairline ring-inset md:hidden"
+  class="glass bar @container fixed inset-x-3 bottom-[calc(12px+var(--safe-b))] z-[1004] h-[58px] touch-pan-y rounded-full p-1 shadow-[var(--shadow-float)] ring-1 ring-hairline ring-inset md:hidden"
 >
   <div bind:this={track} class="relative mr-[55px] flex h-full">
     <span bind:this={lens} aria-hidden="true" class="lens absolute inset-y-0 left-0 w-1/4" style:transform={at(index)}>
@@ -185,7 +185,7 @@
   onclick={(e) => onRoute(e.currentTarget.getBoundingClientRect())}
   aria-label="Wyszukaj połączenie"
   title="Wyszukaj połączenie"
-  class="bar group pointer-events-none fixed right-3 bottom-[calc(12px+env(safe-area-inset-bottom,0px))] z-[1004] grid h-[58px] w-[84px] place-items-center pl-[29px] text-[24px] text-surface outline-none md:hidden"
+  class="bar group pointer-events-none fixed right-3 bottom-[calc(12px+var(--safe-b))] z-[1004] grid h-[58px] w-[84px] place-items-center pl-[29px] text-[24px] text-surface outline-none md:hidden"
 >
   <svg aria-hidden="true" width="84" height="58" viewBox="0 0 84 58" class="absolute inset-0 overflow-visible">
     <path

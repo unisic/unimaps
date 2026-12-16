@@ -104,7 +104,8 @@ describe("PWA Specification and Assets Verification", () => {
       assert.equal(meta("apple-mobile-web-app-title"), "Unimaps", "must set appleWebApp title");
       const viewport = meta("viewport") ?? "";
       assert.ok(viewport.includes("viewport-fit=cover"), "must set viewportFit: cover for notch/island");
-      assert.ok(viewport.includes("interactive-widget=resizes-content"), "must set interactiveWidget: resizes-content");
+      // the keyboard lies over the map (as on iOS) instead of shrinking it
+      assert.ok(viewport.includes("interactive-widget=resizes-visual"), "must set interactiveWidget: resizes-visual");
       assert.ok(viewport.includes("user-scalable=no"), "must prevent accidental page zoom");
       assert.ok(viewport.includes("maximum-scale=1"), "must lock maximumScale: 1");
     });

@@ -40,7 +40,7 @@
     desktop: boolean;
     /** a phone's search pill, at the bottom over the tab bar: shown over the bare map only, like the tab bar */
     pill: boolean;
-    /** a phone's search input has focus: MapApp hides the tab bar and the pill takes its place over the keyboard */
+    /** a phone's search sheet is open (the input has focus or the results show): MapApp hides the tab bar */
     searching?: boolean;
   }
 </script>
@@ -120,7 +120,11 @@
   };
 
   let cityPick = $state(false);
-  const closeMenuOnDropdown = (isOpen: boolean) => {
+  /* a phone's input has focus; the results are open (they outlive a keyboard closed by the system) */
+  let focused = $state(false);
+  let dropOpen = $state(false);
+  const onDropdownChange = (isOpen: boolean) => {
+    dropOpen = isOpen;
     if (isOpen) menu = false;
   };
   let root = $state<HTMLDivElement>();
@@ -135,22 +139,50 @@
 
   /* a hidden pill (display: none) takes the focus from its input: the flag goes with it, whatever focusout the engine sends */
   $effect(() => {
-    if (!pill) searching = false;
+    if (!pill) focused = false;
   });
 
-  /* a phone's pill drops onto the keyboard while the input has focus and rises back after it: the class swap moves
-     it at once, this plays the way between, measured before and after the swap (WAAPI takes no var(): --ease-spring) */
+  /* a phone searches in a sheet over the map, Apple Maps' way: the field on top, where no keyboard covers it, so iOS
+     pans nothing; the keyboard lies over the sheet's foot and `kb` pads the results above it. A pan that happens
+     anyway is scrolled back (the root never scrolls) */
+  const sheet = $derived(!desktop && pill && (focused || dropOpen));
+  $effect(() => {
+    searching = sheet;
+  });
+  let kb = $state(0);
+  $effect(() => {
+    const vv = window.visualViewport;
+    if (!sheet || !vv) return;
+    const measure = () => {
+      if (window.scrollY || vv.offsetTop) window.scrollTo({ top: 0, behavior: "instant" });
+      kb = Math.max(0, Math.round(document.documentElement.clientHeight - vv.height));
+    };
+    measure();
+    vv.addEventListener("resize", measure);
+    vv.addEventListener("scroll", measure);
+    return () => {
+      vv.removeEventListener("resize", measure);
+      vv.removeEventListener("scroll", measure);
+      kb = 0;
+    };
+  });
+
+  /* the sheet rises from the pill carrying its field, and the pill drops back: the class swap moves them at once, this
+     plays the way between, measured on the field before and after the swap (WAAPI takes no var(): --ease-spring).
+     A hidden pill (a result opened a sheet) has no box and does not move */
   let flip: Animation | undefined;
   $effect.pre(() => {
-    void searching;
-    const el = untrack(() => pillEl);
-    if (!el) return;
-    const y0 = el.getBoundingClientRect().top;
+    void sheet;
+    const el = untrack(() => root);
+    const field = untrack(() => pillEl);
+    if (!el || !field || untrack(() => desktop)) return;
+    const r0 = field.getBoundingClientRect();
     void tick().then(() => {
-      const dy = y0 - el.getBoundingClientRect().top;
       flip?.cancel();
-      if (dy && !prefersReducedMotion())
-        flip = el.animate({ translate: [`0 ${dy}px`, "0 0"] }, { duration: 320, easing: "cubic-bezier(0.32, 0.72, 0, 1)" });
+      const r1 = field.getBoundingClientRect();
+      const dy = r0.top - r1.top;
+      if (dy && r0.height && r1.height && !prefersReducedMotion())
+        flip = el.animate({ translate: [`0 ${dy}px`, "0 0"] }, { duration: 300, easing: "cubic-bezier(0.32, 0.72, 0, 1)" });
     });
   });
 
@@ -207,108 +239,112 @@
   </div>
 {/snippet}
 
-<!-- a phone: fixed at the bottom, 80 px over the safe area (the tab bar's 12 + 58 and a 10 px gap), 16 px while the
-     input has focus (the tab bar is hidden then), the results opening upwards; md+: centred at the top -->
+<!-- a phone: the pill fixed at the bottom, 80 px over --safe-b (the tab bar's 12 + 58 and a 10 px gap); searching, a
+     sheet from 16 px under the top to the screen's foot, the keyboard over it. md+: centred at the top -->
 <div
   bind:this={root}
-  class="z-[1002] max-md:fixed max-md:inset-x-3 max-md:flex max-md:flex-col-reverse {searching
-    ? 'max-md:bottom-[calc(env(safe-area-inset-bottom,0px)+16px)]'
-    : 'max-md:bottom-[calc(env(safe-area-inset-bottom,0px)+80px)]'} md:absolute md:left-1/2 md:top-[calc(env(safe-area-inset-top,0px)+0.75rem)] md:w-[min(440px,calc(100vw-24px))] md:-translate-x-1/2"
+  style:--kb="{kb}px"
+  class="z-[1002] {sheet
+    ? 'surface fixed inset-x-0 bottom-0 top-[calc(env(safe-area-inset-top,0px)+16px)] rounded-t-[28px] px-3 pt-3'
+    : 'max-md:fixed max-md:inset-x-3 max-md:bottom-[calc(var(--safe-b)+80px)]'} md:absolute md:left-1/2 md:top-[calc(env(safe-area-inset-top,0px)+0.75rem)] md:w-[min(440px,calc(100vw-24px))] md:-translate-x-1/2"
 >
-  <!-- Search pill with live inline search input. md+ spells .surface out: that class is unlayered CSS, a phone's
-       bg-surface-2 utility could not override it. `searching` follows the input's own focus: TopBarSearch's
-       isFocused outlives a tap on the map while the query is empty -->
-  <div
-    bind:this={pillEl}
-    onfocusin={(e) => (searching = e.target instanceof HTMLInputElement)}
-    onfocusout={() => (searching = false)}
-    class="flex items-center rounded-full shadow-[var(--shadow-float)] max-md:glass max-md:h-[52px] max-md:gap-3 max-md:px-[18px] max-md:ring-1 max-md:ring-inset max-md:ring-hairline md:h-12 md:gap-1 md:border md:border-hairline md:bg-surface md:pl-3.5 md:pr-1.5 {pill
-      ? ''
-      : 'max-md:hidden'}"
-  >
-    <TopBarSearch
-      {stops}
-      {railStops}
-      {railVehicles}
-      {geoPos}
-      {onLocate}
-      {onPickStop}
-      {onPickVehicle}
-      {onOpenLine}
-      {onToggleStops}
-      {stopsVisible}
-      {baseLayer}
-      {onBaseLayer}
-      {onClearView}
-      {onOpenNearby}
-      {onOpenConnections}
-      {onPickPlace}
-      {searchRef}
-      {onShowToast}
-      onDropdownChange={closeMenuOnDropdown}
-    />
-
-    <!-- Active operator filter: visible only while it hides part of the fleet; a phone's Ustawienia page says it -->
-    {#if operatorFilter !== "all"}
-      <button
-        type="button"
-        onclick={() => onOperatorFilter("all")}
-        aria-label="Filtr przewoźnika: {operatorFilter.toUpperCase()}. Pokaż wszystkich"
-        title="Pokaż wszystkich przewoźników"
-        class="tap flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-tint/8 pl-2.5 pr-2 text-[12px] font-semibold text-text hover:bg-tint/12 max-md:hidden"
-      >
-        {@render operatorDot(operatorFilter)}{operatorFilter.toUpperCase()}<Icon
-          icon={XIcon}
-          class="text-[11px] text-text-mute"
-        />
-      </button>
-    {/if}
-
-    <!-- Online vehicles count; md+ only, the phone's pill holds the search alone -->
-    <span
-      class="flex shrink-0 items-center gap-1.5 px-2 text-[12.5px] font-semibold tabular-nums text-text-mute max-md:hidden"
-      title={offline ? "Brak połączenia" : "Pojazdy online"}
-    >
-      <span class="sr-only">
-        {offline ? "Brak połączenia z serwerem" : count != null ? `Pojazdy online: ${count}` : "Ładowanie liczby pojazdów"}
-      </span>
-      <span class="h-1.5 w-1.5 rounded-full {offline ? 'bg-danger' : 'bg-good'}" aria-hidden="true"
-      ></span><span aria-hidden="true">{count ?? "…"}</span>
-    </span>
-
-    <!-- Settings and city, md+: the menu holds both (a phone's are the tab bar's Ustawienia page) -->
-    <button
-      bind:this={menuBtn}
-      type="button"
-      aria-label="Ustawienia i miasto"
-      aria-expanded={menu}
-      title="Ustawienia i miasto"
-      onclick={() => (menu = !menu)}
-      class="tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-[18px] max-md:hidden {menu
-        ? 'bg-tint/10 text-text'
-        : 'text-text-mute hover:bg-tint/8 hover:text-text'}"
-    >
-      <Icon icon={SlidersHorizontalIcon} />
-    </button>
-  </div>
-
-  <!-- a phone's chips along the top edge, hidden under the results. The scroller clips: its padding keeps the
-       chips' shadow and focus ring inside it -->
-  {#if !menu && !searching && showNearby}
+  <div class="flex items-center gap-2">
+    <!-- Search pill with live inline search input, a filled field in the sheet. md+ spells .surface out: that class is
+         unlayered CSS, a phone's utilities could not override it. `focused` follows the input's own focus:
+         TopBarSearch's isFocused outlives a tap on the map while the query is empty -->
     <div
-      class="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top,0px)+7px)] flex gap-2 overflow-x-auto px-3 pb-8 pt-2.5 [scrollbar-width:none] md:hidden"
+      bind:this={pillEl}
+      onfocusin={(e) => (focused = e.target instanceof HTMLInputElement)}
+      onfocusout={() => (focused = false)}
+      class="flex min-w-0 flex-1 items-center rounded-full md:h-12 md:gap-1 md:border md:border-hairline md:bg-surface md:pl-3.5 md:pr-1.5 md:shadow-[var(--shadow-float)] {sheet
+        ? 'h-11 gap-2.5 bg-tint/8 px-3.5'
+        : 'max-md:glass max-md:h-[52px] max-md:gap-3 max-md:px-[18px] max-md:shadow-[var(--shadow-float)] max-md:ring-1 max-md:ring-inset max-md:ring-hairline'} {pill
+        ? ''
+        : 'max-md:hidden'}"
     >
-      <button
-        type="button"
-        onclick={onOpenNearby}
-        aria-label="Odjazdy w pobliżu"
-        title="Odjazdy w pobliżu"
-        class={MAP_CHIP}
+      <TopBarSearch
+        {stops}
+        {railStops}
+        {railVehicles}
+        {geoPos}
+        {onLocate}
+        {onPickStop}
+        {onPickVehicle}
+        {onOpenLine}
+        {onToggleStops}
+        {stopsVisible}
+        {baseLayer}
+        {onBaseLayer}
+        {onClearView}
+        {onOpenNearby}
+        {onOpenConnections}
+        {onPickPlace}
+        {searchRef}
+        {onShowToast}
+        {onDropdownChange}
+        boundary={sheet ? root : undefined}
+      />
+
+      <!-- Active operator filter: visible only while it hides part of the fleet; a phone's Ustawienia page says it -->
+      {#if operatorFilter !== "all"}
+        <button
+          type="button"
+          onclick={() => onOperatorFilter("all")}
+          aria-label="Filtr przewoźnika: {operatorFilter.toUpperCase()}. Pokaż wszystkich"
+          title="Pokaż wszystkich przewoźników"
+          class="tap flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-tint/8 pl-2.5 pr-2 text-[12px] font-semibold text-text hover:bg-tint/12 max-md:hidden"
+        >
+          {@render operatorDot(operatorFilter)}{operatorFilter.toUpperCase()}<Icon
+            icon={XIcon}
+            class="text-[11px] text-text-mute"
+          />
+        </button>
+      {/if}
+
+      <!-- Online vehicles count; md+ only, the phone's pill holds the search alone -->
+      <span
+        class="flex shrink-0 items-center gap-1.5 px-2 text-[12.5px] font-semibold tabular-nums text-text-mute max-md:hidden"
+        title={offline ? "Brak połączenia" : "Pojazdy online"}
       >
-        <Icon icon={ClockIcon} size={16} class="shrink-0" />W pobliżu
+        <span class="sr-only">
+          {offline ? "Brak połączenia z serwerem" : count != null ? `Pojazdy online: ${count}` : "Ładowanie liczby pojazdów"}
+        </span>
+        <span class="h-1.5 w-1.5 rounded-full {offline ? 'bg-danger' : 'bg-good'}" aria-hidden="true"
+        ></span><span aria-hidden="true">{count ?? "…"}</span>
+      </span>
+
+      <!-- Settings and city, md+: the menu holds both (a phone's are the tab bar's Ustawienia page) -->
+      <button
+        bind:this={menuBtn}
+        type="button"
+        aria-label="Ustawienia i miasto"
+        aria-expanded={menu}
+        title="Ustawienia i miasto"
+        onclick={() => (menu = !menu)}
+        class="tap grid h-9 w-9 shrink-0 place-items-center rounded-full text-[18px] max-md:hidden {menu
+          ? 'bg-tint/10 text-text'
+          : 'text-text-mute hover:bg-tint/8 hover:text-text'}"
+      >
+        <Icon icon={SlidersHorizontalIcon} />
       </button>
     </div>
-  {/if}
+
+    <!-- the sheet's way out: clears the query too. The mousedown keeps the focus, so the sheet stays until the click -->
+    {#if sheet}
+      <button
+        type="button"
+        onmousedown={(e) => e.preventDefault()}
+        onclick={() => {
+          searchRef?.current?.clear();
+          searchRef?.current?.blur();
+        }}
+        aria-label="Zamknij wyszukiwanie"
+        class="tap grid h-11 w-11 shrink-0 place-items-center rounded-full bg-tint/8 text-[17px] text-text-mute hover:bg-tint/12 hover:text-text"
+      >
+        <Icon icon={XIcon} />
+      </button>
+    {/if}
+  </div>
 
   <!-- Settings dropdown menu, md+ (a phone's is MapApp's SettingsView) -->
   {#if menu && desktop}
@@ -451,6 +487,18 @@
     </div>
   {/if}
 </div>
+
+<!-- a phone's chips along the top edge, hidden under the sheet. Outside the bar: its sheet's FLIP translate would
+     make the bar their containing block. The scroller clips: its padding keeps the chips' shadow and focus ring inside -->
+{#if !menu && !sheet && showNearby}
+  <div
+    class="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top,0px)+7px)] z-[1002] flex gap-2 overflow-x-auto px-3 pb-8 pt-2.5 [scrollbar-width:none] md:hidden"
+  >
+    <button type="button" onclick={onOpenNearby} aria-label="Odjazdy w pobliżu" title="Odjazdy w pobliżu" class={MAP_CHIP}>
+      <Icon icon={ClockIcon} size={16} class="shrink-0" />W pobliżu
+    </button>
+  </div>
+{/if}
 
 {#snippet arrow()}
   <Icon
