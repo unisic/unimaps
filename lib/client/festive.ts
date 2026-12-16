@@ -7,6 +7,7 @@ import type { Vehicle } from "./types";
 
 const XMAS_FLEET: ReadonlySet<string> = new Set([
   "bb:221", // MZK Bielsko-Biała
+  "gzm:104_3644", // PKM Świerklaniec
   "rybnik:3_44", // KM Rybnik
 ]);
 
