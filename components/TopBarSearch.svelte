@@ -179,6 +179,7 @@
     XIcon,
   } from "@/components/icon-paths";
   import LineBadge from "@/components/ui/LineBadge.svelte";
+  import StopGlyph from "@/components/ui/StopGlyph.svelte";
   import { geocode, HttpError } from "@/lib/client/api";
   import { CITY, cityOfId, getPageCity, withCity } from "@/lib/client/city";
   import { isFleetCity } from "@/lib/client/fleet";
@@ -186,8 +187,7 @@
   import { ownFirst, RAIL_NET } from "@/lib/client/railOverlay";
   import { agencyStyle, isForeignAgency, lineAgency } from "@/lib/shared/cities";
   import { favorites } from "@/lib/client/favorites";
-  import { delayTxt, displayStopName, pociagPlural, STOP_COLOR, TRAM_STOP_COLOR, wozPlural } from "@/lib/client/format";
-  import { BUS_GLYPH, STOP_GLYPH_VIEWBOX, TRAM_GLYPH } from "@/lib/client/stopGlyphs";
+  import { delayTxt, displayStopName, pociagPlural, wozPlural } from "@/lib/client/format";
   import { formatDistance, haversineMeters } from "@/lib/client/geo";
   import { getAllFleetVehicles } from "@/lib/mzk-fleet";
 
@@ -727,24 +727,6 @@
   </span>
 {/snippet}
 
-<!-- The map's stop marker in miniature: disc for a stop, rounded square for a station, operator colour. -->
-{#snippet stopGlyph(station: boolean, rail = false, tram = false)}
-  <span class="grid h-7 w-9 shrink-0 place-items-center" aria-hidden="true">
-    {#if rail}
-      <img src="/rail-station.svg" alt="" class="h-[22px] w-[22px]" />
-    {:else}
-      <span
-        style:background={tram ? TRAM_STOP_COLOR : STOP_COLOR}
-        class="grid place-items-center text-white {station
-          ? 'h-[22px] w-[22px] rounded-[7px]'
-          : 'h-[20px] w-[20px] rounded-full'}"
-      >
-        <svg viewBox={STOP_GLYPH_VIEWBOX} fill="currentColor" class={station ? "size-[18px]" : "size-[16px]"}><path d={tram ? TRAM_GLYPH : BUS_GLYPH} /></svg>
-      </span>
-    {/if}
-  </span>
-{/snippet}
-
 {#snippet tag(text: string, icon: IconDef | null)}
   <span
     class="inline-flex shrink-0 items-center gap-1 rounded-full bg-tint/6 px-1.5 py-px text-[10.5px] font-medium text-text-mute"
@@ -874,7 +856,7 @@
                       : 'text-text-mute hover:bg-tint/6'}"
                   >
                     {#if it.kind === "stop"}
-                      {@render stopGlyph(!!it.s.isStation || !!it.s.rail, it.s.rail, it.s.tram)}
+                      <StopGlyph stop={it.s} />
                       <span class="flex min-w-0 flex-1 items-baseline gap-1.5">
                         <span class="sr-only">{`${opLabel(it.s.operator ?? "KB", it.s.agency, cityOfId(it.s.id))}: `}</span>
                         <span class="truncate font-medium text-text">{displayStopName(it.s.name)}</span>

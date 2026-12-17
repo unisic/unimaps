@@ -13,7 +13,7 @@
   import { adjustStopRoutePoint, injectDetourPoints } from "@/lib/client/detours";
   import { arrivedSecs, displayStopName, operatorColor, tripTimeMatchesStop } from "@/lib/client/format";
   import { makeJourneyPinIcon, makeUserLocationIcon } from "@/lib/client/leafletIcons";
-  import { hasCanvasHitAt } from "@/lib/client/canvasHit";
+  import { hasCanvasHitAt, setCanvasPickHandler, type MapPick } from "@/lib/client/canvasHit";
   import { getDevicePerf } from "@/lib/client/devicePerf";
   import { panMotion, prefersReducedMotion } from "@/lib/client/motion";
   import { focusPoint, glideTo, installSmoothZoom, isLockMove, lockOn } from "@/lib/client/mapGlide";
@@ -62,7 +62,7 @@
   import BottomNav, { type NavTab } from "@/components/BottomNav.svelte";
   import FavoritesView from "@/components/FavoritesView.svelte";
   import SettingsView from "@/components/SettingsView.svelte";
-  import VehiclePicker from "@/components/VehiclePicker.svelte";
+  import MapPicker from "@/components/MapPicker.svelte";
   import type { PlaceSlot } from "@/lib/client/places";
   import LineLayer from "@/components/LineLayer.svelte";
   import LineView, { forgetLineView } from "@/components/LineView.svelte";
@@ -352,8 +352,8 @@
   /* a phone's search input has focus: the tab bar gives its place to the search pill */
   let searching = $state(false);
   let favsOpen = $state(false);
-  /* vehicles stacked under one tap on the map: the rider picks one from a list */
-  let pickVehicles = $state.raw<Vehicle[] | null>(null);
+  /* vehicles, stops and stations stacked under one tap on the map: the rider picks one from a list */
+  let mapPicks = $state.raw<MapPick[] | null>(null);
   let annOpen = $state(false);
   /* the trip "Utrudnienia" was opened from: its own alerts and its network */
   let annCtx = $state.raw<TripAlerts | null>(null);
@@ -1314,7 +1314,7 @@
       (settingsPage ? 1 : 0) +
       (nearbyOpen ? 1 : 0) +
       (openLine ? 1 : 0) +
-      (pickVehicles ? 1 : 0);
+      (mapPicks ? 1 : 0);
     const depth = (tripOpen ? 2 : selectedStop || journeyOpen ? 1 : 0) + overlays;
     const stopDesig = selectedStop?.designator ?? null;
     const execId = tripExecId;
@@ -1330,7 +1330,7 @@
     st.modal = connModalOpen;
     st.favs = favsOpen;
     st.settings = settingsPage;
-    st.pick = pickVehicles != null;
+    st.pick = mapPicks != null;
     const fromPop = st.fromPop;
     st.fromPop = false;
     // a deep link not hydrated yet (waits for /api/stops) stays in the URL:
@@ -1423,11 +1423,11 @@
       }
       return;
     }
-    // topmost first: the vehicle picker, the modal, the announcements sheet, then Ulubione or Ustawienia, each one level
+    // topmost first: the map picker, the modal, the announcements sheet, then Ulubione or Ustawienia, each one level
     if (st.pick || st.modal || st.ann || st.favs || st.settings) {
       st.fromPop = true;
       st.pushed = Math.max(0, st.pushed - 1);
-      if (st.pick) pickVehicles = null;
+      if (st.pick) mapPicks = null;
       else if (st.modal) closeConnModal();
       else if (st.ann) closeAnnouncements();
       else if (st.favs) favsOpen = false;
@@ -1642,6 +1642,12 @@
       map = null;
       m.remove();
     };
+  });
+
+  $effect(() => {
+    const m = map;
+    if (!m) return;
+    return setCanvasPickHandler(m, (picks) => (mapPicks = picks));
   });
 
   /* long-press (touch) or right-click on the map: a connection from or to that point */
@@ -1981,7 +1987,6 @@
       vehicles={ownVehicles}
       ingest={vehicles}
       onVehicleClick={handleVehicleClick}
-      onVehiclesPick={(vs) => (pickVehicles = vs)}
       hidden={trip != null || preview != null || (journey != null && journeyBuses == null)}
       line={openLine}
       lineCity={openLineCity}
@@ -1994,7 +1999,6 @@
       vehicles={railVehicles}
       ingest={null}
       onVehicleClick={handleVehicleClick}
-      onVehiclesPick={(vs) => (pickVehicles = vs)}
       hidden={trip != null || preview != null || (journey != null && journeyBuses == null)}
       line={openLine}
       lineCity={openLineCity}
@@ -2119,14 +2123,15 @@
       onClose={() => (settingsOpen = false)}
     />
   {/if}
-  {#if pickVehicles}
-    <VehiclePicker
-      vehicles={pickVehicles}
-      onPick={(v) => {
-        pickVehicles = null;
-        handleVehicleClick(v);
+  {#if mapPicks}
+    <MapPicker
+      picks={mapPicks}
+      onPick={(p) => {
+        mapPicks = null;
+        if (p.kind === "stop") handleSelectStop(p.s);
+        else handleVehicleClick(p.v);
       }}
-      onClose={() => (pickVehicles = null)}
+      onClose={() => (mapPicks = null)}
     />
   {/if}
 
