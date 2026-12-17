@@ -14,7 +14,6 @@
     bannerLive,
     bannerOf,
     bannerOk,
-    barDay,
     causeLine,
     cityLevel,
     dayIncidentLines,
@@ -27,9 +26,10 @@
     levelOf,
     refreshDue,
     warsawDay,
+    windowOf,
     windowPct,
   } from "@/lib/client/statusDays";
-  import type { Incident, Level, StatusBody } from "@/lib/shared/status";
+  import type { DayTuple, Incident, Level, StatusBody } from "@/lib/shared/status";
 
   // the server samples once a minute and answers an unchanged body with a 304 (its ETag)
   const REFRESH_MS = 60_000;
@@ -86,12 +86,18 @@
   });
 
   const LEVELS = Object.keys(LEVEL_WORD) as Level[];
+  /* the detail windows in days, 0 for the last 24 hours */
   const WINDOWS = [
-    ["h24", "24 godz."],
-    ["d7", "7 dni"],
-    ["d30", "30 dni"],
-    ["d90", "90 dni"],
+    ["h24", 0],
+    ["d7", 7],
+    ["d30", 30],
+    ["d90", 90],
   ] as const;
+  /* two windows the history begins inside read the same: the shorter one stands for both */
+  const detailWindows = (days: DayTuple[] = []) =>
+    WINDOWS.map(([key, d]) => ({ key, name: d ? windowOf(days, d, today).name : "24 godz." })).filter(
+      (w, i, all) => w.name !== all[i - 1]?.name,
+    );
 
   const today = $derived(data ? warsawDay(data.checked_at) : "");
   const incidents = $derived(data?.incidents ?? []);
@@ -178,8 +184,9 @@
       <ul class="mt-6 divide-y divide-hairline border-y border-hairline">
         {#each data.cities as c (c.city)}
           {@const level = cityLevel(c)}
-          <!-- a days array shorter than the window shows fewer bars: the label and the number follow them -->
-          {@const k = Math.min(n, c.days?.length ?? n)}
+          <!-- a days array shorter than the window shows fewer bars: the label and the number follow them; a history
+               that begins inside the window names it from its first day, which the date under the strip marks -->
+          {@const w = windowOf(c.days ?? [], n, today)}
           {@const open = !!expanded[c.city]}
           <li class="py-4">
             <div class="flex items-start justify-between gap-3">
@@ -193,7 +200,7 @@
                 </p>
               </div>
               <p class="shrink-0 text-[13px] leading-6 tabular-nums text-text-mute">
-                {k} dni: <span class="font-medium text-text">{fmtPct(windowPct(c, k))}</span>
+                {w.name}: <span class="font-medium text-text">{fmtPct(windowPct(c, w.count))}</span>
               </p>
             </div>
             {#if c.days?.length}
@@ -202,13 +209,14 @@
                   days={c.days}
                   {n}
                   {today}
-                  label="{c.name}, ostatnie {k} dni"
+                  label="{c.name}, ostatnie {w.count} dni"
                   extra={(day) => dayIncidents(day, c.city)}
                 />
               </div>
-              <div class="mt-1 flex justify-between text-[12px] leading-4.5 text-text-faint" aria-hidden="true">
-                <span>{fmtDay(barDay(today, Math.min(n, c.days.length), 0))}</span>
-                <span>dziś</span>
+              <div class="mt-1 flex text-[12px] leading-4.5 text-text-faint" aria-hidden="true">
+                <span class="min-w-0" style:flex-basis="{(w.at / w.count) * 100}%"></span>
+                <span class="shrink-0">{fmtDay(w.day)}</span>
+                <span class="ml-auto shrink-0 pl-2">dziś</span>
               </div>
             {/if}
             <button
@@ -224,7 +232,7 @@
             {#if open}
               <div id="details-{c.city}" class="mt-2">
                 <dl class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
-                  {#each WINDOWS as [key, name] (key)}
+                  {#each detailWindows(c.days) as { key, name } (key)}
                     {@const pct = c.uptime?.[key] ?? null}
                     {@const down = c.downtime?.[key] ?? 0}
                     <div>
@@ -239,7 +247,7 @@
                 <ul class="mt-3 divide-y divide-hairline">
                   {#each c.sources as s (s.name)}
                     {@const sl = levelOf(s.level)}
-                    {@const sk = Math.min(n, s.days?.length ?? n)}
+                    {@const sw = windowOf(s.days ?? [], n, today)}
                     <li class="py-3">
                       <div class="flex items-start justify-between gap-3">
                         <div class="min-w-0">
@@ -249,7 +257,7 @@
                           </p>
                         </div>
                         <p class="shrink-0 text-[13px] leading-5 tabular-nums text-text-mute">
-                          {sk} dni: <span class="text-text">{fmtPct(windowPct(s, sk))}</span>
+                          {sw.name}: <span class="text-text">{fmtPct(windowPct(s, sw.count))}</span>
                         </p>
                       </div>
                       {#if s.days?.length}
@@ -259,7 +267,7 @@
                             days={s.days}
                             {n}
                             {today}
-                            label="{c.name}, {sourceLabel(s.name)}, ostatnie {sk} dni"
+                            label="{c.name}, {sourceLabel(s.name)}, ostatnie {sw.count} dni"
                             extra={(day) => dayIncidents(day, c.city, s.id)}
                           />
                         </div>

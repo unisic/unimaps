@@ -210,6 +210,17 @@ export function windowPct(h: { uptime?: Windows<number | null>; days?: DayTuple[
  *  another length still ends today */
 export const barDay = (today: string, count: number, i: number): string => addDays(today, i - count + 1);
 
+/** The window a strip of the last `n` days shows: `count` bars (fewer when `days` is shorter), named "30 dni", or
+ *  "od 4 grudnia" when the history begins inside it; `at` is the bar of that first measured day, `day` its date. */
+export function windowOf(days: readonly DayTuple[], n: number, today: string) {
+  const shown = days.slice(-n);
+  const count = shown.length || n;
+  const first = shown.findIndex(([up, degraded, down, empty]) => up + degraded + down + empty > 0);
+  const at = Math.max(first, 0);
+  const day = barDay(today, count, at);
+  return { count, at, day, name: at > 0 ? `od ${fmtDay(day)}` : `${count} dni` };
+}
+
 /** the incidents open at some time on a Warsaw day */
 export const incidentsOn = (incidents: readonly Incident[], day: string, checkedAt: number): Incident[] =>
   incidents.filter((i) => warsawDay(i.start) <= day && day <= warsawDay(i.end ?? checkedAt));

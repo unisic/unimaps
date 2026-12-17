@@ -31,6 +31,7 @@ import {
   refreshDue,
   uptimeOf,
   warsawDay,
+  windowOf,
   windowPct,
 } from "@/lib/client/statusDays";
 import type { CityStatus, DayTuple, Incident, Level, SourceStatus, StatusBody } from "@/lib/shared/status";
@@ -295,6 +296,27 @@ test("the last bar is today whatever the length of days", () => {
   assert.equal(barDay("2026-07-03", 12, 11), "2026-07-03");
   assert.equal(barDay("2026-07-03", 12, 0), "2026-06-22");
   assert.equal(barDay("2026-03-30", 90, 88), "2026-03-29");
+});
+
+test("a window that begins before the history is named from its first measured day", () => {
+  const none: DayTuple = [0, 0, 0, 0, 86_400];
+  const night: DayTuple = [0, 0, 0, 86_400, 0];
+  const up: DayTuple = [86_400, 0, 0, 0, 0];
+  // live shape: 90 days, the first 76 never measured, then a night counts as measured
+  const days = [...Array<DayTuple>(76).fill(none), night, ...Array<DayTuple>(13).fill(up)];
+  assert.deepEqual(windowOf(days, 90, "2026-12-17"), { count: 90, at: 76, day: "2026-12-04", name: "od 4 grudnia" });
+  assert.deepEqual(windowOf(days, 30, "2026-12-17"), { count: 30, at: 16, day: "2026-12-04", name: "od 4 grudnia" });
+  assert.deepEqual(windowOf(days, 7, "2026-12-17"), { count: 7, at: 0, day: "2026-12-11", name: "7 dni" });
+  // measured from its first bar, nothing measured at all, a shorter history, no history
+  assert.deepEqual(windowOf(Array<DayTuple>(30).fill(up), 30, "2026-12-17").name, "30 dni");
+  assert.deepEqual(windowOf(Array<DayTuple>(90).fill(none), 60, "2026-12-17"), {
+    count: 60,
+    at: 0,
+    day: "2026-10-19",
+    name: "60 dni",
+  });
+  assert.deepEqual(windowOf([none, up, up], 30, "2026-12-17"), { count: 3, at: 1, day: "2026-12-16", name: "od 16 grudnia" });
+  assert.deepEqual(windowOf([], 30, "2026-12-17").name, "30 dni");
 });
 
 test("a day bar's incidents are the ones open that Warsaw day", () => {
