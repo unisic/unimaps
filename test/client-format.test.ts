@@ -25,6 +25,7 @@ import {
   operatorColor,
   przystanekPlural,
   secsFromHHMM,
+  textMatch,
   transitMode,
   tripTimeMatchesStop,
   wozPlural,
@@ -134,6 +135,18 @@ describe("normalizeText", () => {
     assert.equal(normalizeText("Łódź"), "lodz");
     assert.equal(normalizeText("Żywiec"), "zywiec");
     assert.equal(normalizeText("SZCZYRK"), "szczyrk");
+  });
+});
+
+describe("textMatch", () => {
+  it("ranks the name's start, then a word's start, then inside a word", () => {
+    assert.equal(textMatch("rynek", "rynek"), 0);
+    assert.equal(textMatch("chorzow rynek", "rynek"), 1);
+    assert.equal(textMatch("rybnik plac wolnosci/rynek", "rynek"), 1);
+    assert.equal(textMatch("brynek", "rynek"), 2);
+    // a mid-word hit first, a word start later in the name
+    assert.equal(textMatch("brynek rynek", "rynek"), 1);
+    assert.equal(textMatch("katowice", "rynek"), -1);
   });
 });
 

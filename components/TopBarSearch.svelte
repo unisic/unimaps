@@ -4,7 +4,7 @@
   import type { BaseLayerId, TopBarSearchHandle } from "@/components/topbar";
   import type { GeoHit } from "@/lib/client/api";
   import { highlightIndex } from "@/components/searchHighlight";
-  import { normalizeText } from "@/lib/client/format";
+  import { normalizeText, textMatch } from "@/lib/client/format";
   import type { FleetVehicleSummary } from "@/lib/mzk-fleet";
   import type { City } from "@/lib/client/city";
   import type { LineInfo, Stop, Vehicle, VehicleFeatures } from "@/lib/client/types";
@@ -577,10 +577,10 @@
     const stopHitsOf = (index: readonly { s: Stop; n: string }[]): Scored[] => {
       const hits: Scored[] = [];
       for (const { s, n } of index) {
-        let rank = -1;
-        if (n.startsWith(q)) rank = 2;
-        else if (n.includes(q)) rank = 3;
-        if (rank < 0) continue;
+        const at = textMatch(n, q);
+        if (at < 0) continue;
+        // "rynek": "Rynek" 2, "Chorzów Rynek" 2.5, "Brynek" 3
+        let rank = 2 + at / 2;
         const fav = favSet.has(s.designator);
         if (fav) rank -= 0.5; // favorites float higher
         const d = stopDist(s);
@@ -816,149 +816,154 @@
 
 <!-- Dropdown Results list: a card under the bar on md+; a phone's fills TopBar's sheet under its 12 + 44 px field row
      and an 8 px gap, padded at the foot past the keyboard (--kb, TopBar) or the home indicator. md+ spells .surface
-     out: that class is unlayered CSS -->
+     out: that class is unlayered CSS. The fill sits on this box and the scroll on the one inside: beside a scroller
+     with an opaque fill Chrome stopped drawing the map's canvas in a band (as TopBar's menu) -->
 {#if showDropdown}
   <div
     bind:this={dropdown}
-    class="kb-scroll absolute z-[1003] flex flex-col overflow-y-auto overscroll-contain max-md:inset-x-0 max-md:bottom-0 max-md:top-16 max-md:px-1.5 max-md:pb-[calc(max(env(safe-area-inset-bottom,0px),var(--kb,0px))+12px)] md:left-0 md:top-full md:mt-2 md:max-h-[min(65dvh,460px)] md:w-full md:rounded-[20px] md:border md:border-hairline md:bg-surface md:p-1.5 md:shadow-[var(--shadow-float)]"
+    class="absolute z-[1003] flex flex-col max-md:inset-x-0 max-md:bottom-0 max-md:top-16 md:left-0 md:top-full md:mt-2 md:max-h-[min(65dvh,460px)] md:w-full md:overflow-hidden md:rounded-[20px] md:border md:border-hairline md:bg-surface md:shadow-[var(--shadow-float)]"
   >
-    {#if flatLen === 0}
-      <div class="px-4 py-8 text-center text-[13px] text-text-faint">
-        Brak wyników dla „<span class="font-medium text-text">{query}</span>”
-      </div>
-    {:else}
-      <div id={listId} role="listbox" class="flex flex-col gap-0.5">
-        {#each sections as section, si (section.title)}
-          <div role="group" aria-labelledby="{listId}-sec-{si}" class="flex flex-col">
-            <div id="{listId}-sec-{si}" class="px-3 pb-1 pt-2.5 text-[12px] font-medium text-text-faint">
-              {section.title}
-            </div>
-            <div class="flex flex-col gap-0.5">
-              {#each section.items as it, j (itemKey(it))}
-                {@const itemIndex = offsets[si] + j}
-                {@const isSelected = itemIndex === hiIdx}
-                <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
-                <!-- keys reach the options through the input's aria-activedescendant; mousedown keeps focus in the input without cancelling touch taps -->
-                <div
-                  id={optionId(itemIndex)}
-                  role="option"
-                  aria-selected={isSelected}
-                  onmouseenter={() => (hiKey = itemKey(it))}
-                  onmousedown={(e) => {
-                    e.preventDefault();
-                  }}
-                  onclick={() => pick(it)}
-                  class="cursor-pointer"
-                >
-                  <span
-                    class="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-[13px] {isSelected
-                      ? 'bg-tint/8 text-text'
-                      : 'text-text-mute hover:bg-tint/6'}"
+    <div
+      class="kb-scroll flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain max-md:px-1.5 max-md:pb-[calc(max(env(safe-area-inset-bottom,0px),var(--kb,0px))+12px)] md:p-1.5"
+    >
+      {#if flatLen === 0}
+        <div class="px-4 py-8 text-center text-[13px] text-text-faint">
+          Brak wyników dla „<span class="font-medium text-text">{query}</span>”
+        </div>
+      {:else}
+        <div id={listId} role="listbox" class="flex flex-col gap-0.5">
+          {#each sections as section, si (section.title)}
+            <div role="group" aria-labelledby="{listId}-sec-{si}" class="flex flex-col">
+              <div id="{listId}-sec-{si}" class="px-3 pb-1 pt-2.5 text-[12px] font-medium text-text-faint">
+                {section.title}
+              </div>
+              <div class="flex flex-col gap-0.5">
+                {#each section.items as it, j (itemKey(it))}
+                  {@const itemIndex = offsets[si] + j}
+                  {@const isSelected = itemIndex === hiIdx}
+                  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_interactive_supports_focus -->
+                  <!-- keys reach the options through the input's aria-activedescendant; mousedown keeps focus in the input without cancelling touch taps -->
+                  <div
+                    id={optionId(itemIndex)}
+                    role="option"
+                    aria-selected={isSelected}
+                    onmouseenter={() => (hiKey = itemKey(it))}
+                    onmousedown={(e) => {
+                      e.preventDefault();
+                    }}
+                    onclick={() => pick(it)}
+                    class="cursor-pointer"
                   >
-                    {#if it.kind === "stop"}
-                      <StopGlyph stop={it.s} />
-                      <span class="flex min-w-0 flex-1 items-baseline gap-1.5">
-                        <span class="sr-only">{`${opLabel(it.s.operator ?? "KB", it.s.agency, cityOfId(it.s.id))}: `}</span>
-                        <span class="truncate font-medium text-text">{displayStopName(it.s.name)}</span>
-                        {#if it.s.symbol}
-                          <span class="shrink-0 text-[11.5px] tabular-nums text-text-faint">{it.s.symbol}</span>
-                        {/if}
-                      </span>
-                      {#if it.fav}
-                        <Icon icon={StarIcon} weight="fill" class="shrink-0 text-[13px] text-primary" />
-                      {/if}
-                      {#if it.dist != null}
-                        <span class="shrink-0 text-[11.5px] tabular-nums text-text-faint">
-                          {formatDistance(it.dist)}
-                        </span>
-                      {/if}
-                    {:else if it.kind === "line"}
-                      {@const train = it.city != null && CITY[it.city].rail === true}
-                      <LineBadge line={it.l.name} operator={it.l.operator} city={it.city} agency={it.l.agency} />
-                      <span class="min-w-0 flex-1">
-                        <span class="flex items-center gap-1 font-medium text-text">
-                          {#if it.l.terminus}<Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" /><span class="sr-only">kierunek</span>{/if}
-                          <span class="truncate">{it.l.terminus ? displayStopName(it.l.terminus) : `Linia ${it.l.name}`}</span>
-                        </span>
-                        <span class="mt-0.5 block truncate text-[11.5px] tabular-nums text-text-faint">
-                          {opLabel(it.l.operator || "KB", it.l.agency, it.city)} · {it.live > 0
-                            ? `${it.live} ${(train ? pociagPlural : wozPlural)(it.live)} na trasie`
-                            : `brak ${train ? "pociągów" : "wozów"} na trasie`}
-                        </span>
-                      </span>
-                    {:else if it.kind === "veh"}
-                      {@const net = cityOfId(it.v.id)}
-                      <LineBadge line={it.v.line || "?"} operator={it.v.operator} city={net} agency={lineAgency(net, it.v.agency, it.v.line)} />
-                      <span class="min-w-0 flex-1">
-                        <span class="flex items-baseline gap-1.5">
-                          <span class="truncate font-medium text-text">
-                            <!-- inline, not a flex item: this line sits on its row's text baseline -->
-                            {#if it.v.headsign}<Icon icon={ArrowRightIcon} size="0.88em" class="inline-block align-[-0.1em]" /><span class="sr-only">kierunek</span>{/if}
-                            {it.v.headsign ? displayStopName(it.v.headsign) : `Linia ${it.v.line || "?"}`}
-                          </span>
-                          {#if it.v.side_number}
-                            <span class="shrink-0 text-[11.5px] font-medium tabular-nums text-text-mute">
-                              {CITY[cityOfId(it.v.id)].rail ? "" : "#"}{it.v.side_number}
-                            </span>
+                    <span
+                      class="flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-[13px] {isSelected
+                        ? 'bg-tint/8 text-text'
+                        : 'text-text-mute hover:bg-tint/6'}"
+                    >
+                      {#if it.kind === "stop"}
+                        <StopGlyph stop={it.s} />
+                        <span class="flex min-w-0 flex-1 items-baseline gap-1.5">
+                          <span class="sr-only">{`${opLabel(it.s.operator ?? "KB", it.s.agency, cityOfId(it.s.id))}: `}</span>
+                          <span class="truncate font-medium text-text">{displayStopName(it.s.name)}</span>
+                          {#if it.s.symbol}
+                            <span class="shrink-0 text-[11.5px] tabular-nums text-text-faint">{it.s.symbol}</span>
                           {/if}
                         </span>
-                        <span class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] tabular-nums text-text-faint">
-                          <span
-                            class="h-1.5 w-1.5 shrink-0 rounded-full {it.v.not_started
-                              ? 'bg-text-faint'
-                              : 'bg-good'}"
-                            aria-hidden="true"
-                          ></span>
-                          <span class="truncate">
-                            {opLabel(it.v.operator || "KB", lineAgency(net, it.v.agency, it.v.line), net)} · {it.v.not_started
-                              ? "czeka na odjazd"
-                              : `na żywo${it.v.delay != null ? ` · ${delayTxt(it.v.delay)}` : ""}`}{it.v.model
-                              ? ` · ${it.v.model}`
-                              : ""}
-                          </span>
-                          {#if it.v.features?.hydrogen}{@render tag("Wodorowy", DropIcon)}{/if}
-                          {#if it.v.features?.electric}{@render tag("Elektryczny", LightningIcon)}{/if}
-                        </span>
-                      </span>
-                    {:else if it.kind === "fleet"}
-                      {@render glyph(BusIcon)}
-                      <span class="min-w-0 flex-1">
-                        <span class="flex items-baseline gap-1.5">
-                          <span class="shrink-0 font-semibold tabular-nums text-text">#{it.f.sideNumber}</span>
-                          <span class="truncate text-text-mute">{it.f.model}</span>
-                        </span>
-                        <span class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] tabular-nums text-text-faint">
-                          <span class="truncate">
-                            MZK{it.f.year ? ` · ${it.f.year}` : ""} · w zajezdni
-                          </span>
-                          {@render tag(it.f.lengthCategory, null)}
-                          {@render fuelTag(it.f.fuelType)}
-                        </span>
-                      </span>
-                    {:else if it.kind === "addr"}
-                      {@render glyph(MapPinIcon)}
-                      <span class="min-w-0 flex-1">
-                        <span class="block truncate font-medium text-text">{it.g.name}</span>
-                        {#if it.g.detail}
-                          <span class="mt-0.5 block truncate text-[11.5px] text-text-faint">{it.g.detail}</span>
+                        {#if it.fav}
+                          <Icon icon={StarIcon} weight="fill" class="shrink-0 text-[13px] text-primary" />
                         {/if}
-                      </span>
-                      {#if it.dist != null}
-                        <span class="shrink-0 text-[11.5px] tabular-nums text-text-faint">
-                          {formatDistance(it.dist)}
+                        {#if it.dist != null}
+                          <span class="shrink-0 text-[11.5px] tabular-nums text-text-faint">
+                            {formatDistance(it.dist)}
+                          </span>
+                        {/if}
+                      {:else if it.kind === "line"}
+                        {@const train = it.city != null && CITY[it.city].rail === true}
+                        <LineBadge line={it.l.name} operator={it.l.operator} city={it.city} agency={it.l.agency} />
+                        <span class="min-w-0 flex-1">
+                          <span class="flex items-center gap-1 font-medium text-text">
+                            {#if it.l.terminus}<Icon icon={ArrowRightIcon} size="0.88em" class="shrink-0" /><span class="sr-only">kierunek</span>{/if}
+                            <span class="truncate">{it.l.terminus ? displayStopName(it.l.terminus) : `Linia ${it.l.name}`}</span>
+                          </span>
+                          <span class="mt-0.5 block truncate text-[11.5px] tabular-nums text-text-faint">
+                            {opLabel(it.l.operator || "KB", it.l.agency, it.city)} · {it.live > 0
+                              ? `${it.live} ${(train ? pociagPlural : wozPlural)(it.live)} na trasie`
+                              : `brak ${train ? "pociągów" : "wozów"} na trasie`}
+                          </span>
                         </span>
+                      {:else if it.kind === "veh"}
+                        {@const net = cityOfId(it.v.id)}
+                        <LineBadge line={it.v.line || "?"} operator={it.v.operator} city={net} agency={lineAgency(net, it.v.agency, it.v.line)} />
+                        <span class="min-w-0 flex-1">
+                          <span class="flex items-baseline gap-1.5">
+                            <span class="truncate font-medium text-text">
+                              <!-- inline, not a flex item: this line sits on its row's text baseline -->
+                              {#if it.v.headsign}<Icon icon={ArrowRightIcon} size="0.88em" class="inline-block align-[-0.1em]" /><span class="sr-only">kierunek</span>{/if}
+                              {it.v.headsign ? displayStopName(it.v.headsign) : `Linia ${it.v.line || "?"}`}
+                            </span>
+                            {#if it.v.side_number}
+                              <span class="shrink-0 text-[11.5px] font-medium tabular-nums text-text-mute">
+                                {CITY[cityOfId(it.v.id)].rail ? "" : "#"}{it.v.side_number}
+                              </span>
+                            {/if}
+                          </span>
+                          <span class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] tabular-nums text-text-faint">
+                            <span
+                              class="h-1.5 w-1.5 shrink-0 rounded-full {it.v.not_started
+                                ? 'bg-text-faint'
+                                : 'bg-good'}"
+                              aria-hidden="true"
+                            ></span>
+                            <span class="truncate">
+                              {opLabel(it.v.operator || "KB", lineAgency(net, it.v.agency, it.v.line), net)} · {it.v.not_started
+                                ? "czeka na odjazd"
+                                : `na żywo${it.v.delay != null ? ` · ${delayTxt(it.v.delay)}` : ""}`}{it.v.model
+                                ? ` · ${it.v.model}`
+                                : ""}
+                            </span>
+                            {#if it.v.features?.hydrogen}{@render tag("Wodorowy", DropIcon)}{/if}
+                            {#if it.v.features?.electric}{@render tag("Elektryczny", LightningIcon)}{/if}
+                          </span>
+                        </span>
+                      {:else if it.kind === "fleet"}
+                        {@render glyph(BusIcon)}
+                        <span class="min-w-0 flex-1">
+                          <span class="flex items-baseline gap-1.5">
+                            <span class="shrink-0 font-semibold tabular-nums text-text">#{it.f.sideNumber}</span>
+                            <span class="truncate text-text-mute">{it.f.model}</span>
+                          </span>
+                          <span class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11.5px] tabular-nums text-text-faint">
+                            <span class="truncate">
+                              MZK{it.f.year ? ` · ${it.f.year}` : ""} · w zajezdni
+                            </span>
+                            {@render tag(it.f.lengthCategory, null)}
+                            {@render fuelTag(it.f.fuelType)}
+                          </span>
+                        </span>
+                      {:else if it.kind === "addr"}
+                        {@render glyph(MapPinIcon)}
+                        <span class="min-w-0 flex-1">
+                          <span class="block truncate font-medium text-text">{it.g.name}</span>
+                          {#if it.g.detail}
+                            <span class="mt-0.5 block truncate text-[11.5px] text-text-faint">{it.g.detail}</span>
+                          {/if}
+                        </span>
+                        {#if it.dist != null}
+                          <span class="shrink-0 text-[11.5px] tabular-nums text-text-faint">
+                            {formatDistance(it.dist)}
+                          </span>
+                        {/if}
+                      {:else if it.kind === "action"}
+                        {@render glyph(it.a.icon)}
+                        <span class="min-w-0 flex-1 truncate font-medium text-text">{it.a.label}</span>
                       {/if}
-                    {:else if it.kind === "action"}
-                      {@render glyph(it.a.icon)}
-                      <span class="min-w-0 flex-1 truncate font-medium text-text">{it.a.label}</span>
-                    {/if}
-                  </span>
-                </div>
-              {/each}
+                    </span>
+                  </div>
+                {/each}
+              </div>
             </div>
-          </div>
-        {/each}
-      </div>
-    {/if}
+          {/each}
+        </div>
+      {/if}
+    </div>
   </div>
 {/if}

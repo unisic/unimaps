@@ -6,6 +6,7 @@ import {
   hasOwnNews,
   refreshAnnouncements,
   setRailAnnouncements,
+  tripAlertCount,
   tripAnnouncements,
   type SourcedAnnouncement,
 } from "../lib/client/announcements";
@@ -46,6 +47,24 @@ describe("announcements with the rail overlay's alerts", () => {
     assert.deepEqual(ids("ks", "S17"), [3, 4, 5]);
     assert.deepEqual(ids("ks", "S1"), [2, 3, 4, 5]);
     assert.deepEqual(ids("bb", "S1"), [1]);
+  });
+
+  it("counts for the trip menu its own alerts and the notices naming its line, never a network-wide one", () => {
+    const item = (id: number, source: "gzm" | "ks", lines?: string[]): SourcedAnnouncement => ({
+      id,
+      rev: 1,
+      content_markdown: `n${id}`,
+      source,
+      lines,
+    });
+    const items = [item(1, "gzm"), item(2, "gzm"), item(3, "ks", ["S1"]), item(4, "ks"), item(5, "ks", ["S1", "S17"])];
+    const count = (network: "gzm" | "ks", line: string, alerts: string[] = []) =>
+      tripAlertCount(items, { alerts, network, line, rail: network === "ks" });
+    assert.equal(count("gzm", "51"), 0);
+    assert.equal(count("gzm", "51", ["Objazd"]), 1);
+    assert.equal(count("ks", "S1"), 2);
+    assert.equal(count("ks", "S17", ["Opóźniony"]), 2);
+    assert.equal(count("ks", "S8"), 0);
   });
 
   it("knows which pages have a feed of their own", () => {

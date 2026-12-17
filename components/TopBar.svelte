@@ -75,6 +75,7 @@
   } from "@/components/topbar";
   import { CHIP } from "@/components/ui";
   import Segmented from "@/components/ui/Segmented.svelte";
+  import NewsPushRow, { canNewsPush } from "@/components/ui/NewsPushRow.svelte";
   import SwitchRow from "@/components/ui/SwitchRow.svelte";
   import { announcer, setAnnouncer } from "@/lib/client/announcer";
   import { getPageCity, PAGE_CITIES, switchCity, withCity } from "@/lib/client/city";
@@ -418,6 +419,7 @@
             <Segmented label="Motyw aplikacji" value={themePref.current} options={THEME_OPTIONS} onChange={setThemePref} />
           {/snippet}
           {@render setting("Motyw", themePick)}
+          {#if canNewsPush()}<NewsPushRow />{/if}
         </div>
 
         <!-- the fleet tracker exists for BB (MZK) and the "fleet" cities only: /brygady?city=<other> would show BB -->

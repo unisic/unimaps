@@ -261,6 +261,16 @@
   /* the time or the options panel under their chips; folded, the results start right under the inputs */
   let panel = $state<"time" | "options" | null>(null);
   const togglePanel = (p: "time" | "options") => (panel = panel === p ? null : p);
+  let timeChip: HTMLButtonElement | undefined = $state();
+  let optionsChip: HTMLButtonElement | undefined = $state();
+  let panelEl: HTMLDivElement | undefined = $state();
+  /* the focused control unmounts with the panel: focus goes back to the chip that opened it, not to the page */
+  function closePanel() {
+    const at = document.activeElement;
+    const opener = panel === "time" ? timeChip : optionsChip;
+    panel = null;
+    if (at === document.body || panelEl?.contains(at)) opener?.focus({ preventScroll: true });
+  }
 
   let connections = $state.raw<ConnectionItinerary[] | null>(null);
   /* desktop: the hovered card's route (else the first one's) is drawn on the map beside the panel */
@@ -295,16 +305,30 @@
     activeInput = !last.fromStop && !last.fromGeo ? "from" : !last.toStop && !last.toGeo ? "to" : null;
   }
   // a point picked on the map fills one end; the other keeps the reopened search, so "stąd" then "dotąd" plans
-  // svelte-ignore state_referenced_locally
-  if (initialPoint) {
-    if (initialPoint.end === "from") [fromStop, fromGeo] = [null, initialPoint.at];
-    else [toStop, toGeo] = [null, initialPoint.at];
+  function applyPoint(p: NonNullable<typeof initialPoint>) {
+    if (p.end === "from") [fromStop, fromGeo] = [null, p.at];
+    else [toStop, toGeo] = [null, p.at];
     connections = null;
     activeInput = !fromStop && !fromGeo ? "from" : !toStop && !toGeo ? "to" : null;
   }
+  // svelte-ignore state_referenced_locally
+  if (initialPoint) applyPoint(initialPoint);
 
   let fromInput: HTMLInputElement | undefined = $state();
   let toInput: HTMLInputElement | undefined = $state();
+
+  // the docked desktop panel stays open over a usable map: a later pick fills its end in place
+  // svelte-ignore state_referenced_locally
+  let seenPoint = initialPoint;
+  $effect(() => {
+    const p = initialPoint;
+    if (!p || p === seenPoint) return;
+    seenPoint = p;
+    untrack(() => {
+      applyPoint(p);
+      (activeInput === "from" ? fromInput : activeInput === "to" ? toInput : dialogEl)?.focus({ preventScroll: true });
+    });
+  });
 
   const placesStore = placesOf(city);
   const places = $derived(placesStore.current);
@@ -343,10 +367,10 @@
     else dialogEl?.focus({ preventScroll: true });
 
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
       if (panel !== null) {
-        panel = null;
+        closePanel();
       } else if (assign !== null) {
         assign = null;
       } else if (activeInput !== null && fromParam && toParam) {
@@ -779,6 +803,15 @@
     timeMode = "custom";
   }
 
+  const dayChip = $derived(dateMode === "custom" ? formatDayLabel(selectedDate, todayStr) : "Inna data");
+  function openDatePicker() {
+    try {
+      dateInput?.showPicker();
+    } catch {
+      /* no user activation or no showPicker: a tap on the input still opens it natively */
+    }
+  }
+
   function onDateChange(e: Event & { currentTarget: HTMLInputElement }) {
     const val = e.currentTarget.value;
     // a cleared picker keeps the day shown
@@ -842,12 +875,13 @@
   const nextSort = $derived(SORTS[(sortIdx + 1) % SORTS.length]);
 </script>
 
-<!-- a full-screen page on a phone; md+ a panel docked over a usable map -->
+<!-- a full-screen page on a phone, over the tab bar; md+ a panel docked over a usable map at the sheets' level, under
+     the top bar's search results and menu -->
 <div
   role="dialog"
   aria-modal={!desktop}
   aria-label="Wyszukiwarka połączeń"
-  class="fixed inset-0 z-[2000] flex items-end justify-center {grow ? 'pointer-events-none' : ''} md:pointer-events-none"
+  class="fixed inset-0 z-[2000] flex items-end md:z-[1001] justify-center {grow ? 'pointer-events-none' : ''} md:pointer-events-none"
 >
   {#if grow}
     <!-- dims the map under the growing page and keeps taps off it; inert, so passed through, while it shrinks -->
@@ -928,6 +962,7 @@
                   }}
                   oninput={(e) => {
                     fromQuery = e.currentTarget.value;
+                    activeInput = "from";
                     if (fromStop || fromGeo) {
                       fromStop = null;
                       fromGeo = null;
@@ -991,6 +1026,7 @@
                   }}
                   oninput={(e) => {
                     toQuery = e.currentTarget.value;
+                    activeInput = "to";
                     if (toStop || toGeo) {
                       toStop = null;
                       toGeo = null;
@@ -1040,6 +1076,7 @@
     <div transition:morph|global={1} class="flex flex-col gap-3 px-3 pb-3.5 md:border-b md:border-hairline {activeInput ? 'max-md:hidden' : ''}">
       <div class="flex items-center gap-2">
         <button
+          bind:this={timeChip}
           type="button"
           onclick={() => togglePanel("time")}
           aria-expanded={panel === "time"}
@@ -1054,6 +1091,7 @@
           />
         </button>
         <button
+          bind:this={optionsChip}
           type="button"
           onclick={() => togglePanel("options")}
           aria-expanded={panel === "options"}
@@ -1066,7 +1104,7 @@
       </div>
 
       {#if panel === "time"}
-        <div id="conn-time" class="animate-fade space-y-3 rounded-xl bg-tint/4 p-3">
+        <div bind:this={panelEl} id="conn-time" class="animate-fade space-y-3 rounded-xl bg-tint/4 p-3">
           <!-- Day selection row -->
           <div class="flex items-start gap-1.5">
             <span class="w-[66px] shrink-0 text-[12px] leading-8 text-text-faint">Dzień:</span>
@@ -1074,30 +1112,30 @@
               <button type="button" onclick={handlePickToday} class={chip(dateMode === "today")}>Dziś</button>
               <button type="button" onclick={handlePickTomorrow} class={chip(dateMode === "tomorrow")}>Jutro</button>
 
-              <!-- Custom date button & accessible native picker (works on iOS Safari and keyboard); the picker covers
-                   the chip's 40 px hit area and sits above its ::after, so a tap lands on the input itself -->
-              <label
-                class="{chip(dateMode === 'custom')} cursor-pointer select-none overflow-x-clip focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
-              >
+              <!-- Custom date chip over the native picker. A tap lands on the transparent input, which covers the
+                   chip's 40 px hit area above its ::after (iOS Safari opens it natively); Tab reaches only the button
+                   under it, which opens the same picker, instead of the input's day, month, year and calendar stops -->
+              <span class="{chip(dateMode === 'custom')} cursor-pointer select-none overflow-x-clip">
                 <Icon icon={CalendarBlankIcon} class="text-[14px]" weight={dateMode === "custom" ? "fill" : "bold"} />
-                <span>{dateMode === "custom" ? formatDayLabel(selectedDate, todayStr) : "Inna data"}</span>
+                <span aria-hidden="true">{dayChip}</span>
+                <button
+                  type="button"
+                  onclick={openDatePicker}
+                  class="absolute inset-0 rounded-[inherit]"
+                  aria-label="{dayChip}: wybierz inną datę połączenia"
+                ></button>
                 <input
                   bind:this={dateInput}
                   type="date"
+                  tabindex="-1"
+                  aria-hidden="true"
                   min={todayStr}
                   value={selectedDate}
-                  onclick={(e) => {
-                    try {
-                      e.currentTarget.showPicker?.();
-                    } catch {
-                      /* native picker opens on tap */
-                    }
-                  }}
+                  onclick={openDatePicker}
                   onchange={onDateChange}
                   class="absolute inset-x-0 -top-1 z-[1] h-[calc(100%+0.5rem)] w-full min-w-0 cursor-pointer opacity-0"
-                  aria-label="Wybierz inną datę połączenia"
                 />
-              </label>
+              </span>
             </div>
           </div>
 
@@ -1149,7 +1187,7 @@
           {@render done()}
         </div>
       {:else if panel === "options"}
-        <div id="conn-options" class="animate-fade space-y-3 rounded-xl bg-tint/4 p-3">
+        <div bind:this={panelEl} id="conn-options" class="animate-fade space-y-3 rounded-xl bg-tint/4 p-3">
           <div class="flex items-center gap-1.5">
             <span class="w-[66px] shrink-0 text-[12px] text-text-faint">Przesiadki:</span>
             <div class="min-w-0 flex-1 md:max-w-sm">
@@ -1286,7 +1324,7 @@
 
     {#snippet done()}
       <div class="flex justify-end">
-        <button type="button" onclick={() => (panel = null)} class="{CTA} h-10 text-[13px]">Gotowe</button>
+        <button type="button" onclick={closePanel} class="{CTA} h-10 text-[13px]">Gotowe</button>
       </div>
     {/snippet}
 

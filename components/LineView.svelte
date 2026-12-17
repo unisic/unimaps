@@ -38,6 +38,7 @@
     serviceMinute,
   } from "@/lib/client/format";
   import { buildDirection, onLine, placeVehicles, splitDirections, type LinePattern, type LineRow } from "@/lib/client/lineRoute";
+  import { prefersReducedMotion } from "@/lib/client/motion";
   import type { LineInfo, Stop, Vehicle } from "@/lib/client/types";
 
   /** A line as zbiorkom.live shows it: one direction at a time (all of its patterns merged into one stop list), the
@@ -102,6 +103,16 @@
   let scroller = $state<HTMLDivElement>();
   onMount(() => {
     if (memo && scroller) scroller.scrollTop = memo.scroll;
+  });
+  /* a row just expanded brings its next departure into sight; the row a view is put back with keeps its scroll */
+  let shownOpen = memo?.open ?? null;
+  $effect(() => {
+    if (open === shownOpen) return;
+    shownOpen = open;
+    if (open == null) return;
+    scroller
+      ?.querySelector('[aria-current="time"]')
+      ?.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "instant" : "smooth" });
   });
   /* a view put back already has its answer */
   let kept = memo != null;
@@ -194,11 +205,17 @@
   {@const nextIdx = nowMin == null ? -1 : r.times.findIndex((m) => m >= nowMin)}
   {@const notes = new Map(dir?.legend.map((l) => [l.mark, l.note]))}
   {@const used = dir?.legend.filter((l) => r.marks.includes(l.mark)) ?? []}
-  <dl class="grid grid-cols-[2.25rem_1fr] gap-x-1 gap-y-0.5 rounded-2xl bg-surface-2 px-2 py-1.5 tabular-nums">
+  <dl class="grid grid-cols-[2.25rem_1fr] gap-1 rounded-2xl bg-surface-2 px-2 py-1.5 tabular-nums">
     {#each [...byHour(r.times)] as [h, list] (h)}
       <div class="contents">
-        <dt class="pl-1 text-[14px] font-semibold leading-[30px] text-text">{pad(h % 24)}</dt>
-        <dd class="flex flex-wrap gap-0.5">
+        <dt
+          class="pl-1 text-[14px] font-semibold leading-[30px] {nowMin != null && list.every((i) => r.times[i] < nowMin)
+            ? 'text-text-faint'
+            : 'text-text'}"
+        >
+          {pad(h % 24)}
+        </dt>
+        <dd class="flex flex-wrap gap-1">
           {#each list as i (i)}
             {@const m = r.times[i]}
             {@const mk = r.marks[i]}
@@ -208,11 +225,13 @@
               aria-label={`Kurs o ${hhmm(m)}${mk ? `, ${notes.get(mk)}` : ""}`}
               aria-current={i === nextIdx ? "time" : undefined}
               onclick={() => showCourse(r, i)}
-              class="tap flex h-[30px] min-w-10 items-center justify-center rounded-[10px] px-1 text-[14px] {i === nextIdx
+              class="tap relative grid h-[30px] w-11 place-items-center rounded-[10px] text-[15px] {i === nextIdx
                 ? 'bg-primary-dim font-bold text-primary'
                 : `font-medium hover:bg-tint/5 ${nowMin != null && m < nowMin ? 'text-text-faint' : 'text-text'}`}"
             >
-              {pad(m % 60)}{#if mk}<span class="-mt-2 ml-px text-[10px] font-bold">{mk}</span>{/if}
+              {pad(m % 60)}{#if mk}<sup class="absolute right-1 top-0.5 text-[9.5px] font-medium leading-none text-text-mute"
+                  >{mk}</sup
+                >{/if}
             </button>
           {/each}
         </dd>
@@ -259,9 +278,11 @@
               <Icon icon={ArrowsDownUpIcon} />
             </button>
           {/if}
-          <IconButton label="Zamknij" onClick={onClose}>
-            <Icon icon={XIcon} />
-          </IconButton>
+          <span class="flex *:bg-surface-2 *:text-[20px] *:not-aria-pressed:text-text">
+            <IconButton label="Zamknij" onClick={onClose} grouped>
+              <Icon icon={XIcon} />
+            </IconButton>
+          </span>
         </div>
       </div>
     </header>

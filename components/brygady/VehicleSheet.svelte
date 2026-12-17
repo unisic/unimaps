@@ -75,6 +75,7 @@
     WarningCircleIcon,
     XIcon,
   } from "@/components/icon-paths";
+  import IconButton from "@/components/ui/IconButton.svelte";
   import KsLogo from "@/components/ui/KsLogo.svelte";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import ShareLink from "@/components/ui/ShareLink.svelte";
@@ -1140,14 +1141,11 @@
             <Icon icon={CaretRightIcon} size={18} />
           </button>
         {/if}
-        <button
-          type="button"
-          onclick={onClose}
-          aria-label="Zamknij kartę pojazdu"
-          class="grid h-11 w-11 shrink-0 place-items-center rounded-full text-text-mute transition-colors hover:bg-tint/8 hover:text-text"
-        >
-          <Icon icon={XIcon} />
-        </button>
+        <span class="flex *:bg-surface-2 *:text-[20px] *:not-aria-pressed:text-text">
+          <IconButton label="Zamknij kartę pojazdu" onClick={onClose} grouped>
+            <Icon icon={XIcon} />
+          </IconButton>
+        </span>
       </header>
     </div>
 

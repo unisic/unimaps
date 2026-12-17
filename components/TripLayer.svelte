@@ -3,6 +3,7 @@
   import { onDestroy, untrack } from "svelte";
 
   import { el, KeyedLayers, RAIL_TIES, ROUTE_CASING, routeLine, routeStation, routeStop, setRouteColor } from "@/components/leafletLayers";
+  import { SNAP_COVER } from "@/components/sheet";
   import { getTrafficSpeed, isTrafficOff } from "@/lib/client/api";
   import { CITY, cityOfId } from "@/lib/client/city";
   import { lineAgency } from "@/lib/shared/cities";
@@ -258,17 +259,14 @@
       if (!pts.length) return;
       const opts: L.FitBoundsOptions = desktop
         ? { paddingTopLeft: [440, 60], paddingBottomRight: [60, 40] }
-        : // keep the route clear of the sheet at its opening (peek) snap ≈ 25dvh
-          { paddingTopLeft: [24, 80], paddingBottomRight: [24, Math.round(window.innerHeight * 0.3)] };
+        : // keep the route and the bus clear of the trip sheet at the snap it opens at (MapApp: half), 24 px over its edge
+          { paddingTopLeft: [24, 80], paddingBottomRight: [24, Math.round(window.innerHeight * SNAP_COVER.half) + 24] };
       // the CSS reduced-motion reset can't reach Leaflet's JS-driven pan: gate it here
       const reduce = prefersReducedMotion();
-      // a single point makes zero-size bounds: fitBounds would compute zoom Infinity
       if (!reduce) map.getContainer().classList.add("map-moving");
-      if (pts.length === 1) {
-        map.setView(pts[0], 16, { animate: !reduce, duration: reduce ? 0 : 0.9 });
-        return;
-      }
-      map.fitBounds(L.latLngBounds(pts), { ...opts, maxZoom: 17, animate: !reduce, duration: reduce ? 0 : 0.9 });
+      // a single point's zero-size bounds take maxZoom (Leaflet clamps before its Infinity check) and keep the padding
+      const maxZoom = pts.length === 1 ? 16 : 17;
+      map.fitBounds(L.latLngBounds(pts), { ...opts, maxZoom, animate: !reduce, duration: reduce ? 0 : 0.9 });
     });
   });
 
