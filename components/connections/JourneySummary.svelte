@@ -5,10 +5,11 @@
   import Icon from "@/components/Icon.svelte";
   import { ClockIcon, PersonSimpleWalkIcon } from "@/components/icon-paths";
   import ModeIcon from "@/components/ui/ModeIcon.svelte";
-  import { delayClass, delayTxt, minsToLeave, operatorColor } from "@/lib/client/format";
+  import { addMinutesToHHMM, delayClass, delayTxt, minsToLeave, operatorColor } from "@/lib/client/format";
   import { journeySegments, legCity, legMode } from "@/lib/client/journey";
   import { prefersReducedMotion } from "@/lib/client/motion";
   import type { ConnectionItinerary } from "@/lib/client/types";
+  import { delayMinutes } from "@/lib/shared/departures";
 
   /** One journey at a glance; spans only, so it fits inside a button: the clock times and the wait to leave, the
    *  journey as a strip (rides in their line colours, walks, waits; widths by minutes), the totals. The result card and
@@ -32,9 +33,9 @@
     strip?: boolean;
   } = $props();
 
-  const legs = $derived(it.legs);
-  const board = $derived(legs[0]);
-  const alight = $derived(legs[legs.length - 1]);
+  const lead = $derived(delays[0] ?? null);
+  /* the first ride off its plan by more than a minute, as JourneyView's boarding row: the plan struck, the live time */
+  const liveDep = $derived(lead != null && Math.abs(lead) > 60 ? addMinutesToHHMM(it.departureTime, delayMinutes(lead)) : null);
   const mins = $derived(live ? minsToLeave(it.departureSecs + (delays[0] ?? 0), now) : null);
   const segments = $derived(journeySegments(it));
   const walk = $derived(it.walkMinutes ?? segments.reduce((a, s) => a + (s.kind === "walk" ? s.mins : 0), 0));
@@ -46,11 +47,16 @@
 </script>
 
 <span class="block">
+  <!-- door to door, as the results are sorted and the duration counted: with a walk to the first stop the first time
+       is when to leave the house, the countdown's "Wyjdź" -->
   <span class="flex items-center justify-between gap-3">
     <span class="min-w-0 text-[19px] font-[650] tracking-[-0.02em] tabular-nums text-text">
-      {board?.departureTime ?? it.departureTime}<span aria-hidden="true" class="mx-1 font-medium text-text-mute">→</span><span
+      <span class="sr-only">{it.accessWalkMins ? "wyjście" : "odjazd"}</span>{#if liveDep}<s
+          class="mr-1 text-[14px] font-medium tracking-normal text-text-faint">{it.departureTime}</s
+        ><span class={delayClass(lead)}>{liveDep}</span
+        >{:else}{it.departureTime}{/if}<span aria-hidden="true" class="mx-1 font-medium text-text-mute">→</span><span
         class="sr-only">przyjazd</span
-      >{alight?.arrivalTime ?? it.arrivalTime}
+      >{it.arrivalTime}
       {#if it.arrivesNextDay}<span class="text-[12px] font-medium tracking-normal text-late" title="Przyjazd następnego dnia">+1 d.</span>{/if}
     </span>
     {#if mins != null}

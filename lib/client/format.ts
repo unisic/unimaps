@@ -280,6 +280,15 @@ export function normalizeText(s: string): string {
     .replace(/[̀-ͯ]/g, "");
 }
 
+/** Where normalized `q` occurs in normalized `n`: 0 at its start, 1 at a later word's start, 2 inside a word, -1 not at all. */
+export function textMatch(n: string, q: string): number {
+  if (n.startsWith(q)) return 0;
+  let i = n.indexOf(q);
+  if (i < 0) return -1;
+  for (; i > 0; i = n.indexOf(q, i + 1)) if (!/[\p{L}\p{N}]/u.test(n[i - 1])) return 1;
+  return 2;
+}
+
 let scanFmt: Intl.DateTimeFormat | null = null;
 
 export function formatScan(lastScan: number | null | undefined, scanCount: number | null | undefined): string {

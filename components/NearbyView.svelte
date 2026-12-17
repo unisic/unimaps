@@ -30,6 +30,7 @@
     place,
     vehicles,
     onSelectStop,
+    onShowLive,
     onClose,
   }: {
     desktop: boolean;
@@ -41,6 +42,8 @@
     place?: { name: string; detail: string } | null;
     vehicles?: Vehicle[];
     onSelectStop: (s: Stop) => void;
+    /** a departure row: its course, as StopView's board rows (no exec id = the timetabled trip) */
+    onShowLive: (execId: string, tripId: string | number | null, stop: Stop) => void;
     onClose: () => void;
   } = $props();
 
@@ -152,9 +155,11 @@
             {place?.detail ? `${place.detail} · najbliższe przystanki` : "Najbliższe przystanki i odjazdy"}
           </p>
         </div>
-        <IconButton label="Zamknij" onClick={onClose}>
-          <Icon icon={XIcon} />
-        </IconButton>
+        <span class="flex *:bg-surface-2 *:text-[20px] *:text-text">
+          <IconButton label="Zamknij panel W pobliżu" onClick={onClose} grouped>
+            <Icon icon={XIcon} />
+          </IconButton>
+        </span>
       </div>
     </header>
   {/snippet}
@@ -211,12 +216,14 @@
           {:else}
             {#each items as { row, timing }, i (keys[i])}
               {@const line = row.line_name || row.symbol || "?"}
-              {@const dest = row.direction || rowVehicle(row, vix)?.headsign}
+              {@const veh = rowVehicle(row, vix)}
+              {@const dest = row.direction || veh?.headsign}
               {@const est = timing.estimated && !timing.canceled}
+              {@const exec = row.trip_execution_id || veh?.id || ""}
               <li>
                 <button
                   type="button"
-                  onclick={() => onSelectStop(s)}
+                  onclick={() => (exec || row.trip_id ? onShowLive(exec, row.trip_id ?? null, s) : onSelectStop(s))}
                   class="tap-row flex w-full items-center gap-3 rounded-[inherit] px-3 py-2.5 text-left hover:bg-tint/5 active:bg-tint/8"
                 >
                   <LineBadge {line} operator={row.operator} city={cityOfId(s.id)} agency={row.agency} big />

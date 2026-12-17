@@ -25,6 +25,7 @@
     type BaseLayerId,
   } from "@/components/topbar";
   import Segmented from "@/components/ui/Segmented.svelte";
+  import NewsPushRow, { canNewsPush } from "@/components/ui/NewsPushRow.svelte";
   import SwitchRow from "@/components/ui/SwitchRow.svelte";
   import { announcer, setAnnouncer } from "@/lib/client/announcer";
   import { getPageCity, PAGE_CITIES, switchCity, withCity } from "@/lib/client/city";
@@ -185,6 +186,9 @@
       <Segmented label="Motyw aplikacji" value={themePref.current} options={THEME_OPTIONS} onChange={setThemePref} />
     {/snippet}
     {@render setting("Motyw", themePick)}
+    {#if canNewsPush()}
+      <li><NewsPushRow shape={SWITCH} /></li>
+    {/if}
     {#if install.current === "prompt"}
       <li>
         <button type="button" onclick={() => void promptInstall()} class={ROW}>

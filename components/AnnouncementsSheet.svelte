@@ -3,10 +3,9 @@
 
   import BottomSheet from "@/components/BottomSheet.svelte";
   import Icon from "@/components/Icon.svelte";
-  import { WarningCircleIcon, XIcon } from "@/components/icon-paths";
+  import { ArrowLeftIcon, WarningCircleIcon } from "@/components/icon-paths";
   import EmptyState from "@/components/ui/EmptyState.svelte";
   import ErrorState from "@/components/ui/ErrorState.svelte";
-  import IconButton from "@/components/ui/IconButton.svelte";
   import SkeletonRows from "@/components/ui/SkeletonRows.svelte";
   import SwitchRow from "@/components/ui/SwitchRow.svelte";
   import { newsPushOn, switchNewsPush } from "@/lib/client/alerts";
@@ -15,6 +14,7 @@
     hasOwnNews,
     refreshAnnouncementsIfStale,
     tripAnnouncements,
+    type SourcedAnnouncement,
     type TripAlerts,
   } from "@/lib/client/announcements";
   import { CITY, getPageCity } from "@/lib/client/city";
@@ -26,11 +26,14 @@
 
   const city = getPageCity();
   const ann = announcementsOf(city);
-  const { alerts, network, rail } = $derived(trip);
+  const { alerts, network, line, rail } = $derived(trip);
   /* the server pushes news for bb and the cities with `news` only (/api/push/news), never the rail overlay's; the
      native app has no web push */
   const showPush = $derived(!NATIVE && network === city && hasOwnNews(network));
   const items = $derived(tripAnnouncements(ann.items, trip));
+  /* the notices naming the line come first and are the ones the trip menu counts; the network's follow */
+  const lineItems = $derived(items.filter((a) => a.lines?.length));
+  const netItems = $derived(items.filter((a) => !a.lines?.length));
   /* the trip's feed failed with nothing loaded before: retry, never "no disruptions" */
   const status = $derived(ann.status === "ready" && ann.failed.includes(network) ? "error" : ann.status);
   let push = $state(newsPushOn(city));
@@ -57,19 +60,47 @@
   }
 </script>
 
+{#snippet notices(list: SourcedAnnouncement[])}
+  <ul class="stagger grouped mx-3 mb-4">
+    {#each list as a (`${a.id}-${a.rev}`)}
+      <li class="px-4 py-3">
+        <!-- upstream marks headlines with markdown **bold**; the odd split parts are the bold runs -->
+        <p class="max-w-[65ch] whitespace-pre-line text-[13.5px] leading-relaxed text-text">{#each a.content_markdown.split(/\*\*([\s\S]+?)\*\*/) as part, i (i)}{#if i % 2}<strong class="font-semibold">{part}</strong>{:else}{part}{/if}{/each}</p>
+        {#if a.url}
+          <a
+            href={a.url}
+            target="_blank"
+            rel="noopener"
+            class="-mb-2 inline-flex min-h-10 items-center text-[13px] font-medium text-primary hover:underline"
+          >
+            Pełna treść
+          </a>
+        {/if}
+      </li>
+    {/each}
+  </ul>
+{/snippet}
+
 <BottomSheet {desktop} {onClose} ariaLabel="Utrudnienia w ruchu">
   {#snippet header()}
-    <header class="px-4 pb-3 pt-2 md:pt-4">
-      <div class="flex items-center gap-2">
+    <header class="pb-3 pl-3 pr-4 pt-2 md:pt-4">
+      <!-- always opened over a trip: the one way out is back to it, TripView's tonal back button -->
+      <div class="flex items-center gap-2.5">
+        <button
+          type="button"
+          onclick={onClose}
+          aria-label="Wróć do kursu"
+          title="Wróć do kursu"
+          class="tap grid size-10 shrink-0 place-items-center rounded-full bg-surface-2 text-[19px] text-text transition-colors duration-150 ease-out-soft hover:bg-surface-3"
+        >
+          <Icon icon={ArrowLeftIcon} />
+        </button>
         <div class="min-w-0 flex-1">
           <h2 class="truncate text-[22px] font-semibold leading-tight tracking-tight text-text">Utrudnienia</h2>
           <p class="mt-0.5 text-[12px] text-text-faint">
             {CITY[network].news ?? CITY[network].name}
           </p>
         </div>
-        <IconButton label="Zamknij komunikaty" onClick={onClose}>
-          <Icon icon={XIcon} />
-        </IconButton>
       </div>
     </header>
   {/snippet}
@@ -104,25 +135,16 @@
     {:else if status === "ready" && items.length === 0}
       {#if !alerts.length}<EmptyState text="Brak komunikatów o utrudnieniach." />{/if}
     {:else if status === "ready"}
-      {#if alerts.length}<h3 class="mb-2 px-4 text-[12px] font-medium text-text-faint">Komunikaty przewoźnika</h3>{/if}
-      <ul class="stagger grouped mx-3">
-        {#each items as a (`${a.id}-${a.rev}`)}
-          <li class="px-4 py-3">
-            <!-- upstream marks headlines with markdown **bold**; the odd split parts are the bold runs -->
-            <p class="max-w-[65ch] whitespace-pre-line text-[13.5px] leading-relaxed text-text">{#each a.content_markdown.split(/\*\*([\s\S]+?)\*\*/) as part, i (i)}{#if i % 2}<strong class="font-semibold">{part}</strong>{:else}{part}{/if}{/each}</p>
-            {#if a.url}
-              <a
-                href={a.url}
-                target="_blank"
-                rel="noopener"
-                class="-mb-2 inline-flex min-h-10 items-center text-[13px] font-medium text-primary hover:underline"
-              >
-                Pełna treść
-              </a>
-            {/if}
-          </li>
-        {/each}
-      </ul>
+      {#if lineItems.length}
+        <h3 class="mb-2 px-4 text-[12px] font-medium text-text-faint">Linia {line}</h3>
+        {@render notices(lineItems)}
+      {/if}
+      {#if netItems.length}
+        {#if alerts.length || lineItems.length}
+          <h3 class="mb-2 px-4 text-[12px] font-medium text-text-faint">Komunikaty przewoźnika</h3>
+        {/if}
+        {@render notices(netItems)}
+      {/if}
     {:else}
       <SkeletonRows />
     {/if}

@@ -145,6 +145,7 @@
     PathIcon,
     PersonSimpleWalkIcon,
     RssSimpleIcon,
+    ShareNetworkIcon,
     WarningCircleIcon,
     WheelchairIcon,
     XIcon,
@@ -156,7 +157,7 @@
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import LiveMark from "@/components/ui/LiveMark.svelte";
   import RequestStopTag from "@/components/ui/RequestStopTag.svelte";
-  import ShareLink from "@/components/ui/ShareLink.svelte";
+  import { share } from "@/components/ui/ShareLink.svelte";
   import SkeletonRows from "@/components/ui/SkeletonRows.svelte";
   import StarIcon from "@/components/ui/StarIcon.svelte";
   import { fetchJSON, isWarming } from "@/lib/client/api";
@@ -288,6 +289,8 @@
   let menuAt = $state.raw<{ top?: number; bottom?: number; right: number; maxH: number } | null>(null);
   let menuBtn: HTMLButtonElement | undefined = $state();
   let menuEl: HTMLDivElement | undefined = $state();
+  /** the menu's share row copied the link (no share sheet) */
+  let copied = $state(false);
 
   /** Mounts the fixed menu on document.body so BottomSheet's translate3d does not trap its containing block. */
   function portal(node: HTMLElement) {
@@ -802,9 +805,10 @@
 {/snippet}
 
 <!--
-  Right column of a board row: the big text (countdown or clock), green with a live mark when the time comes from the
-  bus, under it the clock when the big text is a countdown, and the delay. A cancelled row shows its plan under
-  "odwołany". `note` replaces the clock line of a row without a live time ("w trasie"). A `past` row's big text is muted.
+  Right column of a board row: the big text (countdown or clock), with a live mark and in its delay's colour when the
+  time comes from the bus, under it the clock when the big text is a countdown, and the delay. A cancelled row strikes
+  its big text and shows its plan under it. `note` replaces the clock line of a row without a live time ("w trasie").
+  A `past` row's big text is muted.
 -->
 {#snippet timeCell(timing: Timing, big: string, note: string | null, past = false)}
   {@const est = timing.estimated && !timing.canceled}
@@ -824,11 +828,11 @@
   <div class="shrink-0 text-right">
     <p
       class="flex items-center justify-end gap-1 text-[17px] font-[650] tabular-nums tracking-[-0.02em] {timing.canceled
-        ? 'text-late'
+        ? 'text-text-faint line-through'
         : past
           ? 'text-text-mute'
           : est
-            ? 'text-good'
+            ? delayClass(timing.delaySec)
             : 'text-text'}"
     >
       {#if est}<LiveMark />{/if}
@@ -844,6 +848,7 @@
   </div>
 {/snippet}
 
+<!-- drawn 32 px high like a chip, its ::after fills the wrapper's padding: a 40 px hit area -->
 {#snippet moreButton(dir: "earlier" | "later", busy: boolean, err: boolean, onClick: () => void)}
   <div class="flex justify-center px-4 py-1">
     <button
@@ -851,7 +856,7 @@
       onclick={onClick}
       disabled={busy}
       aria-busy={busy}
-      class="tap inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-[12.5px] font-medium hover:bg-tint/5 {err
+      class="tap relative inline-flex h-8 items-center gap-1.5 rounded-full px-4 text-[12.5px] font-medium after:absolute after:inset-x-0 after:-inset-y-1 hover:bg-tint/5 {err
         ? 'text-late'
         : 'text-text-mute hover:text-text'}"
     >
@@ -1025,7 +1030,6 @@
         >
           <StarIcon filled={fav} />
         </IconButton>
-        <ShareLink title={`${stop.rail ? "Stacja" : "Przystanek"} ${displayStopName(stop.name)}`} grouped />
       </span>
       <button
         bind:this={menuBtn}
@@ -1033,7 +1037,10 @@
         aria-label="Więcej opcji przystanku"
         aria-haspopup="true"
         aria-expanded={menuAt != null}
-        onclick={() => (menuAt = menuAt ? null : menuPos())}
+        onclick={() => {
+          copied = false;
+          menuAt = menuAt ? null : menuPos();
+        }}
         class="tap relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-[20px] text-text after:absolute after:inset-x-0 after:-inset-y-0.5 max-md:h-10 max-md:w-10 pointer-fine:md:h-9 pointer-fine:md:w-9 {menuAt
           ? 'bg-tint/10'
           : 'hover:bg-tint/8'}"
@@ -1079,6 +1086,24 @@
             {@render operatorTag("kb", "KB")}
           {/if}
         </div>
+        <!-- copied to the clipboard (no share sheet): the row says so and the menu stays open -->
+        <button
+          type="button"
+          onclick={async () => {
+            const title = `${stop.rail ? "Stacja" : "Przystanek"} ${displayStopName(stop.name)}`;
+            copied = await share(title, window.location.href);
+            if (!copied) menuAt = null;
+          }}
+          class="tap-row flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-text hover:bg-tint/5 active:bg-tint/8"
+        >
+          {#if copied}
+            <Icon icon={CheckIcon} class="text-[17px] text-primary animate-pop" />
+            Skopiowano link
+          {:else}
+            <Icon icon={ShareNetworkIcon} class="text-[17px] text-text-mute" />
+            Udostępnij {stop.rail ? "stację" : "przystanek"}
+          {/if}
+        </button>
         {#if onPlanRoute}
           <button
             type="button"
@@ -1141,6 +1166,33 @@
     <!-- py-1 keeps the chips' 40 px hit areas and focus rings inside the scroller, which clips; -my-1 takes it back -->
     {#if chipsShown}
       <div bind:this={chipsEl} class="-my-1 flex gap-1.5 overflow-x-auto px-4 py-1 [scrollbar-width:none]" style:touch-action="pan-x">
+        {#if tab !== "live"}
+          <!-- the picker covers the chip's 40 px hit area and sits above its ::after: a tap lands on the input itself -->
+          <label
+            class="{chip(ttDay !== day0)} cursor-pointer select-none overflow-x-clip focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
+          >
+            <Icon icon={CalendarBlankIcon} class="shrink-0 text-[16px]" />
+            {formatDayLabel(ttDay, day0)}
+            <input
+              type="date"
+              aria-label="Wybierz dzień rozkładu"
+              min={day0}
+              value={ttDay}
+              onclick={(e) => {
+                try {
+                  e.currentTarget.showPicker();
+                } catch {
+                  /* no picker API: the native control still opens on tap */
+                }
+              }}
+              onchange={(e) => {
+                const v = e.currentTarget.value;
+                if (v) pickDate(v === day0 ? null : v);
+              }}
+              class="absolute inset-x-0 -top-1 z-[1] h-[calc(100%+0.5rem)] w-full min-w-0 cursor-pointer opacity-0"
+            />
+          </label>
+        {/if}
         {#if tab === "live" && poles > 1}
           <button type="button" aria-pressed={wholeStop} onclick={toggleWhole} class={chip(wholeStop)}>
             {#if wholeStop}<Icon icon={CheckIcon} class="shrink-0 text-[16px]" />{/if}
@@ -1179,33 +1231,6 @@
             {/each}
           </div>
         {/if}
-        {#if tab !== "live"}
-          <!-- the picker covers the chip's 40 px hit area and sits above its ::after: a tap lands on the input itself -->
-          <label
-            class="{chip(ttDay !== day0)} cursor-pointer select-none overflow-x-clip focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
-          >
-            <Icon icon={CalendarBlankIcon} class="shrink-0 text-[16px]" />
-            {formatDayLabel(ttDay, day0)}
-            <input
-              type="date"
-              aria-label="Wybierz dzień rozkładu"
-              min={day0}
-              value={ttDay}
-              onclick={(e) => {
-                try {
-                  e.currentTarget.showPicker();
-                } catch {
-                  /* no picker API: the native control still opens on tap */
-                }
-              }}
-              onchange={(e) => {
-                const v = e.currentTarget.value;
-                if (v) pickDate(v === day0 ? null : v);
-              }}
-              class="absolute inset-x-0 -top-1 z-[1] h-[calc(100%+0.5rem)] w-full min-w-0 cursor-pointer opacity-0"
-            />
-          </label>
-        {/if}
       </div>
     {/if}
 
@@ -1223,7 +1248,11 @@
       {:else if liveLoading}
         <SkeletonRows />
       {:else}
-        <div class={chipsShown ? "pt-3" : ""} style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)">
+        <!-- "Pokaż wcześniejsze" brings its own air: the first departures stay above the half snap -->
+        <div
+          class={chipsShown ? (!wholeStop && !earlierDone ? "pt-1" : "pt-3") : ""}
+          style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)"
+        >
           {#if lastOkMs > 0 && nowMs - lastOkMs > LIVE_STALE_MS}
             <p class="mx-4 mb-2 text-[12px] text-late" role="status">
               Dane sprzed {Math.round((nowMs - lastOkMs) / 1000)} s.

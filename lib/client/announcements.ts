@@ -135,6 +135,11 @@ export interface TripAlerts {
 export const tripAnnouncements = (items: readonly SourcedAnnouncement[], t: TripAlerts): SourcedAnnouncement[] =>
   items.filter((a) => a.source === t.network && (!a.lines?.length || a.lines.includes(t.line)));
 
+/** The trip menu's count: its own alerts and the notices naming its line. A notice for the whole network shows in
+ *  the sheet but adds nothing (GZM's dozens of them would put a number on every course). */
+export const tripAlertCount = (items: readonly SourcedAnnouncement[], t: TripAlerts): number =>
+  t.alerts.length + items.filter((a) => a.source === t.network && !!a.lines?.includes(t.line)).length;
+
 /** Let the rail overlay's alerts join (or leave) the list. The first call releases the held first refresh; a later
  *  change refetches at once while the store runs. */
 export function setRailAnnouncements(on: boolean): void {

@@ -60,7 +60,7 @@
   } from "@/lib/client/format";
   import { serverNowSec } from "@/lib/client/api";
   import { announceStop, announcer, endAnnouncement } from "@/lib/client/announcer";
-  import { announcementsOf, hasOwnNews, tripAnnouncements, type TripAlerts } from "@/lib/client/announcements";
+  import { announcementsOf, hasOwnNews, tripAlertCount, type TripAlerts } from "@/lib/client/announcements";
   import { CITY, cityOfId, getPageCity } from "@/lib/client/city";
   import { RAIL_NET } from "@/lib/client/railOverlay";
   import { isFleetCity } from "@/lib/client/fleet";
@@ -216,7 +216,7 @@
   const ann = announcementsOf(getPageCity());
   const ownAlerts = $derived(trip.alerts ?? []);
   const alertsCtx = $derived<TripAlerts>({ alerts: ownAlerts, network: zbCity, line: trip.line, rail });
-  const alertCount = $derived(ownAlerts.length + tripAnnouncements(ann.items, alertsCtx).length);
+  const alertCount = $derived(tripAlertCount(ann.items, alertsCtx));
   const hasFeed = $derived(
     (zbCity === getPageCity() && hasOwnNews(zbCity)) || (zbCity === RAIL_NET && ann.rail),
   );
@@ -543,6 +543,13 @@
             ? planned + forecast
             : null;
     const rowDiff = actual != null && planned != null ? wrapDay(actual - planned) : null;
+    /* ahead, a forecast in the header's own words is not repeated on every row; a passed stop keeps its record */
+    const delayText =
+      rowDiff == null
+        ? ""
+        : passed || headerDelay == null || delayPhrase(rowDiff) !== delayPhrase(headerDelay)
+          ? delayPhrase(rowDiff)
+          : "";
     const left = actual != null && !passed ? untilSecs(actual, now) : Infinity;
     const coord = stopByIndex.get(t.index);
     const selected = !!trip.stop && tripTimeMatchesStop(t, trip.stop);
@@ -553,6 +560,7 @@
       planned,
       actual,
       rowDiff,
+      delayText,
       left,
       clock: actual != null && planned != null && !canceled ? stopClock(planned, rowDiff) : t.departure_time,
       soon: !canceled && left < 3600 ? countdown(actual, now) : "",
@@ -602,8 +610,9 @@
   </button>
 {/snippet}
 
-<!-- opens at half (2/4) screen so route & map vehicle are both visible; swipe up to 3/4 or down to peek -->
-<BottomSheet {desktop} {onClose} ariaLabel={`Trasa linii ${trip.line}`} {initialSnap}>
+<!-- opens at half (2/4) screen so route & map vehicle are both visible; swipe up to 3/4 or down to peek. A swipe-down
+     dismiss or Escape leaves this layer only: back to the stop or line the course was opened from -->
+<BottomSheet {desktop} onClose={onBack ?? onClose} ariaLabel={`Trasa linii ${trip.line}`} {initialSnap}>
   {#snippet header()}
     <header class="pb-3 md:pt-2">
       <!-- one bar: badge, direction and the live controls; sharing sits in the menu -->
@@ -918,13 +927,13 @@
                       {displayStopName(r.coord?.onRequest ? withoutRequestTail(t.stop_name) : t.stop_name)}
                     </span>
                     <!-- request stop, then the stop's own delay (recorded once passed, forecast ahead), then the platform -->
-                    {#if r.coord?.onRequest || r.status || r.rowDiff != null || r.plat}
-                      {@const delay = r.status || r.rowDiff != null}
+                    {#if r.coord?.onRequest || r.status || r.delayText || r.plat}
+                      {@const delay = r.status || r.delayText}
                       <span
                         class="mt-0.5 block truncate tabular-nums text-text-faint {r.passed ? 'text-[12px]' : 'text-[12.5px]'}"
                         >{#if r.coord?.onRequest}<RequestStopTag label dim={r.passed} />{delay || r.plat ? " · " : ""}{/if}{#if r.status}<span
                             class="text-late">{r.status}</span
-                          >{:else if r.rowDiff != null}<span class={delayClass(r.rowDiff)}>{delayPhrase(r.rowDiff)}</span
+                          >{:else if r.delayText}<span class={delayClass(r.rowDiff)}>{r.delayText}</span
                           >{/if}{delay && r.plat ? " · " : ""}{r.plat}</span
                       >
                     {/if}

@@ -1296,6 +1296,7 @@
     nearby: false,
     line: false,
     pick: false,
+    search: false,
   };
   const tripOpen = $derived(trip != null);
   // a live-opened trip keeps exec= even when buildTrip downgrades it to isLive=false
@@ -1314,7 +1315,8 @@
       (settingsPage ? 1 : 0) +
       (nearbyOpen ? 1 : 0) +
       (openLine ? 1 : 0) +
-      (mapPicks ? 1 : 0);
+      (mapPicks ? 1 : 0) +
+      (searching ? 1 : 0);
     const depth = (tripOpen ? 2 : selectedStop || journeyOpen ? 1 : 0) + overlays;
     const stopDesig = selectedStop?.designator ?? null;
     const execId = tripExecId;
@@ -1331,6 +1333,7 @@
     st.favs = favsOpen;
     st.settings = settingsPage;
     st.pick = mapPicks != null;
+    st.search = searching;
     const fromPop = st.fromPop;
     st.fromPop = false;
     // a deep link not hydrated yet (waits for /api/stops) stays in the URL:
@@ -1423,11 +1426,13 @@
       }
       return;
     }
-    // topmost first: the map picker, the modal, the announcements sheet, then Ulubione or Ustawienia, each one level
-    if (st.pick || st.modal || st.ann || st.favs || st.settings) {
+    // topmost first: a phone's search, the map picker, the modal, the announcements sheet, then Ulubione or
+    // Ustawienia, each one level
+    if (st.search || st.pick || st.modal || st.ann || st.favs || st.settings) {
       st.fromPop = true;
       st.pushed = Math.max(0, st.pushed - 1);
-      if (st.pick) mapPicks = null;
+      if (st.search) searchRef.current?.blur();
+      else if (st.pick) mapPicks = null;
       else if (st.modal) closeConnModal();
       else if (st.ann) closeAnnouncements();
       else if (st.favs) favsOpen = false;
@@ -1495,12 +1500,13 @@
     selectedStop = null;
   }
 
-  function handleShowLive(execId: string, tripId: string | number | null) {
+  /* `stop`: the one the course is opened from (a stop sheet's, or a row of W pobliżu) */
+  function handleShowLive(execId: string, tripId: string | number | null, stop: Stop | null = selectedStop) {
     // a bus already on the map: fly out, across and in to it instead of fitting the whole route
     const v = vehicles.find((x) => x.id === execId && Number.isFinite(x.lat) && Number.isFinite(x.lon)) ?? null;
     vehMeta = v;
     if (v) zoomToVehicle(v, true);
-    void openTripLive(execId, tripId, selectedStop);
+    void openTripLive(execId, tripId, stop);
   }
 
   function handleShowStatic(tripId: string | number, planTs: number) {
@@ -1657,6 +1663,9 @@
     const popup = L.popup({
       className: "kb-popup",
       closeButton: false,
+      // the menu's own Escape below: Leaflet keeps `map._popup` after a close, and its handler would then eat every
+      // later Escape on the focused map, one a sheet needs
+      closeOnEscapeKey: false,
       offset: [0, -2],
       autoPanPaddingTopLeft: [16, 88],
       autoPanPaddingBottomRight: [16, 24],
@@ -1669,6 +1678,7 @@
       for (const [text, end] of [["Trasa stąd", "from"], ["Trasa dotąd", "to"]] as const) {
         const b = document.createElement("button");
         b.type = "button";
+        b.className = "tap-row";
         b.textContent = text;
         b.onclick = () => {
           m.closePopup(popup);
@@ -1676,7 +1686,16 @@
         };
         el.append(b);
       }
+      // claimed before a sheet's listener: one press closes the menu only
+      el.onkeydown = (k) => {
+        if (k.key !== "Escape") return;
+        k.preventDefault();
+        k.stopPropagation();
+        m.closePopup(popup);
+        m.getContainer().focus({ preventScroll: true });
+      };
       popup.setLatLng(e.latlng).setContent(el).openOn(m);
+      requestAnimationFrame(() => el.querySelector("button")?.focus({ preventScroll: true }));
     };
     m.on("contextmenu", onMenu);
     return () => {
@@ -1953,11 +1972,11 @@
         <VectorBaseLayer {map} variant={baseLayer} onStatus={handleBasemapStatus} />
       {/key}
     {/if}
-    <!-- an open trip or line shows only its own stops (TripLayer's / LineLayer's circles open them) -->
+    <!-- an open trip, line or journey (a desktop preview too) shows only its own stops -->
     <StopsLayer
       {map}
       stops={mapStops}
-      visible={stopsVisible && trip == null && openLine == null}
+      visible={stopsVisible && trip == null && openLine == null && journey == null && preview == null}
       only={stopFocus}
       onSelect={handleSelectStop}
     />
@@ -2077,26 +2096,6 @@
       />
     </div>
   {/if}
-
-  <ConnectionsModal
-    open={connModalOpen}
-    onClose={closeConnModal}
-    {stops}
-    geoPos={geo.pos}
-    geoStatus={geo.status}
-    onLocate={geo.locate}
-    initialFrom={connInitialFrom}
-    initialPoint={connInitialPoint}
-    initialSlot={connInitialSlot}
-    onSelectStop={pickStopFly}
-    onSelectConnection={handleSelectConnection}
-    onPreviewConnection={handlePreviewConnection}
-    onResults={(list) => (results = list)}
-    {desktop}
-    {vehicles}
-    from={connFrom}
-    shrink={navShown}
-  />
 
   {#if favsOpen && !desktop}
     <FavoritesView
@@ -2249,6 +2248,7 @@
         place={nearbyPlace}
         {vehicles}
         onSelectStop={pickStopFly}
+        onShowLive={handleShowLive}
         onClose={closeNearby}
       />
     {:else if openLine}
@@ -2272,4 +2272,24 @@
   {#if annOpen && annCtx}
     <AnnouncementsSheet {desktop} onClose={closeAnnouncements} trip={annCtx} />
   {/if}
+  <!-- last: on md+ the docked planner shares the sheets' z-index and must lie over them -->
+  <ConnectionsModal
+    open={connModalOpen}
+    onClose={closeConnModal}
+    {stops}
+    geoPos={geo.pos}
+    geoStatus={geo.status}
+    onLocate={geo.locate}
+    initialFrom={connInitialFrom}
+    initialPoint={connInitialPoint}
+    initialSlot={connInitialSlot}
+    onSelectStop={pickStopFly}
+    onSelectConnection={handleSelectConnection}
+    onPreviewConnection={handlePreviewConnection}
+    onResults={(list) => (results = list)}
+    {desktop}
+    {vehicles}
+    from={connFrom}
+    shrink={navShown}
+  />
 </div>

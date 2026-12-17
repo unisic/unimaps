@@ -112,6 +112,15 @@
   /* the bus on the leg's trip, else the one still finishing the brigade's previous trip */
   const buses = $derived(legs.map((l, i) => ridden[i] ?? (served.has(i) ? null : legBus(l, itinerary.date, vix))));
   const clock = useNow();
+
+  let head: HTMLElement | undefined = $state();
+  /* Escape steps back to the results, as the back arrow does. <svelte:window> attaches before the BottomSheet child's
+     own listener, so this runs first and claims the key; the planner, a document listener, sees it before both */
+  function onKey(e: KeyboardEvent) {
+    if (e.key !== "Escape" || e.defaultPrevented || head?.closest("[inert]")) return;
+    e.preventDefault();
+    onBackToSearch();
+  }
   /* the other legs' text all in the faint token, which holds 4.5:1 where opacity did not; line colours stay */
   const dimmed = (...legIdx: number[]) =>
     selectedLegIdx !== null && !legIdx.includes(selectedLegIdx)
@@ -186,9 +195,11 @@
   </button>
 {/snippet}
 
+<svelte:window onkeydown={onKey} />
+
 <BottomSheet {desktop} {onClose} ariaLabel={`Trasa połączenia ${fromTitle} do ${toTitle}`} initialSnap="half">
   {#snippet header()}
-    <header class="px-4 pb-3 pt-2 md:pt-4">
+    <header bind:this={head} class="px-4 pb-3 pt-2 md:pt-4">
       <div class="flex items-center gap-2">
         <IconButton onClick={onBackToSearch} label="Wróć do wyników wyszukiwania">
           <Icon icon={CaretLeftIcon} />
