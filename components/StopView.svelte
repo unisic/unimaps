@@ -83,8 +83,8 @@
   const lineKey = (row: DepartureRow) => `${row.operator ?? ""}:${row.line_name || row.symbol || "?"}`;
   const onLine = (row: DepartureRow, sel: string | null) => sel == null || lineKey(row) === sel;
 
-  /* the stuck tabs ride this far into the scroller's top edge: of their 14 px top padding 4 stay under the bar */
-  const TUCK = 10;
+  /* the stuck tabs ride this far into the scroller's top edge: of their 10 px top padding 8 stay under the bar */
+  const TUCK = 2;
   /* the bar's round buttons: 20 px glyphs in the text colour, a pressed one (the starred stop) keeps its primary */
   const BAR_ICONS = "flex *:text-[20px] *:not-aria-pressed:text-text";
   /* a board row: the 62 px departure card of the grouped list */
@@ -268,21 +268,18 @@
     return { name: displayStopName(key), post: raw.slice(key.length).trim() };
   });
 
-  /* the big title scrolled out under the stuck tabs: the bar takes the name and the tabs' tone (an observer, no
-     scroll handler); the ⋮ leaves the bar then, so its menu closes */
-  let titleEl: HTMLDivElement | undefined = $state();
+  /* the list has scrolled under the stuck tabs: the bar takes the tabs' tone (an observer on the list's top edge, no
+     scroll handler) */
+  let topEl: HTMLDivElement | undefined = $state();
   let collapsed = $state(false);
   $effect(() => {
     const root = scrollEl;
-    const el = titleEl;
+    const el = topEl;
     if (!root || !el) return;
-    const io = new IntersectionObserver(
-      ([e]) => {
-        collapsed = !e.isIntersecting;
-        if (collapsed) menuAt = null;
-      },
-      { root, rootMargin: `${TUCK}px 0px 0px 0px` },
-    );
+    const io = new IntersectionObserver(([e]) => (collapsed = !e.isIntersecting), {
+      root,
+      rootMargin: `${TUCK}px 0px 0px 0px`,
+    });
     io.observe(el);
     return () => io.disconnect();
   });
@@ -980,7 +977,9 @@
 
 <BottomSheet {desktop} {onClose} ariaLabel={`Odjazdy z${stop.rail ? "e stacji" : " przystanku"} ${displayStopName(stop.name)}`} initialSnap="half">
   {#snippet header()}
-    <div class="relative flex h-12 items-center gap-1 px-2 md:mt-2">
+    <!-- the name and the close share one row, close last (as in every other sheet); a long name wraps and the
+         buttons stay at its first line -->
+    <div class="relative flex items-start gap-1 pl-[18px] pr-2 pt-1 md:mt-2">
       <!-- the collapsed bar's tone, reaching up under the handle (the sheet's corners clip it); -z keeps the handle and
            the buttons above it inside the sheet's stacking context -->
       <span
@@ -989,20 +988,34 @@
           : 'opacity-0'}"
         aria-hidden="true"
       ></span>
-      <span class="{BAR_ICONS} {collapsed ? '' : '*:bg-surface-2'}">
-        <IconButton label="Zamknij panel przystanku" onClick={onClose} grouped>
-          <Icon icon={XIcon} />
-        </IconButton>
-      </span>
-      <!-- the name moves into the bar once the big title has scrolled away, and at the peek snap, where it is hidden -->
-      <p
-        class="min-w-0 flex-1 truncate pl-1 text-[17px] font-[620] tracking-[-0.015em] text-text transition-opacity duration-200 {collapsed
-          ? ''
-          : 'opacity-0 in-data-[snap=peek]:opacity-100'}"
-        aria-hidden="true"
-      >
-        {head.name}
-      </p>
+      <div class="min-w-0 flex-1 self-center py-1.5 pr-1">
+        <h2
+          class="line-clamp-2 text-[21px] font-[650] leading-[1.2] tracking-[-0.02em] text-balance wrap-break-word text-text"
+        >
+          {head.name}{#if head.post}<span class="sr-only"> {head.post}</span>{/if}
+          {#if stop.onRequest}<RequestStopTag />{/if}
+        </h2>
+        {#if head.post || stop.rail || isStation || walkM != null}
+          <p class="flex items-center gap-1.5 pt-[3px] text-[13.5px] text-text-mute">
+            {#if head.post}
+              <span
+                class="grid h-5 shrink-0 place-items-center rounded-md bg-surface-3 px-1.5 text-[11.5px] font-[650] text-text"
+                aria-hidden="true">{head.post}</span
+              >
+            {/if}
+            {#if stop.rail || isStation}
+              <span class="min-w-0 truncate">{stop.rail ? "Stacja kolejowa" : "Dworzec autobusowy"}</span>
+            {/if}
+            {#if walkM != null}
+              {#if head.post || stop.rail || isStation}<span aria-hidden="true">·</span>{/if}
+              <Icon icon={PersonSimpleWalkIcon} class="shrink-0 text-[15px]" />
+              <span class="shrink-0 tabular-nums"
+                >{formatWalk(walkM).replace(/^~| pieszo$/g, "")}<span class="sr-only"> pieszo</span></span
+              >
+            {/if}
+          </p>
+        {/if}
+      </div>
       <span class={BAR_ICONS}>
         <IconButton
           label={fav ? "Usuń z ulubionych" : "Dodaj do ulubionych"}
@@ -1014,21 +1027,24 @@
         </IconButton>
         <ShareLink title={`${stop.rail ? "Stacja" : "Przystanek"} ${displayStopName(stop.name)}`} grouped />
       </span>
-      {#if !collapsed}
-        <button
-          bind:this={menuBtn}
-          type="button"
-          aria-label="Więcej opcji przystanku"
-          aria-haspopup="true"
-          aria-expanded={menuAt != null}
-          onclick={() => (menuAt = menuAt ? null : menuPos())}
-          class="tap relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-[20px] text-text after:absolute after:inset-x-0 after:-inset-y-0.5 max-md:h-10 max-md:w-10 pointer-fine:md:h-9 pointer-fine:md:w-9 {menuAt
-            ? 'bg-tint/10'
-            : 'hover:bg-tint/8'}"
-        >
-          <Icon icon={DotsThreeVerticalIcon} weight="bold" />
-        </button>
-      {/if}
+      <button
+        bind:this={menuBtn}
+        type="button"
+        aria-label="Więcej opcji przystanku"
+        aria-haspopup="true"
+        aria-expanded={menuAt != null}
+        onclick={() => (menuAt = menuAt ? null : menuPos())}
+        class="tap relative grid h-11 w-11 shrink-0 place-items-center rounded-full text-[20px] text-text after:absolute after:inset-x-0 after:-inset-y-0.5 max-md:h-10 max-md:w-10 pointer-fine:md:h-9 pointer-fine:md:w-9 {menuAt
+          ? 'bg-tint/10'
+          : 'hover:bg-tint/8'}"
+      >
+        <Icon icon={DotsThreeVerticalIcon} weight="bold" />
+      </button>
+      <span class="{BAR_ICONS} ml-1 {collapsed ? '' : '*:bg-surface-2'}">
+        <IconButton label="Zamknij panel przystanku" onClick={onClose} grouped>
+          <Icon icon={XIcon} />
+        </IconButton>
+      </span>
     </div>
     {#if menuAt}
       <!-- portaled to body: BottomSheet's translate3d would otherwise become the fixed containing block and shift it off-screen -->
@@ -1081,37 +1097,12 @@
   {/snippet}
 
   <div bind:this={scrollEl} class="kb-scroll relative h-full overflow-y-auto pb-4">
-    <div bind:this={titleEl}>
-      <h2 class="px-[18px] text-[25px] font-[650] leading-[1.15] tracking-[-0.025em] text-balance wrap-break-word text-text">
-        {head.name}{#if head.post}<span class="sr-only"> {head.post}</span>{/if}
-        {#if stop.onRequest}<RequestStopTag />{/if}
-      </h2>
-      {#if head.post || stop.rail || isStation || walkM != null}
-        <p class="flex items-center gap-1.5 px-[18px] pt-[5px] text-[13.5px] text-text-mute">
-          {#if head.post}
-            <span
-              class="grid h-5 shrink-0 place-items-center rounded-md bg-surface-3 px-1.5 text-[11.5px] font-[650] text-text"
-              aria-hidden="true">{head.post}</span
-            >
-          {/if}
-          {#if stop.rail || isStation}
-            <span class="min-w-0 truncate">{stop.rail ? "Stacja kolejowa" : "Dworzec autobusowy"}</span>
-          {/if}
-          {#if walkM != null}
-            {#if head.post || stop.rail || isStation}<span aria-hidden="true">·</span>{/if}
-            <Icon icon={PersonSimpleWalkIcon} class="shrink-0 text-[15px]" />
-            <span class="shrink-0 tabular-nums"
-              >{formatWalk(walkM).replace(/^~| pieszo$/g, "")}<span class="sr-only"> pieszo</span></span
-            >
-          {/if}
-        </p>
-      {/if}
-    </div>
+    <div bind:this={topEl}></div>
 
-    <!-- the tabs stick under the bar; stuck, they take the bar's tone (`collapsed`) and keep 4 px of it above them -->
+    <!-- the tabs stick under the bar; stuck, they take the bar's tone (`collapsed`) and keep 8 px of it above them -->
     <div
       bind:offsetHeight={segH}
-      class="sticky z-[11] pb-3 pt-3.5 transition-[background-color,box-shadow] duration-200 {collapsed
+      class="sticky z-[11] pb-3 pt-2.5 transition-[background-color,box-shadow] duration-200 {collapsed
         ? 'bg-surface-2 shadow-[0_1px_0_var(--color-hairline),0_6px_14px_-10px_rgba(0,0,0,0.3)]'
         : 'bg-surface'}"
       style:top="-{TUCK}px"
