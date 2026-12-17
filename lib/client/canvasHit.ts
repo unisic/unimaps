@@ -7,9 +7,16 @@
  *  - Controls, popups, tooltips, and DOM markers in higher panes (`tripVehicle`, journey pins/callouts)
  *    are never intercepted;
  *  - Drags and pinch-zooms never fire accidental taps;
- *  - Mouse and pen hover; touch pointer moves do no hover work.
+ *  - Mouse and pen hover; touch pointer moves do no hover work;
+ *  - A tap on markers that overlap (vehicles, stops, stations) asks the map's pick handler, when one is set, to let
+ *    the rider choose from the list instead of aiming between them.
  */
 import type L from "leaflet";
+
+import type { Stop, Vehicle } from "./types";
+
+/** One marker under a tap: what the picker lists. */
+export type MapPick = { kind: "vehicle"; v: Vehicle } | { kind: "stop"; s: Stop };
 
 export interface CanvasHitLayer {
   /** Higher priority wins (e.g. vehicles = 20, stops = 10). */
@@ -20,6 +27,8 @@ export interface CanvasHitLayer {
   onClick(cx: number, cy: number, touch: boolean): boolean;
   /** Mouse or pen hover update. Return true if this layer claims hover at `(cx, cy)` (pass NaN to clear). */
   onHover?(cx: number, cy: number): boolean;
+  /** Every item of this layer under `(cx, cy)` worth naming in the picker, the one `onClick` would open first. */
+  picksAt?(cx: number, cy: number, touch: boolean): MapPick[];
 }
 
 const SKIP_TARGET_SELECTOR =
@@ -31,6 +40,8 @@ interface MapCoordinator {
 }
 
 const coordinators = new WeakMap<L.Map, MapCoordinator>();
+/* apart from the coordinator: it lives only while a layer is registered, the handler for the map's life */
+const pickHandlers = new WeakMap<L.Map, (picks: MapPick[]) => void>();
 
 function shouldIgnoreTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(SKIP_TARGET_SELECTOR) !== null;
@@ -110,6 +121,16 @@ function getOrCreate(map: L.Map): MapCoordinator {
     if (moved || e.button !== 0 || shouldIgnoreTarget(e.target)) return;
     const [cx, cy] = containerCoords(container, e.clientX, e.clientY);
     const touch = lastPointerType !== "mouse";
+    const pick = pickHandlers.get(map);
+    if (pick) {
+      // priority order: the vehicles above the stops
+      const picks = layers.flatMap((l) => l.picksAt?.(cx, cy, touch) ?? []);
+      if (picks.length > 1) {
+        e.stopPropagation();
+        pick(picks);
+        return;
+      }
+    }
     for (const l of layers) {
       if (l.onClick(cx, cy, touch)) {
         e.stopPropagation();
@@ -225,4 +246,13 @@ export function hasCanvasHitAt(map: L.Map, pt: L.Point): boolean {
     if (l.hitTest(pt.x, pt.y, true)) return true;
   }
   return false;
+}
+
+/** Route a tap on overlapping markers to `fn` (more than one under it); without one the top marker opens. Returns
+ *  the unset. */
+export function setCanvasPickHandler(map: L.Map, fn: (picks: MapPick[]) => void): () => void {
+  pickHandlers.set(map, fn);
+  return () => {
+    if (pickHandlers.get(map) === fn) pickHandlers.delete(map);
+  };
 }

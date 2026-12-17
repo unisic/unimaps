@@ -25,6 +25,7 @@ import { mercatorScale, projectMercator, type PixelPoint } from "./mercator";
 import { buildSpatialGrid, type SpatialGrid } from "./spatialGrid";
 import { BUS_GLYPH, TRAM_GLYPH } from "./stopGlyphs";
 import type { Stop } from "./types";
+import { MAX_PICK, stopsAt } from "./vehicleHits";
 import { agencyStyle } from "../shared/cities";
 import { gzmStopKey } from "../shared/gzm-stop-key";
 
@@ -239,6 +240,9 @@ export class StopsCanvasRenderer {
         return true;
       },
       onHover: (cx, cy) => this.handleHover(cx, cy),
+      // an open stop is drawn alone: naming it beside a bus pulling in would only reopen it
+      picksAt: (cx, cy, touch) =>
+        this.only ? [] : this.hitsAt(cx, cy, touch, MAX_PICK).map((d) => ({ kind: "stop", s: d.stop })),
     });
   }
 
@@ -586,27 +590,14 @@ export class StopsCanvasRenderer {
 
   /* ------------------------------------------------------------ hit test & tooltip */
 
-  private findHit(containerX: number, containerY: number, touch: boolean): DrawnStop | null {
-    if (!this.visible || this.drawnCount === 0) return null;
+  private hitsAt(containerX: number, containerY: number, touch: boolean, max: number): DrawnStop[] {
+    if (!this.visible || this.drawnCount === 0) return [];
     const lp = this.map.containerPointToLayerPoint([containerX, containerY]);
-    const px = lp.x - this.topLeft.x;
-    const py = lp.y - this.topLeft.y;
-    // a finger gets a 44 px target; the nearest centre wins, so neighbouring poles' larger targets never steal a tap
-    const extra = touch ? 10 : 3;
-    let best: DrawnStop | null = null;
-    let bestD = Infinity;
-    for (let i = this.drawnCount - 1; i >= 0; i--) {
-      const d = this.drawn[i];
-      const r = d.hitR + extra;
-      const dx = px - d.cx;
-      const dy = py - d.cy;
-      const dd = dx * dx + dy * dy;
-      if (dd <= r * r && dd < bestD) {
-        best = d;
-        bestD = dd;
-      }
-    }
-    return best;
+    return stopsAt(this.drawn, this.drawnCount, lp.x - this.topLeft.x, lp.y - this.topLeft.y, touch, max);
+  }
+
+  private findHit(containerX: number, containerY: number, touch: boolean): DrawnStop | null {
+    return this.hitsAt(containerX, containerY, touch, 1)[0] ?? null;
   }
 
   private handleHover(cx: number, cy: number): boolean {

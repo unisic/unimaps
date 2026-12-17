@@ -20,7 +20,6 @@
     vehicles,
     ingest = undefined,
     onVehicleClick,
-    onVehiclesPick = undefined,
     hidden = false,
     line = null,
     lineCity = "bb",
@@ -34,8 +33,6 @@
      *  only its own `vehicles`, so a 10 s train poll never re-filters a GZM fleet of a thousand vehicles. */
     ingest?: Vehicle[] | null;
     onVehicleClick: (v: Vehicle) => void;
-    /** a tap that hits more than one marker: every vehicle under it, top-most first (at most 12) */
-    onVehiclesPick?: (vs: Vehicle[]) => void;
     /** hide every live marker (e.g. while a trip route is drawn) so the selected
      *  vehicle isn't duplicated by TripLayer and the others don't obscure it */
     hidden?: boolean;
@@ -93,6 +90,6 @@
     else if (operatorFilter === "kb") shown = shown.filter((v) => v.operator !== "MZK");
     else if (operatorFilter === "mzk") shown = shown.filter((v) => v.operator === "MZK" || !!CITY[cityOfId(v.id)].rail);
 
-    renderer.setBucket(bucketKey, shown, onVehicleClick, Boolean(ln || ids), onVehiclesPick);
+    renderer.setBucket(bucketKey, shown, onVehicleClick, Boolean(ln || ids));
   });
 </script>
