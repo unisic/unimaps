@@ -33,12 +33,12 @@ export const RASTER_FALLBACK: Record<BaseLayerId, { url: string; attribution: st
   kb: {
     url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     attribution:
-      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      '&copy; współtwórcy <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
   },
   dark: {
     url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     attribution:
-      '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+      '&copy; współtwórcy <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
     className: "raster-dark-filter",
   },
 };

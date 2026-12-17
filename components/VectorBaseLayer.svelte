@@ -14,9 +14,8 @@
   setWorkerUrl(new URL("../node_modules/maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).href);
   setWorkerCount(getDevicePerf().glWorkerCount);
 
-  /** `maplibre Map options` are forwarded verbatim into `new maplibregl.Map()`; the bridge reads three of its own */
+  /** `maplibre Map options` are forwarded verbatim into `new maplibregl.Map()`; the bridge reads two of its own */
   type BridgeOptions = L.LeafletMaplibreGLOptions & {
-    attribution: string;
     /** bridge option: render this fraction of the viewport beyond each edge so
      *  panning reveals already-drawn map instead of blank tiles */
     padding: number;
@@ -25,9 +24,9 @@
   };
 
   const OFM_ATTRIBUTION =
-    '<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> ' +
-    '<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">&copy; OpenMapTiles</a> ' +
-    'Data <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; OpenStreetMap</a>';
+    'Mapa: <a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a>, ' +
+    '<a href="https://www.openmaptiles.org/" target="_blank" rel="noopener">&copy; OpenMapTiles</a>, ' +
+    '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">&copy; współtwórcy OpenStreetMap</a>';
 
   /** the basemap never became ready after this long: give up and let the caller fall back */
   const STYLE_TIMEOUT_MS = 5_000;
@@ -63,7 +62,8 @@
     const perf = getDevicePerf();
     const opts: BridgeOptions = {
       style: buildMapStyle(variant, { lite: perf.pruneDetailLayers }),
-      attribution: OFM_ATTRIBUTION,
+      // the bridge's credit line: it reads only this (never `attribution`), else the TileJSON's English one
+      attributionControl: { customAttribution: OFM_ATTRIBUTION },
       // ---- smoothness & low-end device tuning ----
       // moderate padding: keep enough margin for fluid panning without overloading initial network download
       padding: 0.08,
