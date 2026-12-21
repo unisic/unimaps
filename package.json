@@ -24,7 +24,7 @@
     "benchmark:site": "tsx scripts/benchmark-site.ts"
   },
   "dependencies": {
-    "@capacitor/android": "^9.0.0",
+    "@capacitor/android": "^9.2.0",
     "@capacitor/app": "^9.0.2",
     "@capacitor/core": "^9.0.0",
     "@capacitor/share": "^9.0.2",
