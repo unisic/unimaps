@@ -51,7 +51,8 @@ export interface SourceStatus extends History {
   blame?: Blame;
   /** "<city>/<source>", the key of `Incident.source` */
   id?: string;
-  /** the map depends on it (SDIP only refines positions zbiorkom already gives) */
+  /** the map depends on it (SDIP only refines positions zbiorkom already gives; GZM's GTFS-RT is listed only while it
+   *  stands in for zbiorkom) */
   primary?: boolean;
   /** only while down */
   cause?: Cause;

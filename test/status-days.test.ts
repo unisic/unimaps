@@ -257,6 +257,14 @@ test("a region reads degraded in its row and the banner when any source is down,
   );
 });
 
+test("GZM on its stand-in feed is degraded, and neither feed is named", () => {
+  const down = source("gzm/zbiorkom", "down");
+  const on = city("gzm", "degraded", [down, source("gzm/GTFS-RT", "up")]);
+  assert.equal(cityLevel(on), "degraded");
+  const off = city("gzm", "down", [down, source("gzm/GTFS-RT", "down")]);
+  assert.ok(!/GTFS-RT|zbiorkom/.test(affectedText(on, golden.checked_at) + affectedText(off, golden.checked_at)));
+});
+
 test("the banner with nothing down", () => {
   const ok = city("bb", "up", [source("bb/KB", "up")]);
   const night = city("gzm", "empty", [source("gzm/zbiorkom", "empty")]);

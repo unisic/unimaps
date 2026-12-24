@@ -101,8 +101,12 @@
 
   const today = $derived(data ? warsawDay(data.checked_at) : "");
   const incidents = $derived(data?.incidents ?? []);
-  // the aggregator reads as what it gives: a city's vehicle positions
-  const sourceLabel = (name: string) => (name === "zbiorkom" ? "Pozycje pojazdów" : name);
+  // a source reads as what it gives: a city's vehicle positions, or their stand-in while those are down
+  const SOURCE_LABELS: Record<string, string> = {
+    zbiorkom: "Pozycje pojazdów",
+    "GTFS-RT": "Pozycje zapasowe (GTFS-RT przewoźnika)",
+  };
+  const sourceLabel = (name: string) => SOURCE_LABELS[name] ?? name;
   const sourceNames = $derived(
     new Map<string, string>(
       data?.cities.flatMap((c) => c.sources.map((s) => [s.id ?? "", sourceLabel(s.name)] as const)),
