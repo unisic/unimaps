@@ -34,6 +34,14 @@ test("a zbiorkom city is named by its agency", () => {
   );
 });
 
+test("says nothing while the city's own feed stands in for zbiorkom", () => {
+  const gzm = (fallback: SourceStatus["state"]) =>
+    outageText(body([], [src("zbiorkom", "down", "upstream"), src("GTFS-RT", fallback, "upstream")]), "krasnik", "ZTM");
+  assert.equal(gzm("ok"), null);
+  assert.equal(gzm("down"), "ZTM: brak danych na żywo, awaria po stronie źródła danych.");
+  assert.equal(gzm("empty"), "ZTM: brak danych na żywo, awaria po stronie źródła danych.");
+});
+
 test("says nothing for an outage of ours, an empty night, SDIP or another city", () => {
   assert.equal(outageText(body([src("MZK", "down", "ours")]), "bb", ""), null);
   assert.equal(outageText(body([src("MZK", "empty")]), "bb", ""), null);

@@ -278,8 +278,8 @@ export function bannerOf(cities: readonly CityStatus[]): {
 /** the banner's line for a region in trouble: "Metropolia GZM (SDIP) od 16:15, 3 min" */
 export function affectedText(c: CityStatus, checkedAt: number): string {
   const down = c.sources.filter((s) => levelOf(s.level) === "down");
-  // the aggregator stays unnamed: a city's main source reads as the city's own data
-  const names = down.filter((s) => s.name !== "zbiorkom").map((s) => s.name);
+  // the aggregator and its stand-in stay unnamed: a city's main source reads as the city's own data
+  const names = down.filter((s) => s.name !== "zbiorkom" && s.name !== "GTFS-RT").map((s) => s.name);
   // a city's incident is a primary source's; with only a secondary source down, the earliest of the down ones
   const inc =
     c.incident ??
