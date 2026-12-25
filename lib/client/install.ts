@@ -26,8 +26,8 @@ export function installKind(ua: string, standalone: boolean, hasPrompt: boolean,
 export const IOS_INSTALL_HINT = "Udostępnij, potem „Do ekranu początkowego”";
 
 let deferred: BeforeInstallPromptEvent | null = null;
-let snapshot: InstallKind = null;
-let computed = false;
+/** undefined = not read yet */
+let snapshot: InstallKind | undefined;
 const subs = new Set<() => void>();
 
 function isStandalone(): boolean {
@@ -39,9 +39,12 @@ function isStandalone(): boolean {
   );
 }
 
-function compute(): void {
-  computed = true;
-  const next = installKind(navigator.userAgent, isStandalone(), deferred !== null, navigator.maxTouchPoints);
+function compute(): InstallKind {
+  return installKind(navigator.userAgent, isStandalone(), deferred !== null, navigator.maxTouchPoints);
+}
+
+function refresh(): void {
+  const next = compute();
   if (next === snapshot) return;
   snapshot = next;
   subs.forEach((fn) => fn());
@@ -51,16 +54,18 @@ if (typeof window !== "undefined") {
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     deferred = e as BeforeInstallPromptEvent;
-    compute();
+    refresh();
   });
   window.addEventListener("appinstalled", () => {
     deferred = null;
-    compute();
+    refresh();
   });
 }
 
+/* the first read happens inside a template, already subscribed: it must not notify (Svelte's state_unsafe_mutation,
+   which left an iPhone's settings page unrendered) */
 function getSnapshot(): InstallKind {
-  if (!computed) compute();
+  if (snapshot === undefined) snapshot = compute();
   return snapshot;
 }
 
@@ -84,7 +89,7 @@ export async function promptInstall(): Promise<void> {
   const ev = deferred;
   if (!ev) return;
   deferred = null;
-  compute();
+  refresh();
   try {
     await ev.prompt();
   } catch {
