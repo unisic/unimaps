@@ -220,19 +220,25 @@ export const FUEL_LABEL_PLURAL: Record<FleetFuelType, string> = {
   cng: "CNG (gaz)",
 };
 
+/** the whole class (filters, charts); one vehicle or model: `lengthLabel` */
 export const LENGTH_LABEL: Record<FleetLengthCategory, string> = {
   MINI: "Mini (do 9 m)",
   MIDI: "Midi (ok. 10 m)",
-  MAXI: "Maxi (12 m)",
+  MAXI: "Maxi (12–15 m)",
   MEGA: "Przegubowy (18 m)",
 };
 
 export const LENGTH_LABEL_PLURAL: Record<FleetLengthCategory, string> = {
   MINI: "Mini (do 9 m)",
   MIDI: "Midi (ok. 10 m)",
-  MAXI: "Maxi (12 m)",
+  MAXI: "Maxi (12–15 m)",
   MEGA: "Przegubowe (18 m)",
 };
+
+/** the length of one model: MAXI holds both the 12 m buses and the 15 m ones ("Solaris Urbino 15") */
+export function lengthLabel(length: FleetLengthCategory, model: string): string {
+  return length === "MAXI" ? `Maxi (${/\b15\b/.test(model) ? 15 : 12} m)` : LENGTH_LABEL[length];
+}
 
 /** "EN57AKŚ-224" as series "EN57AKŚ" and unit "224" (split at the last "-"); no "-": the whole label as the unit */
 export function splitRailLabel(label: string): { series: string | null; unit: string } {

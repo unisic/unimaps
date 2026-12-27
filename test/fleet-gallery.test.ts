@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { DEFAULT_FILTERS, filtersFromParams, filtersToParams, hasActiveFilters, NO_COMPANY, yearBin, type FleetFilters } from "@/components/brygady/fleetFilters";
-import { accentOf } from "@/components/brygady/common";
+import { accentOf, LENGTH_LABEL, lengthLabel } from "@/components/brygady/common";
 import { byShelf, FACET_KEY, groupModels, knownModels, passFacets, passStatus, rankHits, rareModels, startKey } from "@/components/brygady/gallery";
 import type { FleetSummaryItem } from "@/lib/shared/fleet";
 
@@ -120,6 +120,14 @@ describe("fleet gallery", () => {
       ["", "Jelcz #262"],
       "the placeholder of a vehicle outside the fleet table is no model",
     );
+  });
+
+  it("tells the 15 m buses of the MAXI class from the 12 m ones", () => {
+    assert.equal(LENGTH_LABEL.MAXI, "Maxi (12–15 m)");
+    assert.equal(lengthLabel("MAXI", "Solaris Urbino 15"), "Maxi (15 m)");
+    for (const model of ["Solaris Urbino 12", "Irizar ie bus 12.16", "Volvo 7900 Hybrid 12,1m", "Mercedes-Benz Conecto LF", ""])
+      assert.equal(lengthLabel("MAXI", model), "Maxi (12 m)", model);
+    assert.equal(lengthLabel("MEGA", "Solaris Urbino 18"), LENGTH_LABEL.MEGA);
   });
 
   it("ranks a side-number search: exact, ends with, starts with, contains", () => {

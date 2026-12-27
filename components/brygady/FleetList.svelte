@@ -1,7 +1,7 @@
 <script module lang="ts">
   import type { FleetFuelType, FleetLengthCategory, FleetSummaryItem } from "@/lib/shared/fleet";
 
-  import { FUEL_LABEL, LENGTH_LABEL } from "./common";
+  import { FUEL_LABEL, LENGTH_LABEL, lengthLabel } from "./common";
   import { NO_COMPANY, YEAR_BINS, type FleetFilters, type StatusFilter } from "./fleetFilters";
   import type { Facet } from "./gallery";
 
@@ -379,8 +379,10 @@
     const fleet = sizeOf.get(g.model) ?? g.vehicles.length;
     return fleet === g.vehicles.length ? `${fmtInt(fleet)} szt.` : `${fmtInt(g.vehicles.length)} z ${fmtInt(fleet)} szt.`;
   };
-  const tagOf = <K extends string>(value: K | "mixed" | null, labels: Record<K, string>) =>
-    value === "mixed" ? "różny" : value ? labels[value] : NO_DATA;
+  const tagOf = <K extends string>(value: K | "mixed" | null, label: (key: K) => string) =>
+    value === "mixed" ? "różny" : value ? label(value) : NO_DATA;
+  const fuelTag = (g: ModelGroup) => tagOf(g.fuel, (k) => FUEL_LABEL[k]);
+  const lengthTag = (g: ModelGroup) => tagOf(g.length, (k) => lengthLabel(k, g.model));
 </script>
 
 <!-- The number board: the carrier's colour on the edge, the fleet number large. The button's aria-label
@@ -888,8 +890,8 @@
                         {g.model || "nieustalony"}
                       </button>
                     </th>
-                    <td class="px-4">{tagOf(g.fuel, FUEL_LABEL)}</td>
-                    <td class="px-4">{tagOf(g.length, LENGTH_LABEL)}</td>
+                    <td class="px-4">{fuelTag(g)}</td>
+                    <td class="px-4">{lengthTag(g)}</td>
                     <td class="px-4">{g.years || NO_DATA}</td>
                     <td class="px-4 text-right text-text">{units(g)}</td>
                     <td class="px-4 text-right">{fmtInt(g.active)}</td>
@@ -974,7 +976,7 @@
               {[g.years ? `rocznik ${g.years}` : "", units(g), g.waiting > 0 ? `${fmtInt(g.waiting)} czeka na odjazd` : ""].filter(Boolean).join(" · ")}
             </p>
             <p class="flex flex-wrap gap-1.5">
-              {#each [tagOf(g.fuel, FUEL_LABEL), tagOf(g.length, LENGTH_LABEL)] as tag, i (i)}
+              {#each [fuelTag(g), lengthTag(g)] as tag, i (i)}
                 <span class="rounded-full bg-surface-2 px-2.5 py-1 text-[12px] text-text-mute">{tag}</span>
               {/each}
             </p>

@@ -105,8 +105,8 @@
     fmtMetres,
     FUEL_LABEL,
     isRailFleet,
+    lengthLabel,
     mapHref,
-    LENGTH_LABEL,
     MORE_BUTTON,
     pluralPl,
     SERIES_FILL,
@@ -308,7 +308,7 @@
       : vehicle
         ? [
           vehicle.fuelType && FUEL_LABEL[vehicle.fuelType],
-          vehicle.lengthCategory && LENGTH_LABEL[vehicle.lengthCategory],
+          vehicle.lengthCategory && lengthLabel(vehicle.lengthCategory, vehicle.model),
           ...featureList(vehicle.features),
         ].filter((t): t is string => Boolean(t))
         : [],
@@ -1022,7 +1022,7 @@
             <dd class="text-text">{v.model || "–"}</dd>
             {@render techRow("Rok produkcji", t?.built)}
             {@render techRow("W taborze od", t?.since)}
-            {@render techRow("Długość", v.lengthCategory ? LENGTH_LABEL[v.lengthCategory] : undefined)}
+            {@render techRow("Długość", v.lengthCategory ? lengthLabel(v.lengthCategory, v.model) : undefined)}
             {@render techRow("Napęd", v.fuelType ? FUEL_LABEL[v.fuelType] : undefined)}
             {@render techRow("Nadwozie", t?.body)}
             {@render techRow("Silnik", t?.engine)}
@@ -1042,7 +1042,7 @@
             <dd class="text-text tabular-nums">{t?.built ?? v.year ?? "–"}</dd>
             {@render techRow("W taborze od", t?.since)}
             <dt class="text-text-mute">Długość</dt>
-            <dd class="text-text">{v.lengthCategory ? LENGTH_LABEL[v.lengthCategory] : "–"}</dd>
+            <dd class="text-text">{v.lengthCategory ? lengthLabel(v.lengthCategory, v.model) : "–"}</dd>
             <dt class="text-text-mute">Napęd</dt>
             <dd class="text-text">{v.fuelType ? FUEL_LABEL[v.fuelType] : "–"}</dd>
             <dt class="text-text-mute">Wyposażenie</dt>
