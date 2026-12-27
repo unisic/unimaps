@@ -123,7 +123,9 @@ files; its API is `UNIMAPS_API`, by default https://map.unisic.app; for a local 
 
 ## Data and attribution
 
-- Transit data: Komunikacja Beskidzka (KiedyPrzyjedzie), MZK Bielsko-Biała (rozklady.bielsko.pl), ZTM /
+- Transit data: Komunikacja Beskidzka (KiedyPrzyjedzie), MZK Bielsko-Biała (rozklady.bielsko.pl; timetable from
+  [GTFS - MZK Bielsko-Biała](https://dane.its.bielsko.pl/dataset/its-bielsko-gtfs), Miejski Zarząd Dróg w
+  Bielsku-Białej, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), joined with OnTime's course ids), ZTM /
   Metropolia GZM (CC BY) timetables and positions, KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory and Koleje Śląskie
   through [zbiorkom](https://zbiorkom.live); GZM's SDIP positions straight from sdip.transportgzm.pl, not through
   zbiorkom. The server fetches all of it; the browser gets transit data only from the server.

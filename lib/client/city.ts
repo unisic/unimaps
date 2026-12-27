@@ -76,7 +76,8 @@ export const CITY: Record<City, CityConfig> = {
     logo: "/brand.svg",
     color: null,
     vehiclesRefreshMs: 4000,
-    attribution: null,
+    // the MZK timetable: the city's open GTFS feed
+    attribution: "MZD w Bielsku-Białej (CC BY 4.0)",
   },
   ...(Object.fromEntries(ZB_SLUGS.map((s) => [s, zbConfig(s)])) as Record<
     ZbSlug,
