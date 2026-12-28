@@ -92,7 +92,9 @@ export function operatorColor(
     const c = CITY[city];
     return (line && c.lineColors?.[line]) || agencyStyle(city, agency)?.color || c.color || BRAND_GZM;
   }
-  if (operator === "KB" && agency) return agencyStyle("bb", agency)?.color ?? BRAND_KB;
+  // the agency alone decides: a KB trip answer (/api/trip) names no operator
+  const own = operator === "MZK" ? null : agencyStyle("bb", agency);
+  if (own) return own.color;
   return isMzk(operator, line) ? BRAND_MZK : BRAND_KB;
 }
 

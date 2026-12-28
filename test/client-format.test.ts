@@ -233,6 +233,10 @@ describe("isMzk & operatorColor", () => {
 
   it("returns constant red for KB and characteristic blue for MZK", () => {
     assert.equal(operatorColor("KB"), BRAND_KB);
+    assert.equal(operatorColor("KB", "Skibus", "bb", "SKIBUS"), "#0e7490");
+    // a timetabled course: /api/trip answers with the agency but no operator
+    assert.equal(operatorColor(undefined, "Skibus", "bb", "SKIBUS"), "#0e7490");
+    assert.equal(operatorColor("KB", "120", "bb", "nope"), BRAND_KB);
     assert.equal(operatorColor(null, "120"), BRAND_KB);
     assert.equal(operatorColor("MZK"), BRAND_MZK);
     assert.equal(operatorColor(null, "17"), BRAND_MZK);
