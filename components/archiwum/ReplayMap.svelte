@@ -484,7 +484,7 @@
   </div>
 
   <div class="relative h-[min(68dvh,720px)] min-h-[360px] overflow-hidden rounded-2xl border border-hairline bg-bg">
-    <div bind:this={mapEl} class="absolute inset-0" data-basemap="dark"></div>
+    <div bind:this={mapEl} class="map-card absolute inset-0" data-basemap="dark"></div>
     {#if map}<VectorBaseLayer {map} variant="dark" />{/if}
     <canvas bind:this={canvas} class="pointer-events-none absolute inset-0 z-[450]"></canvas>
 

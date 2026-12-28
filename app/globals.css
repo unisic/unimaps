@@ -597,6 +597,8 @@ button,
   .veh-mode { width: 14px; height: 14px; }
   .veh-rail, .veh-rail-svg { height: 9px; }
 }
+/* a map inside the page (the archive's replay): no dock and no screen edge under it, so its credit sits at its bottom */
+.leaflet-container.map-card .leaflet-bottom { bottom: 0; }
 
 /* on the map's tokens, not the theme's: 90 % of --map-bg keeps --map-mute at 4.5:1 over anything under it */
 .leaflet-control-attribution {
