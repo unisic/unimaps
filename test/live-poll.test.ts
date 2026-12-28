@@ -257,6 +257,55 @@ describe("getConnections — a failed search is not an empty result", () => {
   });
 });
 
+describe("getConnections: a refusal that passes by itself is asked again", () => {
+  /** answers with `statuses` in turn (the last one repeats); every wait runs at once */
+  const server = (t: { mock: typeof import("node:test").mock }, ...statuses: number[]) => {
+    const waits: number[] = [];
+    t.mock.method(globalThis, "setTimeout", ((fn: () => void, ms: number) => {
+      // the deadline of each request never fires here
+      if (ms < LIVE_FETCH_TIMEOUT_MS) {
+        waits.push(ms);
+        queueMicrotask(fn);
+      }
+      return 0;
+    }) as unknown as typeof setTimeout);
+    let n = 0;
+    t.mock.method(globalThis, "fetch", async () => {
+      const status = statuses[Math.min(n++, statuses.length - 1)];
+      return status === 200 ? Response.json({ count: 1, connections: [{ legs: [] }] }) : new Response("{}", { status });
+    });
+    return { waits, calls: () => n };
+  };
+
+  it("a 429 (search budget spent) and a 503 (a network still loading) end in the answer", async (t) => {
+    const s = server(t, 429, 503, 503, 200);
+    assert.equal((await getConnections("21071", "ks:katowice")).length, 1);
+    assert.equal(s.calls(), 4);
+  });
+
+  it("gives up after its retries with the server's status, and asks a 400 or a 500 once", async (t) => {
+    const s = server(t, 429);
+    await assert.rejects(getConnections("1", "2"), (e: unknown) => e instanceof HttpError && e.status === 429);
+    assert.equal(s.calls(), s.waits.length + 1);
+    for (const status of [400, 500]) {
+      t.mock.restoreAll();
+      const one = server(t, status);
+      await assert.rejects(getConnections("1", "2"), (e: unknown) => e instanceof HttpError && e.status === status);
+      assert.equal(one.calls(), 1);
+    }
+  });
+
+  it("an abort during the wait ends it: the closed dialog asks no more", async (t) => {
+    let calls = 0;
+    t.mock.method(globalThis, "fetch", async () => (calls++, new Response("{}", { status: 429 })));
+    const own = new AbortController();
+    const search = getConnections("1", "2", undefined, own.signal);
+    setTimeout(() => own.abort(new DOMException("closed", "AbortError")), 30);
+    await assert.rejects(search, (e: unknown) => e instanceof DOMException && e.name === "AbortError");
+    assert.equal(calls, 1);
+  });
+});
+
 describe("swr fetchers: a hung socket never wedges the poll chain", () => {
   it("gives vehiclesFetcher and a signal-less fetchJSON a timeout, follows a caller's own signal", async () => {
     const realFetch = globalThis.fetch;

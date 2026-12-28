@@ -403,6 +403,29 @@ export interface GetConnectionsOptions {
 
 let trafficOff = false;
 
+/** How long a refused search waits before it asks again, ms. 429: the server's search budget is spent, which passes
+ *  in a second or two. 503: a network it needs is still loading, seconds after a server start. */
+const SEARCH_RETRY_MS: Readonly<Record<number, readonly number[]>> = {
+  429: [800, 1600, 3000],
+  503: [2000, 3000, 4000, 5000, 6000, 8000, 8000],
+};
+
+/** Resolves after `ms`, or rejects with the signal's reason as soon as it aborts. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", stop, { once: true });
+  });
+}
+
 /** True once the server answered 404 (traffic endpoint not configured). */
 export function isTrafficOff(): boolean {
   return trafficOff;
@@ -464,11 +487,20 @@ export async function getConnections(
     if (optionsOrTime.city && optionsOrTime.city !== "bb") p.set("city", optionsOrTime.city);
   }
 
-  // Throws on HTTP/network errors and aborts: a failed search is not "no connections".
-  const res = await fetchJSON<ConnectionsResponse>(`/api/connections?${p.toString()}`, {
-    signal,
-    cache: "no-store",
-  });
-  return res?.connections ?? [];
+  // Throws on HTTP/network errors and aborts: a failed search is not "no connections". A refusal that passes by
+  // itself is asked again first, so the rider sees a longer search and not an error.
+  for (let tries = 0; ; tries++) {
+    try {
+      const res = await fetchJSON<ConnectionsResponse>(`/api/connections?${p.toString()}`, {
+        signal,
+        cache: "no-store",
+      });
+      return res?.connections ?? [];
+    } catch (err) {
+      const wait = err instanceof HttpError ? SEARCH_RETRY_MS[err.status]?.[tries] : undefined;
+      if (wait === undefined) throw err;
+      await pause(wait, signal);
+    }
+  }
 }
 

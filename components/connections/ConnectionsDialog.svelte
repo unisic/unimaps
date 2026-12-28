@@ -87,7 +87,7 @@
 
   /** The dialog mounts per opening: its last search stays here for the page's life, so a sheet closed by
    *  mistake reopens on it. Older than RESTORE_MS it opens fresh (the route is in "Ostatnie wyszukiwania");
-   *  answers older than RESULTS_MS are not shown while the reopened search runs again. */
+   *  answers older than RESULTS_MS, or an empty one, are not shown while the reopened search runs again. */
   const RESTORE_MS = 30 * 60_000;
   const RESULTS_MS = 2 * 60_000;
   let last: {
@@ -294,6 +294,8 @@
     return MODES.filter((m) => types.has(m.type));
   });
   let searchTick = $state(0);
+  /* wall clock (it runs on while a phone sleeps) of the last answer or failure; 0 = none yet */
+  let answeredAt = 0;
 
   // svelte-ignore state_referenced_locally
   if (!initialFrom && !initialTo && last && last.day === initialToday && performance.now() - last.at < RESTORE_MS) {
@@ -301,7 +303,7 @@
     ({ maxTransfers, minTransfer5, sortBy, avoidTypes, avoidLines } = last);
     // a GPS origin follows the rider
     fromGeo = last.fromGeo && !last.fromGeo.label && geoPos ? { lat: geoPos.lat, lon: geoPos.lon } : last.fromGeo;
-    if (performance.now() - last.at < RESULTS_MS) ({ connections, answerLines } = last);
+    if (last.connections?.length && performance.now() - last.at < RESULTS_MS) ({ connections, answerLines } = last);
     activeInput = !last.fromStop && !last.fromGeo ? "from" : !last.toStop && !last.toGeo ? "to" : null;
   }
   // a point picked on the map fills one end; the other keeps the reopened search, so "stąd" then "dotąd" plans
@@ -380,6 +382,12 @@
         onClose();
       }
     };
+    // back in a page left on "Teraz" (a phone put away): the answer is from then, the buses in it are gone
+    const onVisible = () => {
+      const stale = answeredAt > 0 && Date.now() - answeredAt > RESULTS_MS;
+      if (document.visibilityState === "visible" && stale && effectiveTimeParam === undefined) handleRefresh();
+    };
+    document.addEventListener("visibilitychange", onVisible);
     document.addEventListener("keydown", onKey);
     let open = true;
     if (region)
@@ -389,6 +397,7 @@
     return () => {
       open = false;
       document.removeEventListener("keydown", onKey);
+      document.removeEventListener("visibilitychange", onVisible);
       onPreviewConnection?.(null);
       if (restore && restore.isConnected) restore.focus?.({ preventScroll: true });
       last = {
@@ -474,6 +483,7 @@
       try {
         const list = await getConnections(from, to, { ...opts, signal: ac.signal });
         if (!cancelled) {
+          answeredAt = Date.now();
           connections = list;
           answerLines = [...new Set(list.flatMap((c) => c.legs.map((l) => l.line)))].sort((a, b) =>
             a.localeCompare(b, "pl", { numeric: true }),
@@ -484,7 +494,8 @@
         }
       } catch (err) {
         if (!cancelled && !ac.signal.aborted) {
-          // 429: the server's search budget (or this client's share) is spent for a few seconds
+          answeredAt = Date.now();
+          // 429, still after its retries: the server's search budget (or this client's share) is spent
           connErr = (region || city !== "bb") && isWarming(err) ? "warming" : err instanceof HttpError && err.status === 429 ? "busy" : "error";
         }
       }
