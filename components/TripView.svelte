@@ -203,9 +203,9 @@
         ? (currentVeh?.side_number ?? null)
         : null,
   );
-  const tripAgency = $derived(isGzmTrip ? (trip.agency ?? lineAgency(zbCity, currentVeh?.agency, trip.line)) : undefined);
-  /* a merged city's organiser of the trip (rybnik: KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory, a gmina) */
-  const agency = $derived(isGzmTrip ? agencyStyle(zbCity, tripAgency) : null);
+  const tripAgency = $derived(trip.agency ?? lineAgency(zbCity, currentVeh?.agency, trip.line));
+  /* a merged city's organiser of the trip (rybnik: KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory, a gmina), the Skibus */
+  const agency = $derived(agencyStyle(zbCity, tripAgency));
   /* a train of the rail network: on any page its colours, label and wording are that network's */
   const rail = $derived(isGzmTrip && CITY[zbCity].rail === true);
   const lineColor = $derived(operatorColor(tripOp, trip.line === "…" ? null : trip.line, isGzmTrip ? zbCity : undefined, tripAgency));
@@ -221,7 +221,7 @@
     (zbCity === getPageCity() && hasOwnNews(zbCity)) || (zbCity === RAIL_NET && ann.rail),
   );
   const opName = $derived(
-    isGzmTrip ? (agency?.name ?? CITY[zbCity].name) : isMzkTrip ? "MZK Bielsko-Biała" : "Komunikacja Beskidzka",
+    agency?.name ?? (isGzmTrip ? CITY[zbCity].name : isMzkTrip ? "MZK Bielsko-Biała" : "Komunikacja Beskidzka"),
   );
   /* the shared notes and ETA say "Pojazd"; a train's say "Pociąg" */
   const vehWord = (s: string): string => (rail ? s.replace(/^Pojazd\b/, "Pociąg").replace(/\bpojazd na:/, "pociąg na:") : s);

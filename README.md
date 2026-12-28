@@ -9,7 +9,8 @@ This repository is the frontend. It is an independent project, not affiliated wi
 
 The page offers three regions, picked on first visit and switchable from the menu:
 
-- **Bielsko-Biała**: Komunikacja Beskidzka (KiedyPrzyjedzie) and MZK Bielsko-Biała (OnTime, rozklady.bielsko.pl).
+- **Bielsko-Biała**: Komunikacja Beskidzka and the Szczyrk ski bus (KiedyPrzyjedzie), MZK Bielsko-Biała (OnTime,
+  rozklady.bielsko.pl).
 - **Metropolia GZM**: ZTM / Metropolia GZM timetables and vehicle positions (CC BY) through zbiorkom, plus GZM's
   SDIP positions.
 - **Rybnik, Jastrzębie-Zdrój i Żory**: KM Rybnik, MZK Jastrzębie-Zdrój and BKM Żory through zbiorkom; lines of
@@ -123,7 +124,7 @@ files; its API is `UNIMAPS_API`, by default https://map.unisic.app; for a local 
 
 ## Data and attribution
 
-- Transit data: Komunikacja Beskidzka (KiedyPrzyjedzie), MZK Bielsko-Biała (rozklady.bielsko.pl; timetable from
+- Transit data: Komunikacja Beskidzka and Skibus Szczyrk (KiedyPrzyjedzie), MZK Bielsko-Biała (rozklady.bielsko.pl; timetable from
   [GTFS - MZK Bielsko-Biała](https://dane.its.bielsko.pl/dataset/its-bielsko-gtfs), Miejski Zarząd Dróg w
   Bielsku-Białej, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), joined with OnTime's course ids), ZTM /
   Metropolia GZM (CC BY) timetables and positions, KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory and Koleje Śląskie

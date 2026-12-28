@@ -1,6 +1,7 @@
 <script lang="ts">
   import type L from "leaflet";
 
+  import { bbOperator, type OperatorFilter } from "@/components/topbar";
   import { vehiclesClock } from "@/lib/client/api";
   import { CITY, cityOfId, type City } from "@/lib/client/city";
   import { onLine } from "@/lib/client/lineRoute";
@@ -42,8 +43,8 @@
     lineCity?: City;
     /** draw only these vehicle ids (an open journey's buses), whatever the other filters */
     only?: ReadonlySet<string> | null;
-    /** filter by operator (BB's KB / MZK); the rail overlay's trains are never filtered out */
-    operatorFilter?: "all" | "kb" | "mzk";
+    /** filter by operator (BB's KB / MZK / Skibus); the rail overlay's trains are never filtered out */
+    operatorFilter?: OperatorFilter;
   } = $props();
 
   const bucketKey = Symbol("vehicle-layer");
@@ -87,8 +88,8 @@
     const lnCity = lineCity;
     if (ids) shown = shown.filter((v) => ids.has(v.id));
     else if (ln) shown = shown.filter((v) => onLine(v, ln) && cityOfId(v.id) === lnCity);
-    else if (operatorFilter === "kb") shown = shown.filter((v) => v.operator !== "MZK");
-    else if (operatorFilter === "mzk") shown = shown.filter((v) => v.operator === "MZK" || !!CITY[cityOfId(v.id)].rail);
+    else if (operatorFilter !== "all")
+      shown = shown.filter((v) => bbOperator(v) === operatorFilter || !!CITY[cityOfId(v.id)].rail);
 
     renderer.setBucket(bucketKey, shown, onVehicleClick, Boolean(ln || ids));
   });

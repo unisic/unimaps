@@ -188,7 +188,7 @@ function pillLogoSrc(
   if (rail) return "/ks-logo.svg";
   if (mode !== "bus") return null;
   if (operator === "MZK") return "/mzk-logo.svg";
-  if (operator !== "GZM") return "/brand.svg";
+  if (operator !== "GZM") return agencyStyle("bb", agency)?.logo ?? "/brand.svg";
   const page = getPageCity();
   if (page === "gzm") return "/gzm-logo.svg";
   return agencyStyle(page, lineAgency(page, agency, line))?.logo ?? null;

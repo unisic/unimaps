@@ -12,7 +12,7 @@ import type { LayerSpecification } from "maplibre-gl";
 import { routeLine, routeStop } from "../components/leafletLayers";
 import { BRAND_GZM, BRAND_KB, BRAND_MZK } from "../lib/client/format";
 import { buildMapStyle, PALETTE } from "../lib/client/mapStyle";
-import { ZB_CITIES } from "../lib/shared/cities";
+import { BB_AGENCIES, ZB_CITIES } from "../lib/shared/cities";
 
 const css = fs.readFileSync("app/globals.css", "utf-8");
 
@@ -237,7 +237,7 @@ describe("map tokens in app/globals.css", () => {
 });
 
 describe("operator and line colours over the basemap", () => {
-  const colours = new Set<string>([BRAND_KB, BRAND_MZK, BRAND_GZM]);
+  const colours = new Set<string>([BRAND_KB, BRAND_MZK, BRAND_GZM, BB_AGENCIES.SKIBUS.color]);
   for (const c of Object.values(ZB_CITIES)) {
     if (c.color) colours.add(c.color);
     for (const a of Object.values(c.agencies ?? {})) if (a.color) colours.add(a.color);

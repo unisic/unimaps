@@ -226,7 +226,7 @@
   // "GZM" on the wire = any zbiorkom city; its label is its network's name (the page's, or the rail overlay's for
   // a train), or a merged city's operator
   const opLabel = (op: keyof typeof OPERATOR_LABEL, agency?: string, net: City = city): string =>
-    op === "GZM" ? (agencyStyle(net, agency)?.name ?? CITY[net].name) : OPERATOR_LABEL[op];
+    agencyStyle(net, agency)?.name ?? (op === "GZM" ? CITY[net].name : OPERATOR_LABEL[op]);
   // the depot fleet list is MZK Bielsko-Biała's: pre-normalized once
   const allFleet: IndexedFleet[] =
     city !== "bb"

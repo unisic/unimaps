@@ -180,8 +180,8 @@
     return rows;
   });
   const color = $derived(operatorColor(line.operator, line.name, city, line.agency));
-  /* a merged city's organiser of the line (rybnik: KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory, a gmina) */
-  const agency = $derived(line.operator === "GZM" ? agencyStyle(city, line.agency) : null);
+  /* a merged city's organiser of the line (rybnik: KM Rybnik, MZK Jastrzębie-Zdrój, BKM Żory, a gmina), the Skibus */
+  const agency = $derived(agencyStyle(city, line.agency));
   /* past midnight yesterday's service still runs (its 24:xx courses): count on in its minutes */
   const nowMin = $derived(data ? serviceMinute(data.date, today, clock) : null);
 

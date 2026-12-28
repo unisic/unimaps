@@ -1,7 +1,7 @@
 <script lang="ts" module>
   import type { GeoHit } from "@/lib/client/api";
   import type { GeoPos } from "@/components/hooks.svelte";
-  import type { BaseLayerId, TopBarSearchHandle } from "@/components/topbar";
+  import type { BaseLayerId, OperatorFilter, TopBarSearchHandle } from "@/components/topbar";
   import type { City } from "@/lib/client/city";
   import type { LineInfo, Stop, Vehicle } from "@/lib/client/types";
 
@@ -31,8 +31,8 @@
     /** an address from the search; absent = no address search */
     onPickPlace?: (g: GeoHit) => void;
     searchRef?: { current: TopBarSearchHandle | null };
-    operatorFilter: "all" | "kb" | "mzk";
-    onOperatorFilter: (op: "all" | "kb" | "mzk") => void;
+    operatorFilter: OperatorFilter;
+    onOperatorFilter: (op: OperatorFilter) => void;
     onShowToast?: (msg: string) => void;
     /** the settings: MapApp binds it, a phone's bottom nav and avatar open its SettingsView page */
     menu?: boolean;
@@ -146,6 +146,7 @@
   /* a phone searches in a sheet over the map, Apple Maps' way: the field on top, where no keyboard covers it, so iOS
      pans nothing; the keyboard lies over the sheet's foot and `kb` pads the results above it. A pan that happens
      anyway is scrolled back (the root never scrolls) */
+  const operatorLabel = $derived(OPERATOR_OPTIONS.find((o) => o.id === operatorFilter)?.label);
   const sheet = $derived(!desktop && pill && (focused || dropOpen));
   $effect(() => {
     searching = sheet;
@@ -220,7 +221,7 @@
   <span class="h-2 w-2 shrink-0 rounded-full {OP_DOT[op]}" aria-hidden="true"></span>
 {/snippet}
 
-{#snippet operatorLead(id: "all" | "kb" | "mzk")}
+{#snippet operatorLead(id: OperatorFilter)}
   {#if id !== "all"}{@render operatorDot(id)}{/if}
 {/snippet}
 
@@ -232,11 +233,12 @@
   <p class="px-3 pb-1.5 pt-2 text-[12px] font-medium text-text-faint">{text}</p>
 {/snippet}
 
-<!-- one setting per row: its name, then the choice at a fixed width so the rows line up -->
-{#snippet setting(label: string, control: Snippet)}
+<!-- one setting per row: its name, then the choice at a fixed width so the rows line up; `wide` (four choices) takes
+     the rest of the row -->
+{#snippet setting(label: string, control: Snippet, wide = false)}
   <div class="flex items-center justify-between gap-3 px-3 py-1.5">
     <span class="shrink-0 text-text">{label}</span>
-    <div class="min-w-0 max-w-[14rem] flex-1">{@render control()}</div>
+    <div class="min-w-0 flex-1 {wide ? '' : 'max-w-[14rem]'}">{@render control()}</div>
   </div>
 {/snippet}
 
@@ -291,11 +293,11 @@
         <button
           type="button"
           onclick={() => onOperatorFilter("all")}
-          aria-label="Filtr przewoźnika: {operatorFilter.toUpperCase()}. Pokaż wszystkich"
+          aria-label="Filtr przewoźnika: {operatorLabel}. Pokaż wszystkich"
           title="Pokaż wszystkich przewoźników"
           class="tap flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-tint/8 pl-2.5 pr-2 text-[12px] font-semibold text-text hover:bg-tint/12 max-md:hidden"
         >
-          {@render operatorDot(operatorFilter)}{operatorFilter.toUpperCase()}<Icon
+          {@render operatorDot(operatorFilter)}{operatorLabel}<Icon
             icon={XIcon}
             class="text-[11px] text-text-mute"
           />
@@ -393,7 +395,7 @@
                 lead={operatorLead}
               />
             {/snippet}
-            {@render setting("Przewoźnik", operatorPick)}
+            {@render setting("Przewoźnik", operatorPick, true)}
           {/if}
           <SwitchRow checked={stopsVisible} onToggle={onToggleStops} label="Przystanki na mapie" />
           <SwitchRow

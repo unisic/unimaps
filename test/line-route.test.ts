@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { bbOperator } from "../components/topbar";
+import { operatorColor, vehColor } from "../lib/client/format";
 import { buildDirection, offTrunkRuns, onLine, patternNote, placeVehicles, splitDirections } from "../lib/client/lineRoute";
 import type { LineVariant, Vehicle } from "../lib/client/types";
 
@@ -90,6 +92,9 @@ describe("line directions", () => {
     const md = buildDirection(mzk, [0]);
     const [b] = placeVehicles(mzk, md, [veh({ operator: "MZK", trip_id: "77", next_stop_name: "B", lat: 50.01 })]);
     assert.equal(b.at, 1);
+    const skibus = [{ ...vs[0], trips: ["ski:5_KB_WEEKDAY"] }];
+    const onSki = veh({ operator: "KB", agency: "SKIBUS", sched_trip_id: "ski:5", next_stop_name: "B", lat: 50.005, lon: 19 });
+    assert.equal(placeVehicles(skibus, buildDirection(skibus, [0]), [onSki]).length, 1);
     const kb = [{ ...vs[0], trips: ["5_KB_WEEKDAY"] }];
     const kd = buildDirection(kb, [0]);
     assert.equal(kd.rows[0].trips[0], "5");
@@ -141,5 +146,12 @@ describe("onLine", () => {
     assert.equal(onLine(veh("rybnik:3_12", "9"), line), true);
     assert.equal(onLine(veh("rybnik:3_X_12", "9", "X"), line), false);
     assert.equal(onLine(veh("warsaw:3_OTWOCK_1", "9", "OTWOCK"), line), false);
+  });
+  it("the Skibus, in KB's dialect with an agency, rides its line", () => {
+    const ski = { id: "ski:1:739978:9", line: "Skibus", operator: "KB", agency: "SKIBUS" } as Vehicle;
+    assert.equal(onLine(ski, { name: "Skibus", operator: "KB" }), true);
+    assert.equal(onLine(ski, { name: "120", operator: "KB" }), false);
+    assert.deepEqual([ski, { ...ski, agency: undefined }, { ...ski, operator: "MZK" as const }].map(bbOperator), ["ski", "kb", "mzk"]);
+    assert.notEqual(vehColor({ ...ski, at_stop: false, delay: null }), operatorColor("KB"));
   });
 });

@@ -1,4 +1,5 @@
 <script module lang="ts">
+  import { OP_DOT } from "@/components/topbar";
   import type { DayLoad, TtRow } from "@/lib/client/timetable";
   import type { DepartureRow } from "@/lib/client/types";
   import { boardExtension, warsawDayTs } from "@/lib/shared/departures";
@@ -9,8 +10,6 @@
     ["live", "Odjazdy"],
     ["tt", "Rozkład"],
   ] as const;
-
-  const OP_DOT = { kb: "bg-kb", mzk: "bg-mzk", gzm: "bg-gzm" } as const;
 
   /** A timetable departure on the absolute time line, shaped as a board row so it sorts with the live ones. */
   interface SchedItem {
@@ -1082,8 +1081,11 @@
               ag?.name ?? CITY[stopCity].name,
               ag?.color ?? (stop.rail ? (CITY[stopCity].color ?? undefined) : undefined),
             )}
-          {:else}
+          {:else if !stop.agency}
             {@render operatorTag("kb", "KB")}
+          {/if}
+          {#if stop.skibus}
+            {@render operatorTag("ski", "Skibus")}
           {/if}
         </div>
         <!-- copied to the clipboard (no share sheet): the row says so and the menu stays open -->

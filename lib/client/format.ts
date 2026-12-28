@@ -80,7 +80,8 @@ export function isMzk(operator?: string | null, line?: string | null): boolean {
 }
 
 /** Constant brand color: red for KB, characteristic blue for MZK, amber for GZM, the page's own for any other zbiorkom
- *  city; in a merged city (`agencies`) the colour of the operator `agency` names. */
+ *  city; in a merged city (`agencies`) and for a KB row of another operator (the Skibus) the colour of the operator
+ *  `agency` names. */
 export function operatorColor(
   operator?: string | null,
   line?: string | null,
@@ -91,6 +92,7 @@ export function operatorColor(
     const c = CITY[city];
     return (line && c.lineColors?.[line]) || agencyStyle(city, agency)?.color || c.color || BRAND_GZM;
   }
+  if (operator === "KB" && agency) return agencyStyle("bb", agency)?.color ?? BRAND_KB;
   return isMzk(operator, line) ? BRAND_MZK : BRAND_KB;
 }
 

@@ -23,6 +23,7 @@
     OPERATOR_OPTIONS,
     THEME_OPTIONS,
     type BaseLayerId,
+    type OperatorFilter,
   } from "@/components/topbar";
   import Segmented from "@/components/ui/Segmented.svelte";
   import NewsPushRow, { canNewsPush } from "@/components/ui/NewsPushRow.svelte";
@@ -47,8 +48,8 @@
     onToggleStops: () => void;
     baseLayer: BaseLayerId;
     onBaseLayer: (id: BaseLayerId) => void;
-    operatorFilter: "all" | "kb" | "mzk";
-    onOperatorFilter: (op: "all" | "kb" | "mzk") => void;
+    operatorFilter: OperatorFilter;
+    onOperatorFilter: (op: OperatorFilter) => void;
     onClose: () => void;
   } = $props();
 
@@ -84,15 +85,15 @@
   <Icon icon={id === "dark" ? MoonIcon : SunIcon} />
 {/snippet}
 
-{#snippet operatorLead(id: "all" | "kb" | "mzk")}
+{#snippet operatorLead(id: OperatorFilter)}
   {#if id !== "all"}<span class="h-2 w-2 shrink-0 rounded-full {OP_DOT[id]}" aria-hidden="true"></span>{/if}
 {/snippet}
 
-<!-- a setting's name, then its choice at a fixed width so the rows line up -->
-{#snippet setting(label: string, control: Snippet)}
-  <li class="flex items-center justify-between gap-3 px-[14px] py-2">
+<!-- a setting's name, then its choice at a fixed width so the rows line up; `wide` (four choices) puts it under the name -->
+{#snippet setting(label: string, control: Snippet, wide = false)}
+  <li class="px-[14px] py-2 {wide ? 'flex flex-col gap-2 pt-2.5' : 'flex items-center justify-between gap-3'}">
     <span class="shrink-0">{label}</span>
-    <div class="min-w-0 max-w-[13.5rem] flex-1">{@render control()}</div>
+    <div class="min-w-0 {wide ? '' : 'max-w-[13.5rem] flex-1'}">{@render control()}</div>
   </li>
 {/snippet}
 
@@ -154,7 +155,7 @@
           lead={operatorLead}
         />
       {/snippet}
-      {@render setting("Przewoźnik", operatorPick)}
+      {@render setting("Przewoźnik", operatorPick, true)}
     {/if}
     <li><SwitchRow checked={stopsVisible} onToggle={onToggleStops} label="Przystanki na mapie" shape={SWITCH} /></li>
     <li>

@@ -45,11 +45,12 @@
   --color-primary-dim: rgba(182, 166, 255, 0.14);
 
   /* ---- operators: data colour only (markers, line badges), never chrome.
-     Same hex as BRAND_KB / BRAND_MZK / BRAND_GZM in lib/client/format.ts; Tailwind's
-     red-600 / blue-600 / yellow-700 are different oklch values. ---- */
+     Same hex as BRAND_KB / BRAND_MZK / BRAND_GZM in lib/client/format.ts and the Skibus in
+     lib/shared/cities.ts; Tailwind's red-600 / blue-600 / yellow-700 are different oklch values. ---- */
   --color-kb: #dc2626;
   --color-mzk: #2563eb;
   --color-gzm: #a16207;
+  --color-skibus: #0e7490;
 
   /* ---- status ---- */
   --color-good: #7ee2a8;

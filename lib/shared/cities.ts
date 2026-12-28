@@ -67,6 +67,12 @@ export function zbCityOf(id: unknown): ZbSlug | null {
   return isZbSlug(p) ? p : null;
 }
 
+/** An operator beside KB and MZK on Bielsko-Biała's map, by the wire's `agency`: the Szczyrk Skibus rides in KB's
+ *  dialect (`operator: "KB"`, ids `ski:…`), as it runs on KB's platform and calls at KB's poles. */
+export const BB_AGENCIES: Readonly<Record<"SKIBUS", ZbAgency>> = {
+  SKIBUS: { name: "Skibus Szczyrk", color: "#0e7490", logo: "/skibus-logo.svg" },
+};
+
 const firstAgencyKey = new Map<string, string>();
 const firstAgencyStyle = new Map<string, ZbAgency>();
 for (const slug of ZB_SLUGS) {
@@ -80,8 +86,10 @@ for (const slug of ZB_SLUGS) {
 }
 
 /** The operator of a merged city's vehicle, stop, line, trip or leg by the wire's `agency` (absent = the city's own,
- *  the first key); null for a city without `agencies` or an agency it does not list. */
+ *  the first key); null for a city without `agencies` or an agency it does not list. "bb": `BB_AGENCIES`, absent =
+ *  null (KB or MZK, which `operator` names). */
 export function agencyStyle(city: string, agency?: string | null): ZbAgency | null {
+  if (city === "bb") return agency != null && Object.hasOwn(BB_AGENCIES, agency) ? BB_AGENCIES[agency as "SKIBUS"] : null;
   const all = isZbSlug(city) ? ZB_CITIES[city].agencies : undefined;
   if (!all) return null;
   if (agency == null) return firstAgencyStyle.get(city) ?? null;

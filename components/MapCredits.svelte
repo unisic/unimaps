@@ -27,6 +27,9 @@
       <span class="inline-flex items-center gap-1.5">
         {@render operatorDot("mzk")}MZK
       </span>
+      <span class="inline-flex items-center gap-1.5">
+        {@render operatorDot("ski")}Skibus Szczyrk
+      </span>
     {/if}
     <span class="inline-flex items-center gap-1.5">
       <Icon icon={NavigationArrowIcon} weight="fill" class="rotate-45 text-[11px]" />kierunek jazdy

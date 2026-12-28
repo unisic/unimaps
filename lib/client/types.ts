@@ -89,6 +89,8 @@ export interface Stop {
   /** a merged city's other operator: its zbiorkom agency id (cities.json `agencies`); absent = the city's own */
   agency?: string;
   operators?: ("KB" | "MZK" | "GZM")[];
+  /** the Szczyrk Skibus calls here (BB only); a pole that is its alone also carries its `agency` */
+  skibus?: boolean;
   symbol?: string;
   onRequest?: boolean;
   gettingOut?: boolean;

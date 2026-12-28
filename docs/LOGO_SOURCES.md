@@ -79,4 +79,5 @@ Marks in public/ that are on screen today but have no recorded source (the owner
 | ../mzk-logo.svg | the MZK Bielsko-Biała bus pill (lib/client/vehicleCanvas.ts) | not recorded | not recorded |
 | ../km-rybnik-logo.svg | the KM Rybnik pill (`agencies.default` in lib/shared/cities.json) | not recorded | not recorded |
 | ../mzk-jastrzebie-logo.svg | the MZK Jastrzębie-Zdrój pill (`agencies.JASTRZEBIE` in lib/shared/cities.json) | not recorded | not recorded |
+| ../skibus-logo.svg | the Skibus Szczyrk bus pill (`BB_AGENCIES` in lib/shared/cities.ts) | a generic skier, not the operator's mark: "person-simple-ski" bold from [Phosphor Icons](https://phosphoricons.com) | MIT |
 | ../brand.svg | the Bielsko-Biała city card (lib/client/city.ts), the Komunikacja Beskidzka bus pill (lib/client/vehicleCanvas.ts) | not recorded | not recorded |

@@ -54,7 +54,7 @@
   } from "@/lib/client/types";
   import { useGeolocation, useRailVehicles, useStops, useVehicles } from "@/components/hooks.svelte";
   import { SNAP_COVER, markBack, openSheetCover } from "@/components/sheet";
-  import { BASE_LAYERS, RASTER_FALLBACK, type BaseLayerId, type BasemapStatus, type TopBarSearchHandle } from "@/components/topbar";
+  import { BASE_LAYERS, RASTER_FALLBACK, type BaseLayerId, type BasemapStatus, type OperatorFilter, type TopBarSearchHandle } from "@/components/topbar";
   import AnnouncementsSheet from "@/components/AnnouncementsSheet.svelte";
   import ConnectionsModal from "@/components/ConnectionsModal.svelte";
   import type { ConnectionsModalProps } from "@/components/ConnectionsModal.svelte";
@@ -379,7 +379,7 @@
   let cardOpen: string | null = null;
   /* deep link parsed exactly once, before any state settles */
   const initialUrl: UrlState = parseUrlState(window.location.search);
-  let operatorFilter = $state<"all" | "kb" | "mzk">("all");
+  let operatorFilter = $state<OperatorFilter>("all");
   /* generation counter: every async trip step re-checks it, so a newer open (or a close) cancels an older one */
   let tripSeq = 0;
   let lastReq: LastRequest | null = null;
@@ -491,7 +491,8 @@
   });
 
   const filteredStops = $derived.by(() => {
-    if (operatorFilter === "kb") return stops.filter((s) => s.operator === "KB" || s.operator === "BOTH");
+    if (operatorFilter === "kb") return stops.filter((s) => (s.operator === "KB" && !s.agency) || s.operator === "BOTH");
+    if (operatorFilter === "ski") return stops.filter((s) => s.skibus);
     if (operatorFilter === "mzk") return stops.filter((s) => s.operator === "MZK" || s.operator === "BOTH");
     return stops;
   });
@@ -1214,7 +1215,7 @@
   function setLineVariant(v: LinePattern | null) {
     lineVariant = v;
   }
-  function setOperatorFilter(f: "all" | "kb" | "mzk") {
+  function setOperatorFilter(f: OperatorFilter) {
     operatorFilter = f;
   }
 

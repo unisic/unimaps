@@ -9,7 +9,7 @@ import type { LineInfo, LineVariant, Vehicle } from "./types";
 /** A live vehicle of `line` (BB: the operator decides, the same number may exist at KB and MZK; another
  *  operator's vehicle in a zbiorkom city carries `agency` and its own numbering). */
 export function onLine(v: Vehicle, line: Pick<LineInfo, "name" | "operator">): boolean {
-  return !isForeignAgency(zbCityOf(v.id) ?? "", v.agency) && v.line === line.name && (v.operator === "MZK") === (line.operator === "MZK");
+  return !isForeignAgency(zbCityOf(v.id) ?? "bb", v.agency) && v.line === line.name && (v.operator === "MZK") === (line.operator === "MZK");
 }
 
 export interface LineRow {
@@ -208,9 +208,9 @@ export function buildDirection(
 }
 
 /** A router trip id as `/api/trip/<id>` and a KB bus name it: a KB trip without the built feed's `_<service>` tail
- *  (`50763958_KB_WEEKDAY` -> `50763958`, as `legVehicle` reads a connection leg). */
+ *  (`50763958_KB_WEEKDAY` -> `50763958`, as `legVehicle` reads a connection leg); the Skibus's keeps its `ski:`. */
 export function tripOf(id: string): string {
-  return /^\d+_/.test(id) ? id.slice(0, id.indexOf("_")) : id;
+  return /^(ski:)?\d+_/.test(id) ? id.slice(0, id.indexOf("_")) : id;
 }
 
 /** A router trip id as a vehicle names it: a KB trip without its service tail, an MZK course without its `:<variant>` tail. */

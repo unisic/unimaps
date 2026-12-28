@@ -5,6 +5,7 @@ import { describe, it } from "node:test";
 import {
   agencyOfCompany,
   agencyStyle,
+  BB_AGENCIES,
   FLEET_SLUGS,
   isForeignAgency,
   isZbSlug,
@@ -46,7 +47,8 @@ describe("zbiorkom city registry", () => {
     const lin = (v: number) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
     for (const s of ZB_SLUGS) {
       const { color, lineColors, agencies }: ZbCity = ZB_CITIES[s];
-      for (const hex of [color, ...Object.values(lineColors ?? {}), ...Object.values(agencies ?? {}).map((a) => a.color)]) {
+      const agencyColors = [agencies ?? {}, BB_AGENCIES].flatMap((all) => Object.values(all).map((a) => a.color));
+      for (const hex of [color, ...Object.values(lineColors ?? {}), ...agencyColors]) {
         if (!hex) continue;
         assert.match(hex, /^#[0-9a-f]{6}$/, s);
         const [r, g, b] = [1, 3, 5].map((i) => lin(parseInt(hex.slice(i, i + 2), 16) / 255));
@@ -64,6 +66,9 @@ describe("zbiorkom city registry", () => {
     assert.equal(agencyStyle("gzm"), null);
     assert.equal(agencyStyle("warsaw", "OTWOCK"), null);
     assert.equal(agencyStyle("bb"), null);
+    assert.equal(agencyStyle("bb", "SKIBUS")?.name, "Skibus Szczyrk");
+    assert.equal(agencyStyle("bb", "constructor"), null);
+    for (const a of Object.values(BB_AGENCIES)) assert.ok(existsSync(new URL(`../public${a.logo}`, import.meta.url)), a.logo);
     // the city's own operator is the city's colour: an untagged rybnik thing looks as before
     assert.equal(agencyStyle("rybnik")?.color, ZB_CITIES.rybnik.color);
   });

@@ -141,7 +141,11 @@ function buildStopTooltip(s: Stop): HTMLElement {
         ? " · MZK"
         : s.operator === "GZM"
           ? ` · ${agencyStyle(cityOfId(s.id), s.agency)?.name ?? CITY[cityOfId(s.id)].name}`
-          : " · KB";
+          : s.agency
+            ? ` · ${agencyStyle("bb", s.agency)?.name ?? s.agency}`
+            : s.skibus
+              ? " · KB + Skibus"
+              : " · KB";
   const label = document.createElement("span");
   label.textContent = `${displayStopName(s.name)}${s.symbol ? ` (${s.symbol})` : ""}${opBadge}`;
   return label;

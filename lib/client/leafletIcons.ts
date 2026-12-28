@@ -106,7 +106,7 @@ export function makeVehicleIcon(
     operator === "MZK"
       ? "/mzk-logo.svg"
       : operator !== "GZM"
-        ? "/brand.svg"
+        ? (agencyStyle("bb", agency)?.logo ?? "/brand.svg")
         : page === "gzm"
           ? "/gzm-logo.svg"
           : (agencyStyle(page, lineAgency(page, agency, line))?.logo ?? null);
