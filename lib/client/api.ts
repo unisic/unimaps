@@ -1,6 +1,6 @@
 import type { City } from "./city";
 import { LIVE_FETCH_TIMEOUT_MS } from "./live-poll";
-import type { ConnectionItinerary, ConnectionsResponse, LatLng, Trip, VehiclesResponse } from "./types";
+import type { ConnectionsResponse, LatLng, SearchAnswer, Trip, VehiclesResponse } from "./types";
 
 export class HttpError extends Error {
   constructor(public status: number, url: string) {
@@ -465,8 +465,9 @@ export async function getConnections(
   to: string,
   optionsOrTime?: GetConnectionsOptions | string,
   maybeSignal?: AbortSignal,
-): Promise<ConnectionItinerary[]> {
-  const p = new URLSearchParams({ from, to });
+): Promise<SearchAnswer> {
+  // foot=1: this page shows the way on foot, so rides slower than walking stay out
+  const p = new URLSearchParams({ from, to, foot: "1" });
   let signal = maybeSignal;
 
   if (typeof optionsOrTime === "string") {
@@ -495,7 +496,7 @@ export async function getConnections(
         signal,
         cache: "no-store",
       });
-      return res?.connections ?? [];
+      return { connections: res?.connections ?? [], walk: res?.walk ?? null };
     } catch (err) {
       const wait = err instanceof HttpError ? SEARCH_RETRY_MS[err.status]?.[tries] : undefined;
       if (wait === undefined) throw err;

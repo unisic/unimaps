@@ -54,6 +54,7 @@
   type GeoOrigin = GeoPoint | "pending" | null;
   // RFC 5870 geo URI; 4 decimals (~11 m) keep the server's memo warm and the trace coarse
   const geoParam = (p: GeoPoint) => `geo:${p.lat.toFixed(4)},${p.lon.toFixed(4)}`;
+  const pointName = (p: GeoOrigin) => (p && p !== "pending" ? (p.label ?? "Twoja lokalizacja") : undefined);
   /* a GPS point moves with the rider: only a stop or a named point is worth saving */
   const asPlace = (stop: Stop | null, geo: GeoOrigin, foreignName?: string): Place | null =>
     geo
@@ -109,6 +110,8 @@
     avoidTypes: readonly string[];
     avoidLines: readonly string[];
     connections: ConnectionItinerary[] | null;
+    onFoot: ConnectionItinerary | null;
+    onFootFastest: boolean;
     answerLines: readonly string[];
   } | null = null;
 </script>
@@ -162,6 +165,7 @@
     todayISO,
   } from "@/lib/client/format";
   import { formatDistance, haversineMeters, nearestStops } from "@/lib/client/geo";
+  import { walkItinerary } from "@/lib/client/journey";
   import { hasRoute, placesOf, pushRecent, setPlace, toggleRoute, type SavedRoute } from "@/lib/client/places";
   import { loadRegionStops, regionStopsNow, stopEntries, stopLabelIn, suggestStops, type StopEntry, type StopSuggestion } from "@/lib/client/regionStops";
   import { indexVehicles, legVehicle, transferAtRisk } from "@/lib/client/vehicleIndex";
@@ -273,11 +277,16 @@
   }
 
   let connections = $state.raw<ConnectionItinerary[] | null>(null);
+  /* the same answer's way on foot, null when it is too far; read only beside `connections` */
+  let onFoot = $state.raw<ConnectionItinerary | null>(null);
+  let onFootFastest = $state(false);
+  /* the result cards: walking first when nothing gets there sooner, else after the rides */
+  const cards = $derived(
+    !connections ? [] : !onFoot ? connections : onFootFastest ? [onFoot, ...connections] : [...connections, onFoot],
+  );
   /* desktop: the hovered card's route (else the first one's) is drawn on the map beside the panel */
   let hovered = $state.raw<ConnectionItinerary | null>(null);
-  const previewConn = $derived(
-    desktop && connections?.length ? (hovered && connections.includes(hovered) ? hovered : connections[0]) : null,
-  );
+  const previewConn = $derived(desktop && cards.length ? (hovered && cards.includes(hovered) ? hovered : cards[0]) : null);
   $effect(() => onPreviewConnection?.(previewConn));
   $effect(() => onResults?.(connections ?? []));
   $effect(() => registerSheetCover(() => (desktop ? 1 : 0)));
@@ -303,7 +312,9 @@
     ({ maxTransfers, minTransfer5, sortBy, avoidTypes, avoidLines } = last);
     // a GPS origin follows the rider
     fromGeo = last.fromGeo && !last.fromGeo.label && geoPos ? { lat: geoPos.lat, lon: geoPos.lon } : last.fromGeo;
-    if (last.connections?.length && performance.now() - last.at < RESULTS_MS) ({ connections, answerLines } = last);
+    if ((last.connections?.length || last.onFoot) && performance.now() - last.at < RESULTS_MS) {
+      ({ connections, onFoot, onFootFastest, answerLines } = last);
+    }
     activeInput = !last.fromStop && !last.fromGeo ? "from" : !last.toStop && !last.toGeo ? "to" : null;
   }
   // a point picked on the map fills one end; the other keeps the reopened search, so "stąd" then "dotąd" plans
@@ -419,6 +430,8 @@
         avoidTypes,
         avoidLines,
         connections,
+        onFoot,
+        onFootFastest,
         answerLines,
       };
     };
@@ -479,11 +492,20 @@
     const ac = new AbortController();
     let cancelled = false;
 
+    // a searched point has no name on the wire: the walks start or end at the rider's own words for it
+    const names = untrack(() => ({ from: pointName(fromGeo), to: pointName(toGeo) }));
+
     const run = async () => {
       try {
-        const list = await getConnections(from, to, { ...opts, signal: ac.signal });
+        const { connections: list, walk } = await getConnections(from, to, { ...opts, signal: ac.signal });
         if (!cancelled) {
           answeredAt = Date.now();
+          onFoot = walk ? walkItinerary(walk) : null;
+          onFootFastest = walk?.fastest ?? false;
+          for (const c of onFoot ? [onFoot, ...list] : list) {
+            if (c.accessFrom) c.accessFrom.name ??= names.from;
+            if (c.egressTo) c.egressTo.name ??= names.to;
+          }
           connections = list;
           answerLines = [...new Set(list.flatMap((c) => c.legs.map((l) => l.line)))].sort((a, b) =>
             a.localeCompare(b, "pl", { numeric: true }),
@@ -846,6 +868,14 @@
     connections = null;
   }
 
+  /* what walking beats: the timetable, or only what the rider's own filters left of it */
+  const walkNote = $derived(
+    directOnly || maxTransfers != null || avoidTypes.length || avoidLines.length
+      ? "Przy wybranych opcjach nic nie dowiezie Cię szybciej"
+      : arriveBy
+        ? "Szybciej się nie da"
+        : "Szybciej się nie da, żaden kurs nie dowiezie Cię wcześniej",
+  );
   const loading = $derived(connections === null && !connErr && !!fromParam && !!toParam);
   const geoFailed = $derived(geoStatus === "denied" || geoStatus === "error");
 
@@ -1534,7 +1564,7 @@
           message={connErr === "warming" ? GZM_LOADING : connErr === "busy" ? "Wyszukiwarka jest teraz zajęta, spróbuj za kilka sekund." : undefined}
         />
       {:else if connections}
-        {#if connections.length === 0}
+        {#if cards.length === 0}
           <div class="px-4 py-10 text-center animate-fade">
             <span class="mx-auto grid h-12 w-12 place-items-center rounded-full bg-tint/5 text-[22px] text-text-faint">
               <Icon icon={BusIcon} />
@@ -1586,7 +1616,9 @@
         {:else}
           <div class="space-y-2.5">
             <div class="flex items-center justify-between px-1">
-              <p class="text-[12px] font-medium text-text-faint">Znalezione połączenia ({connections.length})</p>
+              <p class="text-[12px] font-medium text-text-faint">
+                {connections.length ? `Znalezione połączenia (${connections.length})` : "Najszybciej pieszo"}
+              </p>
               <div class="flex items-center gap-2">
                 {#if curRoute}
                   {@const saved = hasRoute(places, curRoute)}
@@ -1615,21 +1647,25 @@
               </div>
             </div>
 
-            <!-- Earlier connections button -->
-            <div class="flex justify-center">
-              <button type="button" onclick={handleEarlierConnections} class="{CHIP} {CHIP_OFF} px-4">
-                <Icon icon={CaretUpIcon} class="text-[13px]" />
-                <span>Wcześniejsze połączenia</span>
-              </button>
-            </div>
+            <!-- Earlier connections button; a walk alone has no earlier or later -->
+            {#if connections.length}
+              <div class="flex justify-center">
+                <button type="button" onclick={handleEarlierConnections} class="{CHIP} {CHIP_OFF} px-4">
+                  <Icon icon={CaretUpIcon} class="text-[13px]" />
+                  <span>Wcześniejsze połączenia</span>
+                </button>
+              </div>
+            {/if}
 
             <!-- one entrance per result list: every search, refresh and earlier / later page mounts a new list -->
             <div class="stagger space-y-2">
-              {#each connections as conn, idx (`${conn.departureTime}-${conn.arrivalTime}-${idx}`)}
+              {#each cards as conn, idx (`${conn.departureTime}-${conn.arrivalTime}-${idx}`)}
                 {@const startPole = conn.legs[0]?.fromStopName ?? ""}
+                <!-- the last ride ends short of the searched stop: where to get off -->
+                {@const endPole = conn.egressTo?.stopId ? (conn.legs.at(-1)?.toStopName ?? "") : ""}
                 <!-- the exact pole when the search named a whole stop (GZM) or a location -->
                 {@const showPole =
-                  !!fromGeo || (!!fromStop && normalizeText(startPole) !== normalizeText(stopLabel(fromStop)))}
+                  !!startPole && (!!fromGeo || (!!fromStop && normalizeText(startPole) !== normalizeText(stopLabel(fromStop))))}
                 <!-- the bus on the map, else the delay the search boarded it with -->
                 {@const delays = conn.legs.map((l) => legVehicle(l, conn.date, vix)?.delay ?? l.delaySec ?? null)}
                 <!-- the whole card opens the journey: its map, timeline and leg tabs are the details -->
@@ -1657,6 +1693,14 @@
                       Odjazd z: <span class="font-medium text-text-mute">{displayStopName(startPole)}</span>
                     </span>
                   {/if}
+                  {#if endPole}
+                    <span class="{showPole ? 'mt-0.5' : 'mt-2'} block truncate text-[12px] text-text-faint">
+                      Wysiadasz: <span class="font-medium text-text-mute">{displayStopName(endPole)}</span>
+                    </span>
+                  {/if}
+                  {#if conn === onFoot && onFootFastest}
+                    <span class="mt-2 block text-[12px] font-medium text-good">{walkNote}</span>
+                  {/if}
                   {#if transferAtRisk(conn.legs, delays)}
                     <span class="mt-1 block text-[12px] font-medium text-late">Opóźnienie: możesz nie zdążyć na przesiadkę</span>
                   {/if}
@@ -1665,12 +1709,14 @@
             </div>
 
             <!-- Later connections button -->
-            <div class="flex justify-center py-1">
-              <button type="button" onclick={handleLaterConnections} class="{CHIP} {CHIP_OFF} px-4">
-                <Icon icon={CaretDownIcon} class="text-[13px]" />
-                <span>Późniejsze połączenia</span>
-              </button>
-            </div>
+            {#if connections.length}
+              <div class="flex justify-center py-1">
+                <button type="button" onclick={handleLaterConnections} class="{CHIP} {CHIP_OFF} px-4">
+                  <Icon icon={CaretDownIcon} class="text-[13px]" />
+                  <span>Późniejsze połączenia</span>
+                </button>
+              </div>
+            {/if}
           </div>
         {/if}
       {:else}

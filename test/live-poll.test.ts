@@ -279,7 +279,7 @@ describe("getConnections: a refusal that passes by itself is asked again", () =>
 
   it("a 429 (search budget spent) and a 503 (a network still loading) end in the answer", async (t) => {
     const s = server(t, 429, 503, 503, 200);
-    assert.equal((await getConnections("21071", "ks:katowice")).length, 1);
+    assert.equal((await getConnections("21071", "ks:katowice")).connections.length, 1);
     assert.equal(s.calls(), 4);
   });
 

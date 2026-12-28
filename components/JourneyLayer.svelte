@@ -7,7 +7,7 @@
   import { walkRoute, walkRouteNow } from "@/lib/client/api";
   import { CITY } from "@/lib/client/city";
   import { displayStopName } from "@/lib/client/format";
-  import { legCity, legPoints } from "@/lib/client/journey";
+  import { journeyWalks, legCity, legPoints } from "@/lib/client/journey";
   import { makeJourneyLineIcon, makeJourneyPinIcon } from "@/lib/client/leafletIcons";
   import { prefersReducedMotion } from "@/lib/client/motion";
   import { pointAt, preparePolyline } from "@/lib/shared/polyline";
@@ -33,10 +33,11 @@
   /* bumped when a footpath lands, so the walk redraws along it */
   let walksLanded = $state(0);
 
-  // Determine points for bounds fitting
+  // Determine points for bounds fitting: the whole journey with its walks, or the selected leg
   const allPoints = $derived.by(() => {
     if (!journey) return [];
-    return journey.legs.flatMap((l, lIdx) => (selectedIdx === null || selectedIdx === lIdx ? legPoints(l) : []));
+    if (selectedIdx !== null) return journey.legs[selectedIdx] ? legPoints(journey.legs[selectedIdx]) : [];
+    return [...journey.legs.flatMap(legPoints), ...journeyWalks(journey.itinerary).flatMap((w) => [w.a, w.b])];
   });
 
   // Fit bounds once per journey and selected leg: the routed legs replace the journey object
@@ -148,6 +149,10 @@
     const startStop = startLeg?.stops?.[0];
     const lastLeg = journey.legs[journey.legs.length - 1]?.leg;
     const endStop = lastLeg?.stops?.[lastLeg.stops.length - 1];
+    // with a walk at that end the journey starts (ends) where the walk does
+    const { accessFrom, egressTo } = journey.itinerary;
+    const startAt = accessFrom ?? startStop;
+    const endAt = egressTo ?? endStop;
 
     // Route polylines per leg
     const lineStack: L.Polyline[] = [];
@@ -183,15 +188,10 @@
       if (enter) pinIn(label, slot.at + slot.ms * reach(0.5));
     });
 
-    // Walks between the alighting pole and the next boarding pole: along the footpaths once they arrive, a straight
+    // Walks to the first pole, between poles and from the last one: along the footpaths once they arrive, a straight
     // dotted line until then (or when the foot router fails)
-    journey.legs.slice(1).forEach(({ leg }, i) => {
-      const from = journey.legs[i].leg.stops?.at(-1);
-      const to = leg.stops?.[0];
-      if (!leg.walkMins || from?.lat == null || from.lon == null || to?.lat == null || to.lon == null) return;
-      const on = selectedIdx === null || selectedIdx === i || selectedIdx === i + 1;
-      const a: LatLng = [from.lat, from.lon];
-      const b: LatLng = [to.lat, to.lon];
+    for (const { key, a, b, legs } of journeyWalks(journey.itinerary)) {
+      const on = selectedIdx === null || legs.includes(selectedIdx);
       let pts = walkRouteNow(a, b);
       if (!pts) {
         pts = [a, b];
@@ -200,14 +200,16 @@
         });
       }
       // same dash period as the dots, so each dot gets a rim in the map's contrast colour
-      const rim = line(`journey-walk-${i}-casing`, pts, { color: "#0d1013", className: "route-casing", weight: 8, opacity: on ? 0.85 : 0.35, dashArray: "1 10", lineCap: "round" });
-      const dots = line(`journey-walk-${i}`, pts, { color: "#e8eaed", className: "route-walk", weight: 5, opacity: on ? 0.95 : 0.4, dashArray: "1 10", lineCap: "round" });
+      const rim = line(`journey-walk-${key}-casing`, pts, { color: "#0d1013", className: "route-casing", weight: 8, opacity: on ? 0.85 : 0.35, dashArray: "1 10", lineCap: "round" });
+      const dots = line(`journey-walk-${key}`, pts, { color: "#e8eaed", className: "route-walk", weight: 5, opacity: on ? 0.95 : 0.4, dashArray: "1 10", lineCap: "round" });
       lineStack.push(dots, rim);
       if (enter) {
-        arrive(rim.getElement(), slots[i + 1].at, false);
-        arrive(dots.getElement(), slots[i + 1].at, false);
+        // as the ride after it starts, the last one as the line ends
+        const at = key === "egress" ? end : (slots[legs.at(-1) ?? 0]?.at ?? 0);
+        arrive(rim.getElement(), at, false);
+        arrive(dots.getElement(), at, false);
       }
-    });
+    }
 
     // Keep route/walk polylines beneath intermediate stop circles even when newly routed legs replace older ones
     for (const p of lineStack) p.bringToBack();
@@ -218,8 +220,12 @@
       const color = legItem.lineColor;
       const stops = legItem.leg.stops ?? [];
       const slot = slots[lIdx];
-      stops.slice(1, -1).forEach((st, sIdx) => {
+      stops.forEach((st, sIdx) => {
         if (st.lat == null || st.lon == null) return;
+        // the ends carry pins, except the pole a walk leads to or from
+        const walkedTo = lIdx === 0 && sIdx === 0 && accessFrom;
+        const walkedFrom = lIdx === journey.legs.length - 1 && sIdx === stops.length - 1 && egressTo;
+        if ((sIdx === 0 || sIdx === stops.length - 1) && !walkedTo && !walkedFrom) return;
         const stop = dot(
           `journey-stop-${lIdx}-${sIdx}-${st.stopId}`,
           [st.lat, st.lon],
@@ -242,7 +248,7 @@
               el("div", "text-[11px] text-text-faint", `Linia ${legItem.leg.line}`),
             ),
         );
-        if (enter) arrive(stop.getElement(), slot.at + slot.ms * reach((sIdx + 1) / (stops.length - 1)), false);
+        if (enter) arrive(stop.getElement(), slot.at + slot.ms * reach(sIdx / (stops.length - 1)), false);
         setRouteColor(stop, color);
       });
     });
@@ -291,19 +297,20 @@
     });
 
     // Origin start marker
-    if (startStop && startStop.lat != null && startStop.lon != null) {
-      const start = pin("journey-start", [startStop.lat, startStop.lon], makeJourneyPinIcon("start", undefined, journey.legs[0]?.lineColor), 300, () =>
+    if (startAt?.lat != null && startAt.lon != null) {
+      const name = accessFrom ? accessFrom.name : startStop?.stopName;
+      const start = pin("journey-start", [startAt.lat, startAt.lon], makeJourneyPinIcon("start", undefined, journey.legs[0]?.lineColor), 300, () =>
         el(
           "div",
           "",
           el("div", "text-[11px] text-text-faint", "Początek trasy"),
-          el("div", "font-medium", displayStopName(startStop.stopName)),
+          ...(name ? [el("div", "font-medium", displayStopName(name))] : []),
           el(
             "div",
             "text-[11px] text-text-mute",
-            "Odjazd ",
-            el("span", "font-medium tabular-nums text-text", startStop.departureTime),
-            ` (Linia ${startLeg?.line ?? ""})`,
+            accessFrom ? "Wyjście " : "Odjazd ",
+            el("span", "font-medium tabular-nums text-text", accessFrom ? journey.itinerary.departureTime : (startStop?.departureTime ?? "")),
+            startLeg ? ` (Linia ${startLeg.line})` : "",
           ),
         ),
       );
@@ -311,19 +318,20 @@
     }
 
     // Destination end marker
-    if (endStop && endStop.lat != null && endStop.lon != null) {
-      const finish = pin("journey-end", [endStop.lat, endStop.lon], makeJourneyPinIcon("end", undefined, journey.legs.at(-1)?.lineColor), 300, () =>
+    if (endAt?.lat != null && endAt.lon != null) {
+      const name = egressTo ? egressTo.name : endStop?.stopName;
+      const finish = pin("journey-end", [endAt.lat, endAt.lon], makeJourneyPinIcon("end", undefined, journey.legs.at(-1)?.lineColor), 300, () =>
         el(
           "div",
           "",
           el("div", "text-[11px] text-text-faint", "Cel podróży"),
-          el("div", "font-medium", displayStopName(endStop.stopName)),
+          ...(name ? [el("div", "font-medium", displayStopName(name))] : []),
           el(
             "div",
             "text-[11px] text-text-mute",
-            "Przyjazd ",
-            el("span", "font-medium tabular-nums text-text", endStop.arrivalTime || endStop.departureTime),
-            ` (Linia ${lastLeg?.line ?? ""})`,
+            egressTo ? "Na miejscu " : "Przyjazd ",
+            el("span", "font-medium tabular-nums text-text", egressTo ? journey.itinerary.arrivalTime : endStop?.arrivalTime || endStop?.departureTime || ""),
+            lastLeg ? ` (Linia ${lastLeg.line})` : "",
           ),
         ),
       );

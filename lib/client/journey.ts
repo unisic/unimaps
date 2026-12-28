@@ -1,7 +1,7 @@
 import { pointAt, preparePolyline, projectOnPolyline, segMeters } from "../shared/polyline";
 import { CITY, cityOfId, getPageCity, inRegion, type City } from "./city";
 import { transitMode, type TransitMode } from "./format";
-import type { ConnectionItinerary, ConnectionLeg, JourneyLegResolved, LatLng } from "./types";
+import type { ConnectionItinerary, ConnectionLeg, JourneyLegResolved, LatLng, WalkAnswer, WalkSpot } from "./types";
 
 /** The network a leg rides: on a region page a journey crosses networks and the leg's trip id names its own;
  *  everywhere else it is the page's. */
@@ -17,6 +17,58 @@ export const legPoints = (l: JourneyLegResolved): LatLng[] =>
   l.routed && l.routed.length >= 2
     ? l.routed
     : (l.leg.stops?.flatMap((s): LatLng[] => (s.lat != null && s.lon != null ? [[s.lat, s.lon]] : [])) ?? []);
+
+/** The way on foot as a journey without rides, so the result list, the map and the journey sheet take it like any other. */
+export const walkItinerary = (w: WalkAnswer): ConnectionItinerary => ({
+  type: "walk",
+  departureTime: w.departureTime,
+  arrivalTime: w.arrivalTime,
+  departureSecs: w.departureSecs,
+  arrivalSecs: w.arrivalSecs,
+  totalDurationMins: w.mins,
+  transfersCount: 0,
+  walkMinutes: w.mins,
+  walkMetres: w.metres,
+  accessWalkMins: w.mins,
+  accessFrom: w.from,
+  egressTo: w.to,
+  date: w.date,
+  legs: [],
+});
+
+/** One walk of a journey on the map. */
+export interface JourneyWalk {
+  key: string;
+  a: LatLng;
+  b: LatLng;
+  /** the legs it joins: before the first ride `[0]`, after the last one its index, between two both, none without rides */
+  legs: number[];
+}
+
+const spotAt = (s?: WalkSpot): LatLng | null => (s ? [s.lat, s.lon] : null);
+const stopAt = (leg: ConnectionLeg | undefined, end: 0 | -1): LatLng | null => {
+  const s = leg?.stops?.at(end);
+  return s?.lat != null && s.lon != null ? [s.lat, s.lon] : null;
+};
+
+/** Every walk with both ends known: to the first stop, between rides, from the last stop, or the whole way. */
+export function journeyWalks(it: ConnectionItinerary): JourneyWalk[] {
+  const { legs } = it;
+  const last = legs.length - 1;
+  const out: JourneyWalk[] = [];
+  const add = (key: string, a: LatLng | null, b: LatLng | null, on: number[]) => {
+    if (a && b) out.push({ key, a, b, legs: on });
+  };
+  if (last < 0) add("whole", spotAt(it.accessFrom), spotAt(it.egressTo), []);
+  else {
+    if (it.accessWalkMins) add("access", spotAt(it.accessFrom), stopAt(legs[0], 0), [0]);
+    legs.forEach((leg, i) => {
+      if (i > 0 && leg.walkMins) add(String(i - 1), stopAt(legs[i - 1], -1), stopAt(leg, 0), [i - 1, i]);
+    });
+    if (it.egressWalkMins) add("egress", stopAt(legs[last], -1), spotAt(it.egressTo), [last]);
+  }
+  return out;
+}
 
 /** One piece of a journey's strip: a ride on a leg, a walk, or a wait at a transfer stop. */
 export type JourneySegment =

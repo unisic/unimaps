@@ -386,8 +386,32 @@ export interface ConnectionLeg {
   vehicleId?: string;
 }
 
+/** A place a walk starts or ends at: a pole, or the searched point (no id, no name on the wire). */
+export interface WalkSpot {
+  stopId?: string;
+  name?: string;
+  lat: number;
+  lon: number;
+}
+
+/** The whole way on foot, beside the journeys of an answer. */
+export interface WalkAnswer {
+  mins: number;
+  metres: number;
+  departureTime: string;
+  arrivalTime: string;
+  departureSecs: number;
+  arrivalSecs: number;
+  date: string;
+  /** no journey of the answer arrives earlier (arrive-by: leaves later) */
+  fastest: boolean;
+  from: WalkSpot;
+  to: WalkSpot;
+}
+
 export interface ConnectionItinerary {
-  type: "direct" | "transfer";
+  /** "walk": no legs, the whole way on foot (`walkItinerary`, never on the wire) */
+  type: "direct" | "transfer" | "walk";
   departureTime: string;
   arrivalTime: string;
   departureSecs: number;
@@ -396,12 +420,17 @@ export interface ConnectionItinerary {
   transfersCount: number;
   transferWaitMins?: number;
   transferStopName?: string;
-  /** every minute on foot: the walks to the first stop and from the last one (points) plus the transfers */
+  /** every minute on foot: the walks to the first stop and from the last one plus the transfers */
   walkMinutes?: number;
-  /** walk from the searched location to the first leg's pole, minutes (searches from a location only) */
+  /** walk from the searched stop or location to the first leg's pole, minutes; absent when it leaves from there */
   accessWalkMins?: number;
-  /** walk from the last leg's pole to the searched destination point, minutes (searches to a point only) */
+  /** walk from the last leg's pole to the searched stop or point, minutes */
   egressWalkMins?: number;
+  /** where those two walks start and end */
+  accessFrom?: WalkSpot;
+  egressTo?: WalkSpot;
+  /** "walk" only: its length */
+  walkMetres?: number;
   date?: string;
   dayLabel?: string;
   arrivesNextDay?: boolean;
@@ -411,6 +440,13 @@ export interface ConnectionItinerary {
 export interface ConnectionsResponse {
   count: number;
   connections: ConnectionItinerary[];
+  walk?: WalkAnswer;
+}
+
+/** What a search found: the rides, and the way on foot when it is one. */
+export interface SearchAnswer {
+  connections: ConnectionItinerary[];
+  walk: WalkAnswer | null;
 }
 
 export interface JourneyLegResolved {

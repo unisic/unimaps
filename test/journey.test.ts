@@ -3,7 +3,7 @@ import { describe, it } from "node:test";
 
 import { CITY, inRegion, REGION } from "../lib/client/city";
 import { operatorColor } from "../lib/client/format";
-import { distinctRoutes, journeySegments, legCity, legMode, routeKey } from "../lib/client/journey";
+import { distinctRoutes, journeySegments, journeyWalks, legCity, legMode, routeKey, walkItinerary } from "../lib/client/journey";
 import type { ConnectionItinerary, ConnectionLeg } from "../lib/client/types";
 
 const leg = (o: Partial<ConnectionLeg>): ConnectionLeg => ({
@@ -37,6 +37,33 @@ describe("journeySegments", () => {
       leg({ departureSecs: H + 5 * 60, arrivalSecs: H + 9 * 60 }),
     ]);
     assert.deepEqual(journeySegments(it2).map((s) => [s.kind, s.mins]), [["ride", 1], ["wait", 5], ["ride", 4]]);
+  });
+});
+
+describe("journeyWalks", () => {
+  const at = (lat: number) => ({ stopId: String(lat), stopName: "", arrivalTime: "", departureTime: "", lat, lon: 19 });
+  const ride = (a: number, b: number, o: Partial<ConnectionLeg> = {}) => leg({ stops: [at(a), at(b)], ...o });
+
+  it("joins the ends of the journey and the rides, each to the legs beside it", () => {
+    const it2 = trip([ride(1, 2), ride(3, 4, { walkMins: 5 }), ride(4, 6, { walkMins: 0 })], {
+      accessWalkMins: 2, accessFrom: { lat: 0, lon: 19 }, egressWalkMins: 3, egressTo: { name: "Główna", lat: 7, lon: 19 },
+    });
+    assert.deepEqual(journeyWalks(it2).map((w) => [w.key, w.a[0], w.b[0], w.legs]), [
+      ["access", 0, 1, [0]], ["0", 2, 3, [0, 1]], ["egress", 6, 7, [2]],
+    ]);
+  });
+
+  it("leaves out a walk with an end nobody knows (an answer from before the server named them)", () => {
+    assert.deepEqual(journeyWalks(trip([ride(1, 2)], { accessWalkMins: 2, egressWalkMins: 3 })), []);
+  });
+
+  it("the way on foot is one walk and one piece of the strip", () => {
+    const whole = walkItinerary({
+      mins: 4, metres: 281, departureTime: "14:00", arrivalTime: "14:04", departureSecs: 50400, arrivalSecs: 50640,
+      date: "2026-12-29", fastest: true, from: { stopId: "10000", name: "D.A.", lat: 1, lon: 19 }, to: { lat: 2, lon: 19 },
+    });
+    assert.deepEqual(journeyWalks(whole), [{ key: "whole", a: [1, 19], b: [2, 19], legs: [] }]);
+    assert.deepEqual(journeySegments(whole), [{ kind: "walk", mins: 4 }]);
   });
 });
 

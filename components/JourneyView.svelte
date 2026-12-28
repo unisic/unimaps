@@ -1,6 +1,6 @@
 <script module lang="ts">
   import { CHIP_OFF, CHIP_ON } from "@/components/ui";
-  import type { ConnectionLeg } from "@/lib/client/types";
+  import type { ConnectionItinerary, ConnectionLeg, ConnectionLegStop, WalkSpot } from "@/lib/client/types";
 
   const TAB = "tap inline-flex h-10 shrink-0 items-center gap-2 text-[13px] font-medium";
   /* at 40 px the chip's 16 px corners leave flat sides: the tab's off state is a full pill */
@@ -21,9 +21,22 @@
   const WALK_DOTS =
     "background-image: radial-gradient(circle, var(--color-text-mute) 1.5px, transparent 2px); background-size: 6px 7px; background-repeat: repeat-y; background-position: center top";
 
-  /** what joins leg `i` to the one before it */
-  const joinOf = (legs: ConnectionLeg[], i: number): Seg =>
-    i <= 0 || i >= legs.length ? null : (legs[i].walkMins ?? 0) > 0 ? "walk" : "wait";
+  /** what joins leg `i` to the one before it, or to the walk at that end of the journey */
+  const joinOf = ({ legs, accessWalkMins, egressWalkMins }: ConnectionItinerary, i: number): Seg => {
+    if (i <= 0) return accessWalkMins ? "walk" : null;
+    if (i >= legs.length) return egressWalkMins ? "walk" : null;
+    return (legs[i].walkMins ?? 0) > 0 ? "walk" : "wait";
+  };
+
+  /** a walk's end as a stop of the timeline; without one (an older answer) the row just cannot be tapped */
+  const spotStop = (s: WalkSpot | undefined, name: string): ConnectionLegStop => ({
+    stopId: s?.stopId ?? "",
+    stopName: name,
+    arrivalTime: "",
+    departureTime: "",
+    lat: s?.lat,
+    lon: s?.lon,
+  });
 </script>
 
 <script lang="ts">
@@ -55,7 +68,8 @@
   import { addMinutesToHHMM, delayClass, displayStopName, MODE_LABEL, przystanekPlural, todayISO } from "@/lib/client/format";
   import { agencyStyle } from "@/lib/shared/cities";
   import { delayMinutes } from "@/lib/shared/departures";
-  import type { ConnectionLegStop, JourneyView as JourneyViewState, Vehicle, VehicleFeatures } from "@/lib/client/types";
+  import type { JourneyView as JourneyViewState, Vehicle, VehicleFeatures } from "@/lib/client/types";
+  import { formatDistance } from "@/lib/client/geo";
   import { indexVehicles, legBus, legVehicle } from "@/lib/client/vehicleIndex";
 
   let {
@@ -95,8 +109,8 @@
   const legs = $derived(itinerary.legs);
   const city = getPageCity();
   const region = inRegion(city);
-  const fromTitle = $derived(legs[0]?.fromStopName || "Początek");
-  const toTitle = $derived(legs[legs.length - 1]?.toStopName || "Koniec");
+  const fromTitle = $derived((itinerary.accessWalkMins ? itinerary.accessFrom?.name : legs[0]?.fromStopName) || "Początek");
+  const toTitle = $derived((itinerary.egressTo ? itinerary.egressTo.name : legs[legs.length - 1]?.toStopName) || "Cel");
   const selectedLegIdx = $derived(journey.selectedLegIdx);
   /* each leg's bus delay now, else the one the search boarded it with (s, null = no live data) */
   /* legs seen on their own trip: the bus has started (or done) them, so the brigade's previous-trip fallback is over */
@@ -195,6 +209,30 @@
   </button>
 {/snippet}
 
+<!-- a walk on dots; `title` over what it is for -->
+{#snippet walkRow(title: string, note: string, icon: IconDef, tone: string, seg: Seg, fade: string)}
+  {#snippet bubble()}
+    <span class="absolute left-1/2 top-1/2 grid h-6 w-6 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-surface-2 text-[13px] {tone}">
+      <Icon {icon} />
+    </span>
+  {/snippet}
+  <li class={fade}>
+    <div class="flex items-stretch gap-3">
+      <span class="w-12 shrink-0"></span>
+      {@render rail(seg, seg, undefined, bubble)}
+      <span class="min-w-0 flex-1 self-center py-3.5 text-[12px] text-text-mute">
+        <span class="block text-[13px] font-medium text-text">{title}</span>
+        <span class="block tabular-nums">{note}</span>
+      </span>
+    </div>
+  </li>
+{/snippet}
+
+<!-- where the journey starts or ends on foot -->
+{#snippet endRow(name: string, spot: WalkSpot | undefined, time: string, r: RailArgs, delay: number | null, fade: string)}
+  <li class={fade}>{@render stopRow(spotStop(spot, name), name, time, r, true, delay)}</li>
+{/snippet}
+
 <svelte:window onkeydown={onKey} />
 
 <BottomSheet {desktop} {onClose} ariaLabel={`Trasa połączenia ${fromTitle} do ${toTitle}`} initialSnap="half">
@@ -257,10 +295,20 @@
 
   <div class="kb-scroll h-full overflow-y-auto">
     <ol class="grouped px-4 pt-1" style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)">
+      {#if itinerary.accessWalkMins}
+        {@const node = { color: legs.length ? journey.legs[0].lineColor : "var(--color-primary)", big: true }}
+        {@const fade = legs.length ? dimmed(0) : ""}
+        {@const mins = `${itinerary.accessWalkMins} min pieszo`}
+        {@render endRow(fromTitle, itinerary.accessFrom, itinerary.departureTime, { top: null, bottom: "walk", node }, delays[0] ?? null, fade)}
+        {@render walkRow(mins, legs.length ? "Dojście na przystanek" : formatDistance(itinerary.walkMetres ?? 0), PersonSimpleWalkIcon, "text-text", "walk", fade)}
+        {#if !legs.length}
+          {@render endRow(toTitle, itinerary.egressTo, itinerary.arrivalTime, { top: "walk", bottom: null, node }, null, "")}
+        {/if}
+      {/if}
       {#each legs as leg, lIdx (lIdx)}
         {@const ride = { color: journey.legs[lIdx].lineColor }}
         {@const node = { color: ride.color, big: true }}
-        {@const join = joinOf(legs, lIdx)}
+        {@const join = joinOf(itinerary, lIdx)}
         {@const stops = leg.stops ?? []}
         {@const mids = stops.slice(1, -1)}
         {@const open = !!expandedLegs[lIdx]}
@@ -271,27 +319,14 @@
 
         <!-- transfer: the walk on dots, a wait at one stop on a thin line -->
         {#if prev}
-          {#snippet bubble()}
-            <span
-              class="absolute left-1/2 top-1/2 grid h-6 w-6 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full bg-surface-2 text-[13px] {walk
-                ? 'text-text'
-                : 'text-late'}"
-            >
-              <Icon icon={walk ? PersonSimpleWalkIcon : ArrowsLeftRightIcon} />
-            </span>
-          {/snippet}
-          <li class={dimmed(lIdx - 1, lIdx)}>
-            <div class="flex items-stretch gap-3">
-              <span class="w-12 shrink-0"></span>
-              {@render rail(join, join, undefined, bubble)}
-              <span class="min-w-0 flex-1 self-center py-3.5 text-[12px] text-text-mute">
-                <span class="block text-[13px] font-medium text-text">
-                  {walk ? `${walk} min pieszo` : `Przesiadka ${gap} min`}
-                </span>
-                <span class="block tabular-nums">{walk ? `Przesiadka ${gap} min` : "Ten sam przystanek"}</span>
-              </span>
-            </div>
-          </li>
+          {@render walkRow(
+            walk ? `${walk} min pieszo` : `Przesiadka ${gap} min`,
+            walk ? `Przesiadka ${gap} min` : "Ten sam przystanek",
+            walk ? PersonSimpleWalkIcon : ArrowsLeftRightIcon,
+            walk ? "text-text" : "text-late",
+            join,
+            dimmed(lIdx - 1, lIdx),
+          )}
         {/if}
 
         <li class={fade}>
@@ -392,12 +427,18 @@
             stops[stops.length - 1],
             leg.toStopName,
             leg.arrivalTime,
-            { top: ride, bottom: joinOf(legs, lIdx + 1), node },
+            { top: ride, bottom: joinOf(itinerary, lIdx + 1), node },
             true,
             delays[lIdx],
           )}
         </li>
       {/each}
+      {#if legs.length && itinerary.egressWalkMins}
+        {@const last = legs.length - 1}
+        {@const node = { color: journey.legs[last].lineColor, big: true }}
+        {@render walkRow(`${itinerary.egressWalkMins} min pieszo`, "Dojście do celu", PersonSimpleWalkIcon, "text-text", "walk", dimmed(last))}
+        {@render endRow(toTitle, itinerary.egressTo, itinerary.arrivalTime, { top: "walk", bottom: null, node }, delays[last] ?? null, dimmed(last))}
+      {/if}
     </ol>
   </div>
 </BottomSheet>

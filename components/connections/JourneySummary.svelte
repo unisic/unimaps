@@ -6,6 +6,7 @@
   import { ClockIcon, PersonSimpleWalkIcon } from "@/components/icon-paths";
   import ModeIcon from "@/components/ui/ModeIcon.svelte";
   import { addMinutesToHHMM, delayClass, delayTxt, minsToLeave, operatorColor } from "@/lib/client/format";
+  import { formatDistance } from "@/lib/client/geo";
   import { journeySegments, legCity, legMode } from "@/lib/client/journey";
   import { prefersReducedMotion } from "@/lib/client/motion";
   import type { ConnectionItinerary } from "@/lib/client/types";
@@ -33,10 +34,12 @@
     strip?: boolean;
   } = $props();
 
+  /* the whole way on foot: nothing to catch, so no countdown and no transfers */
+  const onFoot = $derived(it.type === "walk");
   const lead = $derived(delays[0] ?? null);
   /* the first ride off its plan by more than a minute, as JourneyView's boarding row: the plan struck, the live time */
   const liveDep = $derived(lead != null && Math.abs(lead) > 60 ? addMinutesToHHMM(it.departureTime, delayMinutes(lead)) : null);
-  const mins = $derived(live ? minsToLeave(it.departureSecs + (delays[0] ?? 0), now) : null);
+  const mins = $derived(live && !onFoot ? minsToLeave(it.departureSecs + (delays[0] ?? 0), now) : null);
   const segments = $derived(journeySegments(it));
   const walk = $derived(it.walkMinutes ?? segments.reduce((a, s) => a + (s.kind === "walk" ? s.mins : 0), 0));
   // past three rides the mode glyphs would push the last line numbers out of a phone-wide strip
@@ -110,8 +113,8 @@
 
   <span class="{strip ? '' : 'mt-2'} flex items-center gap-3 text-[12.5px] tabular-nums text-text-mute">
     <span class="flex items-center gap-1"><Icon icon={ClockIcon} class="text-[14px]" />{it.totalDurationMins} min</span>
-    <span>{it.transfersCount ? xfers : "bez przesiadek"}</span>
-    {#if walk > 0}
+    <span>{onFoot ? `pieszo ${formatDistance(it.walkMetres ?? 0)}` : it.transfersCount ? xfers : "bez przesiadek"}</span>
+    {#if walk > 0 && !onFoot}
       <span class="flex items-center gap-1"
         ><Icon icon={PersonSimpleWalkIcon} class="text-[14px]" />{walk} min<span class="sr-only"> pieszo</span></span
       >
