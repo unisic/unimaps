@@ -452,10 +452,10 @@
       {
         id: "donate",
         label: "Wesprzyj nas",
-        keywords: "wesprzyj wsparcie wspomoz dotacja darowizna donate kawa ko-fi kofi",
+        keywords: "wesprzyj wsparcie wspomoz dotacja darowizna donate kawa stripe blik",
         icon: HeartIcon,
         run: () => {
-          window.open("https://ko-fi.com/unisic", "_blank", "noopener,noreferrer");
+          window.open("https://buy.stripe.com/5kQbJ12MxaCXgYX4J53cc02", "_blank", "noopener,noreferrer");
         },
       },
     ];

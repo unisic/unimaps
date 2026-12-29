@@ -199,7 +199,7 @@
         Na żywo
       </a>
       <a
-        href="https://ko-fi.com/unisic"
+        href="https://buy.stripe.com/5kQbJ12MxaCXgYX4J53cc02"
         target="_blank"
         rel="noopener noreferrer"
         aria-label="Wesprzyj nas"

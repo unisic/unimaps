@@ -466,7 +466,7 @@
           </div>
         {/if}
         <a
-          href="https://ko-fi.com/unisic"
+          href="https://buy.stripe.com/5kQbJ12MxaCXgYX4J53cc02"
           target="_blank"
           rel="noopener noreferrer"
           class="tap-row group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-text hover:bg-tint/5 active:bg-tint/8"
