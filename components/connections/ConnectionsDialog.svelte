@@ -367,7 +367,7 @@
   const allStops = $derived(foreign.length ? stopIndex.map((e) => e.s) : stops);
   const byDesig = $derived.by(() => {
     const m = new Map<string, Stop>();
-    for (const { s } of stopIndex) m.set(s.designator, s);
+    for (const { s } of stopIndex) for (const id of [s.designator, ...(s.aliases ?? [])]) m.set(id, s);
     return m;
   });
 

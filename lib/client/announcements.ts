@@ -8,9 +8,11 @@
  * network (lib/client/railOverlay.ts `railNewsOn`) lists that network's alerts after its own.
  */
 import { external } from "@/lib/client/external";
+import { agencyStyle } from "@/lib/shared/cities";
 
 import { fetchJSON } from "./api";
 import { CITY, cityUrl, type City } from "./city";
+import { noticeLines } from "./noticeLines";
 import { RAIL_NET } from "./railOverlay";
 import type { Announcement, AnnouncementsResponse } from "./types";
 
@@ -82,7 +84,9 @@ export async function refreshAnnouncements(): Promise<void> {
       .filter((a): a is Announcement => !!a && typeof a.content_markdown === "string")
       .map(({ url, ...a }) => {
         const link = webUrl(url);
-        return { ...a, source, content_markdown: a.content_markdown.replace(/\uFEFF/g, "").trim(), ...(link ? { url: link } : {}) };
+        const content_markdown = a.content_markdown.replace(/\uFEFF/g, "").trim();
+        const lines = a.lines?.length ? a.lines : noticeLines(content_markdown);
+        return { ...a, source, content_markdown, lines, ...(link ? { url: link } : {}) };
       })
       .filter((a) => a.content_markdown.length > 0);
     lastGood.set(source, { items, hash: typeof r.hash === "string" ? r.hash : null });
@@ -123,22 +127,46 @@ export function webUrl(raw: unknown): string | undefined {
 /** The server serves announcements for BB and the cities with `news` (cities.json); the rest have none of their own. */
 export const hasOwnNews = (c: City): boolean => c === "bb" || !!CITY[c].news;
 
-/** "Utrudnienia" opened from a trip: the trip's own alerts, its network and its line. */
+/** The operator whose notices concern a trip, as the feed names it (`Announcement.operator`): on a page that lists
+ *  several operators' (BB: KB and MZK, rybnik: KM Rybnik and MZK Jastrzębie-Zdrój) the trip's own, elsewhere null = no
+ *  telling apart. `agency` = the trip's organiser (`agencyStyle`): the Skibus, BKM Żory or a gmina, which publish none. */
+export function noticeOperator(network: City, isMzk: boolean, agency?: { name: string } | null): string | null {
+  if (network === "bb") return agency?.name ?? (isMzk ? "MZK" : "KB");
+  // only a merged city has an operator for an absent agency
+  return agencyStyle(network) ? (agency?.name ?? null) : null;
+}
+
+/** Some feed of `network` carries this operator's notices (the `news` string of cities.json names them). */
+export const hasOperatorNews = (network: City, operator: string | null): boolean =>
+  operator === null || (network === "bb" ? operator === "KB" || operator === "MZK" : !!CITY[network].news?.includes(operator));
+
+/** "Utrudnienia" opened from a trip: the trip's own alerts, its network, its operator (`noticeOperator`) and its line. */
 export interface TripAlerts {
   alerts: string[];
   network: City;
+  operator?: string | null;
   line: string;
   rail: boolean;
 }
 
-/** The trip's network's announcements that concern it: a notice naming its lines (rail) shows only on those. */
+const ofOperator = (a: SourcedAnnouncement, t: TripAlerts): boolean =>
+  a.source === t.network && (t.operator == null || a.operator === t.operator);
+/** a replacement bus ("ZKA S72") runs for its line */
+const namesLine = (a: SourcedAnnouncement, line: string): boolean =>
+  !!a.lines && (a.lines.includes(line) || a.lines.includes(line.replace(/^ZKA\s+/i, "")));
+
+/** The trip's operator's announcements that concern it: a notice about named lines shows only on those. */
 export const tripAnnouncements = (items: readonly SourcedAnnouncement[], t: TripAlerts): SourcedAnnouncement[] =>
-  items.filter((a) => a.source === t.network && (!a.lines?.length || a.lines.includes(t.line)));
+  items.filter((a) => ofOperator(a, t) && (!a.lines?.length || namesLine(a, t.line)));
+
+/** The same operator's notices about other lines only: one tap away in the sheet, as the lines are read from text. */
+export const otherLineAnnouncements = (items: readonly SourcedAnnouncement[], t: TripAlerts): SourcedAnnouncement[] =>
+  items.filter((a) => ofOperator(a, t) && !!a.lines?.length && !namesLine(a, t.line));
 
 /** The trip menu's count: its own alerts and the notices naming its line. A notice for the whole network shows in
- *  the sheet but adds nothing (GZM's dozens of them would put a number on every course). */
+ *  the sheet but adds nothing (it would put a number on every course). */
 export const tripAlertCount = (items: readonly SourcedAnnouncement[], t: TripAlerts): number =>
-  t.alerts.length + items.filter((a) => a.source === t.network && !!a.lines?.includes(t.line)).length;
+  t.alerts.length + items.filter((a) => ofOperator(a, t) && namesLine(a, t.line)).length;
 
 /** Let the rail overlay's alerts join (or leave) the list. The first call releases the held first refresh; a later
  *  change refetches at once while the store runs. */

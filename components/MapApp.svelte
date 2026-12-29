@@ -11,6 +11,7 @@
   import { peekVehicleAnimator } from "@/lib/client/vehicleAnimator";
   import { holdWakeLock } from "@/lib/client/wakeLock";
   import { adjustStopRoutePoint, injectDetourPoints } from "@/lib/client/detours";
+  import { adoptStopIds } from "@/lib/client/favorites";
   import { arrivedSecs, displayStopName, operatorColor, tripTimeMatchesStop } from "@/lib/client/format";
   import { makeJourneyPinIcon, makeUserLocationIcon } from "@/lib/client/leafletIcons";
   import { hasCanvasHitAt, setCanvasPickHandler, type MapPick } from "@/lib/client/canvasHit";
@@ -443,6 +444,10 @@
     for (const s of [...stops, ...railStops]) {
       byId.set(String(s.id), s);
       byDesig.set(String(s.designator), s);
+      for (const old of s.aliases ?? []) {
+        byId.set(old, s);
+        byDesig.set(old, s);
+      }
       if (s.kbId) byId.set(String(s.kbId), s);
       if (s.mzkId) byId.set(String(s.mzkId), s);
       if (s.kbDesignator) byDesig.set(String(s.kbDesignator), s);
@@ -459,6 +464,9 @@
     }
     return { byId, byDesig };
   });
+
+  /* a favourite saved under an id its pole no longer goes by moves to the pole's own */
+  $effect(() => adoptStopIds([...stops, ...railStops]));
 
   /* /api/stops is revalidated while the app stays open (an MZK list that arrived late, a better merge): the
      open stop follows its fresh record (by id, the designator changes when a stop becomes BOTH), so its

@@ -805,12 +805,6 @@
         <Icon icon={XIcon} />
       </span>
     </button>
-  {:else if !isFocused}
-    <kbd
-      aria-hidden="true"
-      class="hidden shrink-0 rounded-md border border-hairline bg-tint/4 px-1.5 py-0.5 font-sans text-[11px] font-medium text-text-faint md:inline-block"
-      >/</kbd
-    >
   {/if}
 </div>
 

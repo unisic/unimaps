@@ -60,7 +60,7 @@
   } from "@/lib/client/format";
   import { serverNowSec } from "@/lib/client/api";
   import { announceStop, announcer, endAnnouncement } from "@/lib/client/announcer";
-  import { announcementsOf, hasOwnNews, tripAlertCount, type TripAlerts } from "@/lib/client/announcements";
+  import { announcementsOf, hasOperatorNews, hasOwnNews, noticeOperator, tripAlertCount, type TripAlerts } from "@/lib/client/announcements";
   import { CITY, cityOfId, getPageCity } from "@/lib/client/city";
   import { RAIL_NET } from "@/lib/client/railOverlay";
   import { isFleetCity } from "@/lib/client/fleet";
@@ -215,10 +215,11 @@
   /* reading the store keeps its poll running while a trip is open (lib/client/announcements.ts) */
   const ann = announcementsOf(getPageCity());
   const ownAlerts = $derived(trip.alerts ?? []);
-  const alertsCtx = $derived<TripAlerts>({ alerts: ownAlerts, network: zbCity, line: trip.line, rail });
+  const newsOperator = $derived(noticeOperator(zbCity, isMzkTrip, agency));
+  const alertsCtx = $derived<TripAlerts>({ alerts: ownAlerts, network: zbCity, operator: newsOperator, line: trip.line, rail });
   const alertCount = $derived(tripAlertCount(ann.items, alertsCtx));
   const hasFeed = $derived(
-    (zbCity === getPageCity() && hasOwnNews(zbCity)) || (zbCity === RAIL_NET && ann.rail),
+    (zbCity === getPageCity() && hasOwnNews(zbCity) && hasOperatorNews(zbCity, newsOperator)) || (zbCity === RAIL_NET && ann.rail),
   );
   const opName = $derived(
     agency?.name ?? (isGzmTrip ? CITY[zbCity].name : isMzkTrip ? "MZK Bielsko-Biała" : "Komunikacja Beskidzka"),

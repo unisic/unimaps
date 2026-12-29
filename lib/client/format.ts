@@ -726,3 +726,11 @@ export function formatDayFull(dateISO: string): string {
     return dateISO;
   }
 }
+
+const COMPASS = ["płn.", "płn.-wsch.", "wsch.", "płd.-wsch.", "płd.", "płd.-zach.", "zach.", "płn.-zach."] as const;
+
+/** The compass way buses leave a stop, as the server names a BB pole (`COMPASS`, stop_board.rs); null without exactly
+ *  one bearing. */
+export function compassPl(dirs: readonly number[] | undefined): string | null {
+  return dirs?.length === 1 ? COMPASS[Math.round((((dirs[0] % 360) + 360) % 360) / 45) % 8] : null;
+}

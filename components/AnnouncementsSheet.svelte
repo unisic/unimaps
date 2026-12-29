@@ -3,7 +3,7 @@
 
   import BottomSheet from "@/components/BottomSheet.svelte";
   import Icon from "@/components/Icon.svelte";
-  import { ArrowLeftIcon, WarningCircleIcon } from "@/components/icon-paths";
+  import { ArrowLeftIcon, CaretDownIcon, CaretUpIcon, WarningCircleIcon } from "@/components/icon-paths";
   import EmptyState from "@/components/ui/EmptyState.svelte";
   import ErrorState from "@/components/ui/ErrorState.svelte";
   import SkeletonRows from "@/components/ui/SkeletonRows.svelte";
@@ -12,6 +12,7 @@
   import {
     announcementsOf,
     hasOwnNews,
+    otherLineAnnouncements,
     refreshAnnouncementsIfStale,
     tripAnnouncements,
     type SourcedAnnouncement,
@@ -20,20 +21,30 @@
   import { CITY, getPageCity } from "@/lib/client/city";
   import { NATIVE } from "@/lib/client/native";
 
-  /** A trip's disruptions: its own alerts, then its network's carrier announcements that concern its line (delays,
-   *  detours). Opened from the trip's ⋮ menu and mounted only while open, like StopView/TripView. */
+  /** A trip's disruptions: its own alerts, then its operator's announcements that concern its line (delays,
+   *  detours), those about other lines one tap away. Opened from the trip's ⋮ menu and mounted only while open, like StopView/TripView. */
   let { desktop, onClose, trip }: { desktop: boolean; onClose: () => void; trip: TripAlerts } = $props();
 
   const city = getPageCity();
   const ann = announcementsOf(city);
-  const { alerts, network, line, rail } = $derived(trip);
+  const { alerts, network, line, rail, operator } = $derived(trip);
+  /* whose notices these are, by the name riders know */
+  const source = $derived(
+    operator === "KB"
+      ? "Komunikacja Beskidzka"
+      : operator === "MZK"
+        ? "MZK Bielsko-Biała"
+        : (operator ?? CITY[network].news ?? CITY[network].name),
+  );
   /* the server pushes news for bb and the cities with `news` only (/api/push/news), never the rail overlay's; the
      native app has no web push */
   const showPush = $derived(!NATIVE && network === city && hasOwnNews(network));
   const items = $derived(tripAnnouncements(ann.items, trip));
-  /* the notices naming the line come first and are the ones the trip menu counts; the network's follow */
+  /* the notices naming the line come first and are the ones the trip menu counts; the operator's general ones follow */
   const lineItems = $derived(items.filter((a) => a.lines?.length));
   const netItems = $derived(items.filter((a) => !a.lines?.length));
+  const otherItems = $derived(otherLineAnnouncements(ann.items, trip));
+  let othersOpen = $state(false);
   /* the trip's feed failed with nothing loaded before: retry, never "no disruptions" */
   const status = $derived(ann.status === "ready" && ann.failed.includes(network) ? "error" : ann.status);
   let push = $state(newsPushOn(city));
@@ -98,7 +109,7 @@
         <div class="min-w-0 flex-1">
           <h2 class="truncate text-[22px] font-semibold leading-tight tracking-tight text-text">Utrudnienia</h2>
           <p class="mt-0.5 text-[12px] text-text-faint">
-            {CITY[network].news ?? CITY[network].name}
+            {source}
           </p>
         </div>
       </div>
@@ -133,7 +144,7 @@
     {#if status === "error"}
       <ErrorState message="Nie udało się pobrać komunikatów przewoźnika." onRetry={ann.refresh} />
     {:else if status === "ready" && items.length === 0}
-      {#if !alerts.length}<EmptyState text="Brak komunikatów o utrudnieniach." />{/if}
+      {#if !alerts.length}<EmptyState text={`Brak komunikatów dla linii ${line}.`} />{/if}
     {:else if status === "ready"}
       {#if lineItems.length}
         <h3 class="mb-2 px-4 text-[12px] font-medium text-text-faint">Linia {line}</h3>
@@ -147,6 +158,20 @@
       {/if}
     {:else}
       <SkeletonRows />
+    {/if}
+    {#if status === "ready" && otherItems.length}
+      <div class="mb-2 flex justify-center px-4">
+        <button
+          type="button"
+          aria-expanded={othersOpen}
+          onclick={() => (othersOpen = !othersOpen)}
+          class="tap inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-[12.5px] font-medium text-text-mute hover:bg-tint/5 hover:text-text"
+        >
+          <Icon icon={othersOpen ? CaretUpIcon : CaretDownIcon} class="text-[12px]" />
+          {othersOpen ? "Ukryj inne linie" : `Pokaż inne linie (${otherItems.length})`}
+        </button>
+      </div>
+      {#if othersOpen}{@render notices(otherItems)}{/if}
     {/if}
   </div>
 </BottomSheet>

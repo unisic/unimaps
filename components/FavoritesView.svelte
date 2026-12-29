@@ -68,7 +68,8 @@
   });
   const byDesig = $derived.by(() => {
     const m = new Map<string, Stop>();
-    for (const s of stops) if (wanted.has(s.designator) && !m.has(s.designator)) m.set(s.designator, s);
+    for (const s of stops)
+      for (const id of [s.designator, ...(s.aliases ?? [])]) if (wanted.has(id) && !m.has(id)) m.set(id, s);
     return m;
   });
   const favStops = $derived(

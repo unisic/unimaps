@@ -74,6 +74,8 @@ export interface VehiclesResponse {
 export interface Stop {
   id: string;
   designator: string;
+  /** a zbiorkom pole the feed listed under several ids: the ones besides `id`, which old links and favourites may hold */
+  aliases?: string[];
   name: string;
   lat: number;
   lon: number;
@@ -187,8 +189,11 @@ export interface DepartureRow {
   pole?: string | null;
   /** GTFS trip_short_name of a train: its number and name ("40126 Kłodnica") */
   trip_name?: string;
-  /** a train: at most 3 station names between this station and the terminus, in trip order, the busiest ones */
+  /** a train: at most 3 station names between this station and the terminus, in trip order, the busiest ones; of an
+   *  arrival, between `origin` and this station */
   via?: string[];
+  /** a rail station's arrivals (/api/stop/<id>/arrivals) only: the train's first station; the times are the arrival's */
+  origin?: string;
   /** GZM: the bus is still on its brigade's previous trip; its details and delay are carried from that trip */
   from_prev?: boolean;
 }
@@ -282,7 +287,8 @@ export interface Announcement {
   operator?: string;
   /** the full article (GZM news) */
   url?: string;
-  /** the lines a rail notice names (its GTFS-RT routes by short name); absent = the whole network */
+  /** the lines the notice is about: a rail notice's GTFS-RT routes by short name, else read from its text
+   *  (`noticeLines`); absent = the whole network */
   lines?: string[];
 }
 

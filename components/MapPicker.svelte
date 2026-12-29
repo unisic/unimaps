@@ -6,7 +6,7 @@
   import StopGlyph from "@/components/ui/StopGlyph.svelte";
   import type { MapPick } from "@/lib/client/canvasHit";
   import { CITY, cityOfId } from "@/lib/client/city";
-  import { delayClass, delayTxt, displayStopName, vehColor } from "@/lib/client/format";
+  import { compassPl, delayClass, delayTxt, displayStopName, vehColor } from "@/lib/client/format";
 
   /** The markers under one tap on the map (`setCanvasPickHandler`): vehicles first, top-most first, then the stops
    *  and stations, nearest first. Close markers overlap, so the rider names the one meant instead of aiming between
@@ -42,6 +42,18 @@
         "i",
       )} w tym miejscu`,
     };
+  });
+
+  /* the poles of one name on both sides of a road: the way their buses leave tells them apart */
+  const repeated = $derived.by(() => {
+    const seen = new Set<string>();
+    const twice = new Set<string>();
+    for (const p of picks) {
+      if (p.kind !== "stop") continue;
+      if (seen.has(p.s.name)) twice.add(p.s.name);
+      seen.add(p.s.name);
+    }
+    return twice;
   });
 
   const uid = $props.id();
@@ -99,6 +111,7 @@
     {#each picks as p (p.kind === "vehicle" ? `v:${p.v.id}` : `s:${p.s.id}`)}
       {#if p.kind === "stop"}
         {@const s = p.s}
+        {@const way = repeated.has(s.name) ? compassPl(s.dirs) : null}
         <li>
           <button
             type="button"
@@ -112,7 +125,7 @@
                 {#if s.symbol}<span class="shrink-0 text-[12.5px] tabular-nums text-text-faint">{s.symbol}</span>{/if}
               </span>
               <span class="mt-0.5 flex min-w-0 items-center gap-1.5 text-[12.5px] text-text-mute">
-                <span class="truncate">{s.rail ? "Stacja kolejowa" : s.isStation ? "Dworzec" : "Przystanek"}</span>
+                <span class="truncate">{s.rail ? "Stacja kolejowa" : s.isStation ? "Dworzec" : "Przystanek"}{way ? ` · kier. ${way}` : ""}</span>
                 {#if s.onRequest}<span aria-hidden="true">·</span><RequestStopTag label />{/if}
               </span>
             </span>

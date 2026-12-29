@@ -4,12 +4,14 @@
   import type { DepartureRow } from "@/lib/client/types";
   import { boardExtension, warsawDayTs } from "@/lib/shared/departures";
 
-  type Tab = "live" | "tt";
+  /** "arr": a rail station's arrivals, a live board like "live" */
+  type Tab = "live" | "arr" | "tt";
 
-  const TABS = [
+  const TABS: readonly (readonly [Tab, string])[] = [
     ["live", "Odjazdy"],
+    ["arr", "Przyjazdy"],
     ["tt", "Rozkład"],
-  ] as const;
+  ];
 
   /** A timetable departure on the absolute time line, shaped as a board row so it sorts with the live ones. */
   interface SchedItem {
@@ -34,7 +36,7 @@
 
   /* per rows array (one array = one stop-day), so the Intl work runs once per loaded day */
   const schedCache = new WeakMap<readonly TtRow[], SchedItem[]>();
-  /** the whole-stop board has no timetable around it: the timetable is this pole's */
+  /** the whole-stop board has no timetable around it: the timetable is this pole's, and of departures only */
   const NO_SCHED: readonly SchedItem[] = [];
 
   function schedOfDay(date: string, rows: readonly TtRow[]): SchedItem[] {
@@ -153,6 +155,7 @@
   import EmptyState from "@/components/ui/EmptyState.svelte";
   import ErrorState from "@/components/ui/ErrorState.svelte";
   import IconButton from "@/components/ui/IconButton.svelte";
+  import ChipStrip from "@/components/ui/ChipStrip.svelte";
   import LineBadge from "@/components/ui/LineBadge.svelte";
   import LiveMark from "@/components/ui/LiveMark.svelte";
   import RequestStopTag from "@/components/ui/RequestStopTag.svelte";
@@ -228,6 +231,12 @@
   } = $props();
 
   let tab = $state<Tab>("live");
+  const tabs = $derived(TABS.filter(([key]) => key !== "arr" || stop.rail));
+  const arrivals = $derived(tab === "arr");
+  /** a live board is shown: departures or arrivals */
+  const onBoard = $derived(tab !== "tt");
+  /** "odjazdów" / "przyjazdów" of the notes */
+  const calls = $derived(arrivals ? "przyjazdów" : "odjazdów");
 
   const vix = $derived(indexVehicles(vehicles));
 
@@ -344,9 +353,9 @@
      refresh never wipes a list we show. The component is keyed by stop.designator in MapApp. */
   let poll: LivePoll | null = null;
   $effect(() => {
-    if (tab !== "live") return;
-    const url = `/api/stop/${encodeURIComponent(designator)}/departures${wholeStop ? "?all=1" : ""}`;
-    /* restarts on the stop, the tab and the whole-stop switch only: nothing below may subscribe */
+    if (!onBoard) return;
+    const url = `/api/stop/${encodeURIComponent(designator)}/${arrivals ? "arrivals" : "departures"}${wholeStop ? "?all=1" : ""}`;
+    /* restarts on the stop, the board and the whole-stop switch only: nothing below may subscribe */
     return untrack(() => {
       const p = createLivePoll<DeparturesResponse>({
         load: (signal) => fetchJSON<DeparturesResponse>(url, { cache: "no-store", signal }),
@@ -393,10 +402,26 @@
   });
 
   /* the other board is not this one: show the skeleton until it loads */
-  function toggleWhole() {
+  function clearBoard() {
     liveRows = null;
     liveErr = false;
+    liveWarn = NO_WARNINGS;
+  }
+  function toggleWhole() {
+    clearBoard();
     wholeStop = !wholeStop;
+  }
+  /** `liveRows` holds arrivals; "Rozkład" keeps the board it was opened from */
+  let rowsArrive = false;
+  function selectTab(next: Tab) {
+    if (next === tab) return;
+    if (next !== "tt" && rowsArrive !== (next === "arr")) {
+      rowsArrive = next === "arr";
+      clearBoard();
+    }
+    // the lines of the arrivals are not those of the departures
+    if (next === "arr" || tab === "arr") selectLine(null);
+    tab = next;
   }
 
   function retryLive() {
@@ -414,7 +439,7 @@
 
   /* the timetable tab has no 5 s tick: keep "now" (and so today's date) moving past midnight there too */
   $effect(() => {
-    if (tab === "live") return;
+    if (onBoard) return;
     const id = setInterval(() => (nowTs = Date.now() / 1000 + skew), 60_000);
     return () => clearInterval(id);
   });
@@ -516,15 +541,18 @@
       const k = lineKey(row);
       if (line && line !== "?" && !m.has(k)) m.set(k, { line, operator: row.operator, agency: row.agency });
     };
-    for (const r of liveRows ?? []) add(r);
-    for (const date of new Set([day0, ttDay])) {
-      const d = days.get(date);
-      if (d?.status === "ok") for (const s of schedOfDay(date, d.rows)) add(s.row);
-    }
+    if (arrivals || !rowsArrive) for (const r of liveRows ?? []) add(r);
+    if (!arrivals)
+      for (const date of new Set([day0, ttDay])) {
+        const d = days.get(date);
+        if (d?.status === "ok") for (const s of schedOfDay(date, d.rows)) add(s.row);
+      }
     return [...m].sort(([ka, a], [kb, b]) => compareLines(a.line, b.line) || (ka < kb ? -1 : ka > kb ? 1 : 0));
   });
 
-  const sched = $derived(wholeStop ? NO_SCHED : schedOf(days, [day0, day1]));
+  /** the board goes on into the timetable: this pole's departures */
+  const extended = $derived(!wholeStop && !arrivals);
+  const sched = $derived(!extended ? NO_SCHED : schedOf(days, [day0, day1]));
   const ext = $derived(filterExt(boardExtension(sched, liveRows ?? [], nowTs), lineSel));
   let earlier = $state.raw<Reveal>(REVEAL_IDLE);
   let later = $state.raw<Reveal>(REVEAL_IDLE);
@@ -622,7 +650,7 @@
     days.get(day1)?.status === "ok" && (latestTs == null || (laterUntil != null && latestTs <= laterUntil)),
   );
   /* an empty live board is not "no departures" until today's timetable has had its say */
-  const ttPending = $derived(days.get(day0) === undefined || days.get(day0)?.status === "trips");
+  const ttPending = $derived(!arrivals && (days.get(day0) === undefined || days.get(day0)?.status === "trips"));
 
   const liveLoading = $derived(liveRows === null && !liveErr);
 
@@ -758,7 +786,8 @@
   $effect(() => {
     const box = scrollEl;
     if (!box) return;
-    if (tab === "live") {
+    void tab;
+    if (onBoard) {
       box.scrollTop = 0;
       return;
     }
@@ -776,19 +805,16 @@
     });
   });
 
-  const chipsShown = $derived(tab !== "live" || lines.length > 1 || poles > 1);
-  let chipsEl: HTMLDivElement | undefined = $state();
-  /* the day chip takes the whole-stop chip's place on a tab switch: the chips row starts at its first chip again */
-  $effect(() => {
-    void tab;
-    if (chipsEl) chipsEl.scrollLeft = 0;
-  });
+  const chipsShown = $derived(!onBoard || lines.length > 1 || poles > 1);
 
   function onTabKeyDown(e: KeyboardEvent) {
     if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
       e.preventDefault();
-      const next: Tab = e.key === "Home" ? "live" : e.key === "End" ? "tt" : tab === "live" ? "tt" : "live";
-      tab = next;
+      const at = tabs.findIndex(([key]) => key === tab);
+      const step = e.key === "ArrowRight" ? 1 : -1;
+      const to = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (at + step + tabs.length) % tabs.length;
+      const next = tabs[to][0];
+      selectTab(next);
       const root = (e.currentTarget as HTMLElement).parentElement;
       root?.querySelector<HTMLButtonElement>(`[data-tab="${next}"]`)?.focus();
     }
@@ -872,7 +898,7 @@
 {/snippet}
 
 <!--
-  A rail station's row, departure-board style: the planned time (struck when the train runs late, the live one beside
+  A rail station's row (of an arrival: the station the train comes from and the ones on its way here), board style: the planned time (struck when the train runs late, the live one beside
   it), the line, destination, train, platform and the stations it runs through; the delay or "odwołany" under the time.
 -->
 {#snippet railRow(row: DepartureRow, timing: Timing, past: boolean, day: string | null, onOpen: () => void)}
@@ -889,7 +915,7 @@
     .filter(Boolean)
     .join(" · ")}
   {@const via = viaText(row.via)}
-  {@const dest = row.direction}
+  {@const dest = row.origin ?? row.direction}
   <button type="button" onclick={onOpen} class={ROW}>
     <!-- rail-board style: the status under the time, so the text column keeps the row's width -->
     <span class="flex w-[5.75rem] shrink-0 flex-col self-start tabular-nums">
@@ -916,7 +942,8 @@
           ? 'text-text-faint line-through decoration-[1.5px]'
           : past
             ? 'text-text-mute'
-            : 'text-text'}">{dest ? displayStopName(dest) : `Linia ${line}`}</span
+            : 'text-text'}"
+        >{#if row.origin}<span class="font-normal text-text-mute">z:{" "}</span>{/if}{dest ? displayStopName(dest) : `Linia ${line}`}</span
       >
       {#if sub}<span class="mt-0.5 block truncate text-[12.5px] tabular-nums text-text-mute">{sub}</span>{/if}
       {#if via}<span class="mt-0.5 line-clamp-2 text-[12.5px] text-text-mute">{via}</span>{/if}
@@ -1141,7 +1168,7 @@
         role="tablist"
         aria-label="Widok przystanku"
       >
-        {#each TABS as [key, label] (key)}
+        {#each tabs as [key, label] (key)}
           {@const on = tab === key}
           <!-- ::after fills the track's padding: a 40 px hit area -->
           <button
@@ -1150,7 +1177,7 @@
             data-tab={key}
             tabindex={on ? 0 : -1}
             aria-selected={on}
-            onclick={() => (tab = key)}
+            onclick={() => selectTab(key)}
             onkeydown={onTabKeyDown}
             class="relative flex flex-1 items-center justify-center gap-1.5 rounded-[17px] text-[14px] font-semibold transition-[background-color,color,box-shadow] duration-200 after:absolute after:inset-x-0 after:-inset-y-[3px] {on
               ? collapsed
@@ -1165,10 +1192,10 @@
       </div>
     </div>
 
-    <!-- py-1 keeps the chips' 40 px hit areas and focus rings inside the scroller, which clips; -my-1 takes it back -->
     {#if chipsShown}
-      <div bind:this={chipsEl} class="-my-1 flex gap-1.5 overflow-x-auto px-4 py-1 [scrollbar-width:none]" style:touch-action="pan-x">
-        {#if tab !== "live"}
+      <!-- the day chip takes the whole-stop chip's place on a tab switch: the row starts at its first chip again -->
+      <ChipStrip reset={tab}>
+        {#if !onBoard}
           <!-- the picker covers the chip's 40 px hit area and sits above its ::after: a tap lands on the input itself -->
           <label
             class="{chip(ttDay !== day0)} cursor-pointer select-none overflow-x-clip focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-primary"
@@ -1195,7 +1222,7 @@
             />
           </label>
         {/if}
-        {#if tab === "live" && poles > 1}
+        {#if onBoard && poles > 1}
           <button type="button" aria-pressed={wholeStop} onclick={toggleWhole} class={chip(wholeStop)}>
             {#if wholeStop}<Icon icon={CheckIcon} class="shrink-0 text-[16px]" />{/if}
             Cały przystanek
@@ -1233,18 +1260,18 @@
             {/each}
           </div>
         {/if}
-      </div>
+      </ChipStrip>
     {/if}
 
-    {#if tab === "live" ? liveWarn.length > 0 && !liveErr : ttWarn.length > 0}
-      {@render sourceWarning(tab === "live" ? liveWarn : ttWarn)}
+    {#if onBoard ? liveWarn.length > 0 && !liveErr : ttWarn.length > 0}
+      {@render sourceWarning(onBoard ? liveWarn : ttWarn)}
     {/if}
-    {#if tab !== "live" && ttOffline}
+    {#if !onBoard && ttOffline}
       <p role="status" class="mx-4 mt-3 rounded-2xl bg-tint/6 px-3 py-2 text-[12px] text-text-mute">
         Bez sieci: zapisany rozkład.
       </p>
     {/if}
-    {#if tab === "live"}
+    {#if onBoard}
       {#if liveErr || staleEmpty}
         <ErrorState message={liveErr === "warming" ? GZM_LOADING : undefined} onRetry={retryLive} />
       {:else if liveLoading}
@@ -1252,7 +1279,7 @@
       {:else}
         <!-- "Pokaż wcześniejsze" brings its own air: the first departures stay above the half snap -->
         <div
-          class={chipsShown ? (!wholeStop && !earlierDone ? "pt-1" : "pt-3") : ""}
+          class={chipsShown ? (extended && !earlierDone ? "pt-1" : "pt-3") : ""}
           style:padding-bottom="calc(env(safe-area-inset-bottom, 0px) + 1.25rem)"
         >
           {#if lastOkMs > 0 && nowMs - lastOkMs > LIVE_STALE_MS}
@@ -1267,7 +1294,7 @@
               </button>
             </p>
           {/if}
-          {#if !wholeStop}
+          {#if extended}
             {#if earlierDone}
               {#if earlier.tried}
                 <p class="px-4 py-2.5 text-center text-[12px] text-text-faint">Brak wcześniejszych odjazdów dziś</p>
@@ -1288,7 +1315,7 @@
             {#if ttPending}
               <SkeletonRows />
             {:else}
-              <EmptyState text={`Brak odjazdów${lineSel ? " tej linii" : ""} w najbliższych godzinach.`} />
+              <EmptyState text={`Brak ${calls}${lineSel ? " tej linii" : ""} w najbliższych godzinach.`} />
             {/if}
           {:else}
             <ul class="{fresh ? 'stagger ' : ''}grouped mx-3">
@@ -1358,7 +1385,7 @@
               {/each}
             </ul>
           {/if}
-          {#if !wholeStop}
+          {#if extended}
             {#if laterDone}
               <p class="px-4 py-2.5 text-center text-[12px] text-text-faint">Brak dalszych odjazdów w rozkładzie</p>
             {:else}

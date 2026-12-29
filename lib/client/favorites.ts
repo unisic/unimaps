@@ -72,6 +72,23 @@ export function toggleFavorite(designator: string): void {
   mutate(next);
 }
 
+/** `favs` with every id a stop of `stops` lists under `aliases` replaced by that stop's own; the same array when none is. */
+export function withOwnIds(
+  favs: readonly string[],
+  stops: readonly { designator: string; aliases?: string[] }[],
+): readonly string[] {
+  const own = new Map<string, string>();
+  for (const s of stops) for (const old of s.aliases ?? []) own.set(old, s.designator);
+  return favs.some((d) => own.has(d)) ? [...new Set(favs.map((d) => own.get(d) ?? d))] : favs;
+}
+
+/** Saves the favourites under the ids of the loaded `stops`. */
+export function adoptStopIds(stops: readonly { designator: string; aliases?: string[] }[]): void {
+  const cur = getSnapshot();
+  const next = withOwnIds(cur, stops);
+  if (next !== cur) mutate(next);
+}
+
 const store = external(subscribe, getSnapshot);
 let setOf: { favs: readonly string[]; set: ReadonlySet<string> } = { favs: EMPTY, set: new Set() };
 
