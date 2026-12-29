@@ -239,6 +239,13 @@
       </a>
     </li>
     <li>
+      <a href="https://buy.stripe.com/5kQbJ12MxaCXgYX4J53cc02" target="_blank" rel="noopener noreferrer" class={ROW}>
+        <Icon icon={HeartIcon} class="shrink-0 text-[18px] text-text-mute" />
+        <span class="flex-1">Wesprzyj przez Stripe (bez konta GitHub)</span>
+        {@render chevron()}
+      </a>
+    </li>
+    <li>
       <a href="https://github.com/unisic/unimaps/issues/new" target="_blank" rel="noopener" class={ROW}>
         <Icon icon={BugIcon} class="shrink-0 text-[18px] text-text-mute" />
         <span class="flex-1">Zgłoś błąd lub pomysł</span>
