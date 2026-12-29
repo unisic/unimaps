@@ -452,10 +452,10 @@
       {
         id: "donate",
         label: "Wesprzyj nas",
-        keywords: "wesprzyj wsparcie wspomoz dotacja darowizna donate kawa stripe blik",
+        keywords: "wesprzyj wsparcie wspomoz dotacja darowizna donate kawa sponsor github",
         icon: HeartIcon,
         run: () => {
-          window.open("https://buy.stripe.com/5kQbJ12MxaCXgYX4J53cc02", "_blank", "noopener,noreferrer");
+          window.open("https://github.com/sponsors/D3anDark", "_blank", "noopener,noreferrer");
         },
       },
     ];

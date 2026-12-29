@@ -484,7 +484,7 @@
       </a>
       {@render liveClock()}
       <a
-        href="https://buy.stripe.com/5kQbJ12MxaCXgYX4J53cc02"
+        href="https://github.com/sponsors/D3anDark"
         target="_blank"
         rel="noopener noreferrer"
         aria-label="Wesprzyj nas"
@@ -561,7 +561,7 @@
       </footer>
     {/if}
     <!-- the header's heart has no room on a phone -->
-    <a href="https://buy.stripe.com/5kQbJ12MxaCXgYX4J53cc02" target="_blank" rel="noopener noreferrer" class="mt-3 inline-flex min-h-11 items-center gap-1.5 text-[13px] font-medium text-primary sm:hidden">
+    <a href="https://github.com/sponsors/D3anDark" target="_blank" rel="noopener noreferrer" class="mt-3 inline-flex min-h-11 items-center gap-1.5 text-[13px] font-medium text-primary sm:hidden">
       <Icon icon={HeartIcon} weight="fill" />Wesprzyj nas
     </a>
   </main>

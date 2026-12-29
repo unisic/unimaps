@@ -232,7 +232,7 @@
       </li>
     {/if}
     <li>
-      <a href="https://buy.stripe.com/5kQbJ12MxaCXgYX4J53cc02" target="_blank" rel="noopener noreferrer" class={ROW}>
+      <a href="https://github.com/sponsors/D3anDark" target="_blank" rel="noopener noreferrer" class={ROW}>
         <Icon icon={HeartIcon} weight="fill" class="shrink-0 text-[18px] text-primary" />
         <span class="flex-1">Wesprzyj nas</span>
         {@render chevron()}

@@ -199,7 +199,7 @@
         Na żywo
       </a>
       <a
-        href="https://buy.stripe.com/5kQbJ12MxaCXgYX4J53cc02"
+        href="https://github.com/sponsors/D3anDark"
         target="_blank"
         rel="noopener noreferrer"
         aria-label="Wesprzyj nas"
