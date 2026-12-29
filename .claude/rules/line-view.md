@@ -1,0 +1,11 @@
+---
+paths:
+  - "components/Line*.svelte"
+  - "components/ui/ChipStrip.svelte"
+  - "lib/client/lineRoute.ts"
+  - "test/line-route.test.ts"
+---
+
+# Line view
+
+- **Line view (zbiorkom.live's route page).** A line hit in the search opens `LineView` (bottom of the sheet stack like NearbyView, counted as an overlay in the URL sync, no URL param). `lib/client/lineRoute.ts` (pure, pinned by `test/line-route.test.ts`) folds today's patterns from `/api/line` into at most two directions by stop order (`splitDirections`: the busiest pattern, then the busiest one that does not run along it; the feeds carry no direction id), merges each direction's patterns into one stop list (`buildDirection`: the busiest is the trunk, another pattern's own stops are "tylko część kursów" rows inserted after the last stop it shares) with every course's departures per row (a pattern's last stop adds none: arrivals), and places the line's live vehicles on it (`placeVehicles`: by trip via `trips`, KB `sched_trip_id`, MZK `mzk:<trip_id>`; next stop = the pattern's stop named `next_stop_name` nearest `next_stop_seq`, the fix projected between it and the one before; a vehicle whose trip is not in the list stays off the diagram). The sheet shows one direction (header swap button) as a rail with the vehicles on it (a tap opens the trip), a row's departures by hour one tap away. While it is open the map shows only that line: `VehicleLayer` gets `line` (`onLine`: name + KB/MZK operator, the operator filter ignored), `StopsLayer` is hidden and `LineLayer` draws the trunk's shape with the merged stops, and each other pattern dashed where it leaves the trunk (`offRoute`, `lib/shared/polyline.ts`: more than 30 m off for at least 60 m; each run is carried back to where its line comes closest to the trunk or an earlier run and ends on it, so it starts at the junction; a gap between two runs that is under 60 m or never within 12 m, a crossing or a parallel road, is drawn through). There is no persistent line filter. A chips row that may overflow goes in `ChipStrip` (`components/ui/ChipStrip.svelte`: arrows over the hidden edges on a fine pointer, the wheel turned sideways). Shared chip classes are `CHIP`/`CHIP_ON`/`CHIP_OFF`/`chip()` in `components/ui.ts`.
