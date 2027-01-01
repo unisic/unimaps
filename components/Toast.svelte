@@ -6,7 +6,7 @@
   import { XIcon } from "@/components/icon-paths";
   import { prefersReducedMotion } from "@/lib/client/motion";
 
-  /** Small floating notification under the TopBar. Presentational only: the
+  /** Small floating notification: under the TopBar on md+, at the top edge on a phone (its search is at the bottom). Presentational only: the
    *  owner decides persistence (PwaRegister: sticky; MapApp: 6 s auto-clear). */
   let {
     text,
@@ -14,6 +14,7 @@
     onAction,
     onClose,
     onPause,
+    phoneTop = 12,
   }: {
     text: string;
     /** optional action pill (e.g. "Odśwież") */
@@ -22,6 +23,8 @@
     onClose: () => void;
     /** notifies owner while hovered or focused so auto-dismiss pauses */
     onPause?: (paused: boolean) => void;
+    /** a phone's offset under the status bar in px: more where a chip row or a search field holds the top edge */
+    phoneTop?: number;
   } = $props();
 
   let hovered = false;
@@ -29,9 +32,9 @@
   const syncPause = () => onPause?.(hovered || focusedWithin);
 </script>
 
-<!-- on a phone it drops below TopBar's chip row (pill 52 + 8 + chips 32 + 8 = 100). The exit is global: the owner's
-     {#if} unmounts it, not a block inside -->
+<!-- The exit is global: the owner's {#if} unmounts it, not a block inside -->
 <div
+  style:--phone-top="{phoneTop}px"
   out:fly|global={{ y: prefersReducedMotion() ? 0 : -6, duration: 150, easing: quintOut }}
   role="status"
   aria-live="polite"
@@ -53,7 +56,7 @@
       syncPause();
     }
   }}
-  class="surface fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+0.75rem+60px)] z-[1100] flex w-max max-w-[min(400px,calc(100vw-24px))] -translate-x-1/2 items-center gap-2 rounded-[20px] py-1.5 pl-4 pr-1.5 text-[13px] text-text animate-drop max-md:top-[calc(env(safe-area-inset-top,0px)+0.75rem+100px)]"
+  class="surface fixed left-1/2 top-[calc(env(safe-area-inset-top,0px)+0.75rem+60px)] z-[1100] flex w-max max-w-[min(400px,calc(100vw-24px))] -translate-x-1/2 items-center gap-2 rounded-[20px] py-1.5 pl-4 pr-1.5 text-[13px] text-text animate-drop max-md:top-[calc(env(safe-area-inset-top,0px)+var(--phone-top))]"
 >
   <span class="min-w-0 flex-1 leading-snug">{text}</span>
   {#if actionLabel && onAction}

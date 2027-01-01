@@ -596,8 +596,8 @@ button,
 @media (max-width: 767px) {
   .leaflet-control-zoom { display: none; }
   /* a phone's bottom nav (58 px, 12 px over --safe-b), the search pill over it (52 px, from 80 px) and over that
-     LocateButton and the place pills (56 px, from 146 px) hold both bottom corners: the credit sits over the LocateButton */
-  .leaflet-container .leaflet-bottom { bottom: calc(var(--safe-b) + 208px); }
+     LocateButton and the place pills (56 px, from 146 px, right): the credit stands on the same line, left (12 px its margin) */
+  .leaflet-container .leaflet-bottom { bottom: calc(var(--safe-b) + 134px); }
   /* slightly bigger vehicle pills — small screens are held further from the
      eye and tapped, not hovered (the pill overflows its icon box harmlessly) */
   .veh-pill { height: 25px; font-size: 13px; padding: 0 9px 0 6px; }
@@ -622,25 +622,47 @@ button,
 /* drop the Leaflet-prefix flag icon — visual noise in a tiny license line
    (leaflet.css pins it with `display: inline !important`, hence the specificity) */
 .leaflet-control-attribution svg.leaflet-attribution-flag { display: none !important; }
-/* collapsed by collapseAttribution (MapApp): a 32 px corner tab with an "i" covering the text; the tab is the whole
+/* the live map's credit (the archive's .map-card keeps the corner strip): a small card 12 px off the edges, a row each
+   for routes, data and map. A phone's ends left of the LocateButton and the place pills beside it */
+.leaflet-container:not(.map-card) .leaflet-control-attribution {
+  width: max-content;
+  max-width: min(320px, calc(100vw - 120px));
+  margin: 0 0 12px 12px !important;
+  padding: 8px 12px !important;
+  border: 1px solid var(--color-hairline);
+  border-radius: 16px;
+  box-shadow: var(--shadow-float);
+  font-family: var(--font-sans);
+  font-size: 11px !important;
+  line-height: 1.45;
+}
+.leaflet-control-attribution .credit-row { display: block; }
+/* Leaflet's "|" between the parts: the rows part them */
+.leaflet-container:not(.map-card) .leaflet-control-attribution > [aria-hidden] { display: none; }
+/* collapsed by collapseAttribution (MapApp): a 36 px round button with an "i" covering the text; the button is the whole
    target, as a transparent one around it would take the map's taps on the stops and buses there */
-.leaflet-control-attribution.is-collapsed {
-  width: 32px;
-  height: 32px;
+.leaflet-container:not(.map-card) .leaflet-control-attribution.is-collapsed {
+  width: 36px;
+  height: 36px;
+  padding: 0 !important;
+  border-radius: 50%;
   overflow: hidden;
   cursor: pointer;
+  background: var(--color-surface) !important;
+  /* the loose "Mapa:" text has no element to hide */
+  font-size: 0 !important;
 }
-.leaflet-control-attribution.is-collapsed a { display: none; }
+.leaflet-control-attribution.is-collapsed > * { display: none; }
 .leaflet-control-attribution.is-collapsed::before {
-  content: "i";
+  content: "";
   position: absolute;
   inset: 0;
-  display: grid;
-  place-items: center;
-  border-radius: inherit;
-  background: var(--color-surface);
-  color: var(--color-text-mute);
-  font: italic 700 12px/1 Georgia, serif;
+  background: var(--color-text-mute);
+  /* Phosphor's Info, bold (InfoIcon) */
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 256'%3E%3Cpath d='M108,84a16,16,0,1,1,16,16A16,16,0,0,1,108,84Zm128,44A108,108,0,1,1,128,20,108.12,108.12,0,0,1,236,128Zm-24,0a84,84,0,1,0-84,84A84.09,84.09,0,0,0,212,128Zm-72,36.68V132a20,20,0,0,0-20-20,12,12,0,0,0-4,23.32V168a20,20,0,0,0,20,20,12,12,0,0,0,4-23.32Z'/%3E%3C/svg%3E") center / 20px no-repeat;
+}
+@media (hover: hover) and (pointer: fine) {
+  .leaflet-control-attribution.is-collapsed:hover::before { background: var(--color-text); }
 }
 
 /* dark mode styling for keyless raster fallback tiles */

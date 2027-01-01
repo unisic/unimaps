@@ -97,7 +97,7 @@
   const MARKER_GLIDE_MS = 900;
   /* road geometry is routed server-side with OSRM: its usage policy asks for credit */
   const OSRM_CREDIT =
-    'Trasy: <a href="https://project-osrm.org/" target="_blank" rel="noopener noreferrer">OSRM</a>, piesze: <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener noreferrer">FOSSGIS</a> (<a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener noreferrer">popraw mapę</a>)';
+    '<span class="credit-row">Trasy: <a href="https://project-osrm.org/" target="_blank" rel="noopener noreferrer">OSRM</a>, piesze: <a href="https://routing.openstreetmap.de/about.html" target="_blank" rel="noopener noreferrer">FOSSGIS</a> (<a href="https://www.openstreetmap.org/fixthemap" target="_blank" rel="noopener noreferrer">popraw mapę</a>)</span>';
 
   type LastRequest =
     | { kind: "live"; execId: string; tripId: string | number | null; stop: Stop | null }
@@ -105,7 +105,8 @@
 
   const CREDITS_SEEN = "kb:creditsSeen";
   /** The OSMF attribution guidelines let the credit line collapse to an "i" in its corner after 5 s or
-   *  the first touch of the map; a tap (or Enter) on the "i" opens it again until the next touch. Once it
+   *  the first touch of the map; a tap (or Enter) on the "i" opens it again until the next touch, a tap on the card
+   *  beside its links or Escape. Once it
    *  has collapsed in this browser (`kb:creditsSeen`), a later load starts collapsed: the line is not shown
    *  on every visit, and the "i" and the settings keep the licences one tap away. */
   function collapseAttribution(map: L.Map): () => void {
@@ -134,11 +135,20 @@
       if (!el.contains(e.target as Node)) set(true);
     };
     const onClick = (e: MouseEvent) => {
-      if (!el.classList.contains("is-collapsed")) return;
+      if (!el.classList.contains("is-collapsed")) {
+        if (!(e.target as Element).closest("a")) set(true);
+        return;
+      }
       e.preventDefault();
       set(false);
     };
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !el.classList.contains("is-collapsed")) {
+        e.preventDefault();
+        set(true);
+        el.focus();
+        return;
+      }
       if (!el.classList.contains("is-collapsed") || (e.key !== "Enter" && e.key !== " ")) return;
       e.preventDefault();
       set(false);
@@ -482,6 +492,8 @@
   const showNearby = $derived(
     geo.status === "active" && !nearbyOpen && !openLine && !trip && !journey && !liveStop && !annOpen,
   );
+  /* a phone's toast: at the top edge, under the search sheet's field (16 + 12 + 44 + 8) or the chip row (17 + 34 + 8) */
+  const phoneTop = $derived(searching ? 80 : showNearby && !settingsOpen ? 59 : 12);
   /* an open stop (its sheet on screen, no journey over it) is the only stop the map draws */
   const stopFocus = $derived(!journey && !journeyCovered ? liveStop : null);
   const stopOnly = $derived.by(() => {
@@ -1583,7 +1595,7 @@
       .attribution({
         position: "bottomleft",
         // the rail overlay is drawn on every page: its operator is credited on every page
-        prefix: `${OSRM_CREDIT} | Dane: ${[cityCfg.attribution, CITY[RAIL_NET].attribution].filter(Boolean).join(", ")}`,
+        prefix: `${OSRM_CREDIT}<span class="credit-row">Dane: ${[cityCfg.attribution, CITY[RAIL_NET].attribution].filter(Boolean).join(", ")}</span>`,
       })
       .addTo(m);
     const expandAttribution = collapseAttribution(m);
@@ -2144,9 +2156,10 @@
   {/if}
 
   {#if toast}
-    <Toast text={toast.text} onClose={closeToast} onPause={(p) => (toastPaused = p)} />
+    <Toast {phoneTop} text={toast.text} onClose={closeToast} onPause={(p) => (toastPaused = p)} />
   {:else if NATIVE && appOutdated.current && !updateClosed}
     <Toast
+      {phoneTop}
       text="Ta wersja aplikacji jest za stara"
       actionLabel="Zaktualizuj"
       onAction={() => location.assign("https://play.google.com/store/apps/details?id=app.unisic.map")}
@@ -2155,6 +2168,7 @@
   {:else if cityOffer}
     {@const offered = cityOffer}
     <Toast
+      {phoneTop}
       text={`Jesteś w okolicy: ${CITY[offered].name}.`}
       actionLabel="Przełącz"
       onAction={() => switchCity(offered)}
@@ -2165,6 +2179,7 @@
     />
   {:else if outage}
     <Toast
+      {phoneTop}
       text={outage}
       actionLabel="Status"
       onAction={() => location.assign(pageUrl("/status"))}
