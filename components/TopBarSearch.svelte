@@ -54,6 +54,8 @@
     | { kind: "line"; l: LineInfo; live: number; city: City }
     | { kind: "veh"; v: Vehicle }
     | { kind: "fleet"; f: FleetVehicleSummary }
+    /** a remembered vehicle that is not on the road, of a fleet city without a built-in fleet list */
+    | { kind: "parked"; side: string; city: City }
     | { kind: "stop"; s: Stop; fav: boolean; dist: number | null }
     | { kind: "addr"; g: GeoHit; dist: number | null }
     | { kind: "action"; a: ActionDef };
@@ -71,11 +73,13 @@
     : it.kind === "line" ? `l-${it.city}-${it.l.id}`
     : it.kind === "veh" ? `v-${it.v.id}`
     : it.kind === "fleet" ? `f-${it.f.sideNumber}`
+    : it.kind === "parked" ? `o-${it.city}-${it.side}`
     : it.kind === "addr" ? `p-${it.g.lat},${it.g.lon},${it.g.name},${it.g.detail}`
     : `s-${it.s.id}`;
 
   const CAP = { lines: 4, vehs: 5, fleet: 5, actions: 3, stops: 6, addr: 4 } as const;
   const NO_ADDR: GeoHit[] = [];
+  const RECENT = "Ostatnio wyszukiwane";
 
   const OPERATOR_LABEL = { KB: "KB", MZK: "MZK", GZM: "Metropolia GZM", BOTH: "KB i MZK" } as const;
 
@@ -189,6 +193,7 @@
   import { favorites } from "@/lib/client/favorites";
   import { delayTxt, displayStopName, pociagPlural, wozPlural } from "@/lib/client/format";
   import { formatDistance, haversineMeters } from "@/lib/client/geo";
+  import { clearRecentSearches, pushRecentSearch, recentSearchesOf } from "@/lib/client/recentSearches";
   import { getAllFleetVehicles } from "@/lib/mzk-fleet";
 
   let {
@@ -329,8 +334,44 @@
     return () => window.removeEventListener("keydown", onKey, { capture: true });
   });
 
-  // Dropdown shows when there's text typed and the input is focused / interacting
-  const showDropdown = $derived(isFocused && query.trim().length > 0);
+  /* an empty field lists what was opened from here before, looked up in the live lists: a stop or line not (yet)
+     loaded, or a vehicle with nothing to open, is left out until it is there again */
+  const recentSearches = recentSearchesOf(city);
+  const recentItems = $derived.by<Item[]>(() => {
+    if (!isFocused || query.trim()) return [];
+    const out = new Map<string, Item>();
+    for (const r of recentSearches.current) {
+      let it: Item | undefined;
+      if (r.kind === "stop") {
+        const own = (s: Stop) => s.designator === r.designator || !!s.aliases?.includes(r.designator);
+        const s = stops.find(own) ?? railStops.find(own);
+        if (s)
+          it = {
+            kind: "stop",
+            s,
+            fav: favorites.favSet.has(s.designator),
+            dist: geoPos ? haversineMeters(geoPos.lat, geoPos.lon, s.lat, s.lon) : null,
+          };
+      } else if (r.kind === "line") {
+        const l = (r.city === city ? lines : railLines).find((x) => x.id === r.id);
+        if (l) it = { kind: "line", l, live: 0, city: r.city };
+      } else {
+        const v = vehicles.find((x) => x.side_number === r.side && cityOfId(x.id) === r.city);
+        if (v) it = { kind: "veh", v };
+        else if (r.city === "bb") {
+          const f = allFleet.find((x) => x.f.sideNumber === r.side)?.f;
+          if (f) it = { kind: "fleet", f };
+        } else if (isFleetCity(r.city)) it = { kind: "parked", side: r.side, city: r.city };
+      }
+      // two remembered ids of one merged pole are one row
+      if (it && !out.has(itemKey(it))) out.set(itemKey(it), it);
+    }
+    return [...out.values()];
+  });
+  const showRecent = $derived(recentItems.length > 0);
+
+  // Dropdown shows when the input is focused / interacting and there's text typed or something to offer without it
+  const showDropdown = $derived(isFocused && (query.trim().length > 0 || showRecent));
 
   $effect(() => {
     const open = showDropdown;
@@ -340,11 +381,11 @@
 
   // Close dropdown and dismiss virtual keyboard on tap outside
   $effect(() => {
-    if (!showDropdown) return;
+    if (!isFocused) return; // closed too: recent searches that load later must not open it after the tap
     const onPointerDown = (e: PointerEvent) => {
       const target = e.target as Node;
       if (boundary?.contains(target)) return;
-      if (wrap && !wrap.contains(target) && dropdown && !dropdown.contains(target)) {
+      if (wrap && !wrap.contains(target) && !dropdown?.contains(target)) {
         isFocused = false;
         input?.blur();
       }
@@ -465,6 +506,12 @@
   // Compute matched sections (skipped completely when dropdown is closed!)
   const sections = $derived.by<Section[]>(() => {
     if (!showDropdown) return [];
+    if (showRecent) {
+      const items = recentItems.map((it) =>
+        it.kind === "line" ? { ...it, live: liveByLine.get(`${it.city}|${it.l.name}`) ?? 0 } : it,
+      );
+      return [{ title: RECENT, items, best: 0 }];
+    }
     const q = normalizeText(query.trim());
     if (!q) return [];
     const cleanQ = q.replace(/^#/, "").replace(/^nr\s*/, "").replace(/^tabor\s*/, "").trim();
@@ -662,8 +709,19 @@
     activeEl?.scrollIntoView({ block: "nearest" });
   });
 
+  /* stops, lines and side numbers; a vehicle without one has no lasting id, a place or an action is not kept */
+  function remember(it: Item): void {
+    if (it.kind === "stop") pushRecentSearch(city, { kind: "stop", designator: it.s.designator });
+    else if (it.kind === "line") pushRecentSearch(city, { kind: "line", city: it.city, id: it.l.id });
+    else if (it.kind === "veh" && it.v.side_number)
+      pushRecentSearch(city, { kind: "veh", city: cityOfId(it.v.id), side: it.v.side_number });
+    else if (it.kind === "fleet") pushRecentSearch(city, { kind: "veh", city: "bb", side: it.f.sideNumber });
+    else if (it.kind === "parked") pushRecentSearch(city, { kind: "veh", city: it.city, side: it.side });
+  }
+
   // Pick / execute item
   function pick(it: Item): void {
+    remember(it);
     if (it.kind === "stop") {
       onPickStop(it.s);
       isFocused = false;
@@ -672,6 +730,9 @@
       isFocused = false;
     } else if (it.kind === "fleet") {
       window.location.href = pageUrl(`/brygady?tabor=${it.f.sideNumber}`);
+      isFocused = false;
+    } else if (it.kind === "parked") {
+      window.location.href = pageUrl(`/brygady${withCity(`?tabor=${encodeURIComponent(it.side)}`, it.city)}`);
       isFocused = false;
     } else if (it.kind === "line") {
       onOpenLine(it.l, it.city);
@@ -752,7 +813,7 @@
   onfocusout={(e) => {
     const next = e.relatedTarget as Node | null;
     // relatedTarget is null on mobile touch taps and virtual-keyboard dismiss; outside taps are handled by pointerdown
-    if (next && !wrap?.contains(next) && !dropdown?.contains(next)) isFocused = false;
+    if (next ? !wrap?.contains(next) && !dropdown?.contains(next) : !showDropdown) isFocused = false;
   }}
   class="flex h-full min-w-0 flex-1 items-center gap-2 max-md:gap-3"
 >
@@ -825,12 +886,32 @@
           Brak wyników dla „<span class="font-medium text-text">{query}</span>”
         </div>
       {:else}
+        {#if showRecent}
+          <div class="flex items-center justify-between pl-3">
+            <span id="{listId}-sec-0" class="text-[12px] font-medium text-text-faint">{RECENT}</span>
+            <!-- the mousedown keeps the focus in the input, so a phone's sheet stays open -->
+            <button
+              type="button"
+              onmousedown={(e) => e.preventDefault()}
+              onclick={() => {
+                clearRecentSearches(city);
+                input?.focus();
+              }}
+              aria-label="Wyczyść ostatnio wyszukiwane"
+              class="tap rounded-full px-3 py-2 text-[12px] font-medium text-primary"
+            >
+              Wyczyść
+            </button>
+          </div>
+        {/if}
         <div id={listId} role="listbox" class="flex flex-col gap-0.5">
           {#each sections as section, si (section.title)}
             <div role="group" aria-labelledby="{listId}-sec-{si}" class="flex flex-col">
-              <div id="{listId}-sec-{si}" class="px-3 pb-1 pt-2.5 text-[12px] font-medium text-text-faint">
-                {section.title}
-              </div>
+              {#if !showRecent}
+                <div id="{listId}-sec-{si}" class="px-3 pb-1 pt-2.5 text-[12px] font-medium text-text-faint">
+                  {section.title}
+                </div>
+              {/if}
               <div class="flex flex-col gap-0.5">
                 {#each section.items as it, j (itemKey(it))}
                   {@const itemIndex = offsets[si] + j}
@@ -931,6 +1012,16 @@
                             </span>
                             {@render tag(it.f.lengthCategory, null)}
                             {@render fuelTag(it.f.fuelType)}
+                          </span>
+                        </span>
+                      {:else if it.kind === "parked"}
+                        {@render glyph(BusIcon)}
+                        <span class="min-w-0 flex-1">
+                          <span class="block truncate font-semibold tabular-nums text-text">
+                            {CITY[it.city].rail ? "" : "#"}{it.side}
+                          </span>
+                          <span class="mt-0.5 block truncate text-[11.5px] text-text-faint">
+                            {CITY[it.city].name} · teraz nie na trasie
                           </span>
                         </span>
                       {:else if it.kind === "addr"}
