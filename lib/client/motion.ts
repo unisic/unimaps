@@ -1,10 +1,11 @@
 /** Reduced-motion helpers for Leaflet's JS-driven pans — the CSS
  *  prefers-reduced-motion reset can't reach flyTo/fitBounds animations.
  *  Deliberately no leaflet import: safe anywhere client-side. */
+import { getLite } from "@/lib/client/lite";
 
-/** Live check, not cached — the user can toggle the OS setting mid-session. */
+/** The OS setting or "Tryb oszczędny". Live check, not cached — the user can toggle either mid-session. */
 export function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  return typeof window !== "undefined" && (getLite() || !!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 }
 
 /** Pan/zoom options honoring reduced motion — spread into flyTo/fitBounds/setView. */

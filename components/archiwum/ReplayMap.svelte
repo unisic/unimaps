@@ -489,7 +489,7 @@
     <canvas bind:this={canvas} class="pointer-events-none absolute inset-0 z-[450]"></canvas>
 
     <div class="pointer-events-none absolute left-3 top-3 z-[500] flex flex-col gap-2">
-      <div class="rounded-xl border border-hairline bg-surface/90 px-3 py-2 shadow-[var(--shadow-float)] backdrop-blur">
+      <div class="rounded-xl border border-hairline bg-surface/90 px-3 py-2 shadow-[var(--shadow-float)] [:root:not([data-lite])_&]:backdrop-blur">
         <p class="text-[22px] font-bold leading-none text-text tabular-nums">{clockFromSecs(t)}</p>
         <p class="mt-1 text-[12px] text-text-mute">{fmtInt(shownCount)} w ruchu{loadingHour !== null ? " · wczytuję…" : ""}</p>
       </div>
@@ -510,7 +510,7 @@
     {/if}
 
     {#if selectedPoint}
-      <div class="absolute right-3 top-3 z-[500] w-64 rounded-xl border border-hairline bg-surface/95 p-3 shadow-[var(--shadow-float)] backdrop-blur">
+      <div class="absolute right-3 top-3 z-[500] w-64 rounded-xl border border-hairline bg-surface/95 p-3 shadow-[var(--shadow-float)] [:root:not([data-lite])_&]:backdrop-blur">
         <div class="flex items-start gap-2">
           <LineBadge line={selectedPoint.line} operator={brand.operator} city={brand.lineCity} />
           <div class="min-w-0 flex-1">

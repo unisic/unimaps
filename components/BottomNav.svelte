@@ -227,12 +227,10 @@
       opacity: 0;
     }
   }
-  @media (prefers-reduced-motion: reduce) {
-    .bar {
-      animation-name: fade;
-    }
-    .lens {
-      transition: none;
-    }
+  :global(:root[data-reduced-motion]) .bar {
+    animation-name: fade;
+  }
+  :global(:root[data-reduced-motion]) .lens {
+    transition: none;
   }
 </style>

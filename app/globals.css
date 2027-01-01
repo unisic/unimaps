@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* Tailwind's two motion variants follow <html data-reduced-motion> (the system setting or "Tryb oszczędny") */
+@custom-variant motion-safe (&:where(:root:not([data-reduced-motion]) *));
+@custom-variant motion-reduce (&:where(:root[data-reduced-motion] *));
+
 @font-face {
   font-family: "Geist";
   src: url("./fonts/Geist-Variable.woff2") format("woff2");
@@ -181,7 +185,7 @@ body {
 
 /* a phone's controls floating on the map: translucent, the map blurred under them. The blur is redone over the
    element's area on every frame the map or a vehicle under it moves, so it stays on small controls. Opaque where
-   backdrop-filter is missing or the user asks for less transparency or more contrast */
+   backdrop-filter is missing, the user asks for less transparency or more contrast, or "Tryb oszczędny" is on */
 @utility glass {
   background-color: color-mix(in srgb, var(--color-surface-2) 72%, transparent);
   -webkit-backdrop-filter: blur(12px) saturate(1.6);
@@ -190,6 +194,11 @@ body {
     background-color: var(--color-surface-2);
   }
   @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+    background-color: var(--color-surface-2);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  :root[data-lite] & {
     background-color: var(--color-surface-2);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -841,9 +850,10 @@ button,
   mix-blend-mode: normal;
 }
 
-/* reduced motion: no movement; opacity and colour changes stay */
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
+/* reduced motion (the system setting or "Tryb oszczędny": app/head.ts, lib/client/lite.ts): no movement; opacity and
+   colour changes stay */
+:root[data-reduced-motion] {
+  scroll-behavior: auto;
   .leaflet-marker-icon.veh-marker { transition: none; }
   .veh-wrap, .user-loc-pulse { animation: none; }
   .veh-arrow, .veh-pill { transition: none; }

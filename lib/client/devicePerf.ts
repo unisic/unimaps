@@ -2,9 +2,10 @@
  * Device budgets for map tiles, WebGL, and canvas marker rendering.
  * Pure `detectDevicePerf(env)` takes explicit hardware hints so node:test can pin every value;
  * `getDevicePerf()` caches the browser's hints once per page load and reads the pixel ratio live.
- * Only weak hardware hints (Save-Data, <= 2 GB, <= 2 cores) trade quality for cost; a coarse
+ * Only weak hardware hints (Save-Data, <= 2 GB, <= 2 cores) and the user's "Tryb oszczędny" trade quality for cost; a coarse
  * pointer sizes memory budgets but never lowers a pixel ratio.
  */
+import { getLite } from "./lite";
 
 export interface DeviceEnv {
   /** navigator.hardwareConcurrency (logical CPU cores); undefined when unavailable */
@@ -17,6 +18,8 @@ export interface DeviceEnv {
   coarsePointer?: boolean;
   /** navigator.connection?.saveData */
   saveData?: boolean;
+  /** "Tryb oszczędny" (lib/client/lite.ts) as the page loaded */
+  lite?: boolean;
 }
 
 export interface DevicePerfProfile {
@@ -64,7 +67,11 @@ export function detectDevicePerf(env: DeviceEnv): DevicePerfProfile {
   const glPixelRatio = Math.min(dpr, 2);
   const canvasPixelRatio = Math.min(dpr, 3);
 
-  const weak = env.saveData === true || (mem !== undefined && mem <= 2) || (cores !== undefined && cores <= 2);
+  const weak =
+    env.lite === true ||
+    env.saveData === true ||
+    (mem !== undefined && mem <= 2) ||
+    (cores !== undefined && cores <= 2);
 
   if (weak) {
     return {
@@ -121,6 +128,7 @@ export function getDevicePerf(): DevicePerfProfile {
       memoryGb: typeof nav.deviceMemory === "number" ? nav.deviceMemory : undefined,
       coarsePointer: typeof window.matchMedia === "function" && window.matchMedia("(pointer: coarse)").matches,
       saveData: nav.connection?.saveData,
+      lite: getLite(),
     };
   }
   const dpr = window.devicePixelRatio;

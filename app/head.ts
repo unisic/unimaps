@@ -5,8 +5,10 @@
 
 /* Runs before first paint: kb:theme, else the system setting (followed live), as data-theme on <html>,
    plus the browser chrome colour in its own first <meta>. Mirrors setThemePref in lib/client/theme.ts.
+   Then data-lite (kb:lite) and data-reduced-motion (kb:lite or the system setting, followed live), as
+   lib/client/lite.ts writes them.
    ponytail: /brygady and /archiwum stay dark, their charts draw with fixed dark colours. */
-const THEME_SCRIPT = `(function(){var d=document.documentElement,m=matchMedia("(prefers-color-scheme: light)");function a(){var p=null;try{p=localStorage.getItem("kb:theme")}catch(e){}var t=location.pathname.indexOf("/brygady")===0||location.pathname.indexOf("/archiwum")===0?"dark":p==="light"||p==="dark"?p:m.matches?"light":"dark";d.dataset.theme=t;var e=document.getElementById("kb-theme-color");if(!e){e=document.createElement("meta");e.name="theme-color";e.id="kb-theme-color";document.head.prepend(e)}e.content=t==="light"?"#f3f2f7":"#0f0e15"}a();m.addEventListener("change",a)})()`;
+const THEME_SCRIPT = `(function(){var d=document.documentElement,m=matchMedia("(prefers-color-scheme: light)");function a(){var p=null;try{p=localStorage.getItem("kb:theme")}catch(e){}var t=location.pathname.indexOf("/brygady")===0||location.pathname.indexOf("/archiwum")===0?"dark":p==="light"||p==="dark"?p:m.matches?"light":"dark";d.dataset.theme=t;var e=document.getElementById("kb-theme-color");if(!e){e=document.createElement("meta");e.name="theme-color";e.id="kb-theme-color";document.head.prepend(e)}e.content=t==="light"?"#f3f2f7":"#0f0e15"}a();m.addEventListener("change",a);var r=matchMedia("(prefers-reduced-motion: reduce)");function b(){var l=false;try{l=localStorage.getItem("kb:lite")==="1"}catch(e){}d.toggleAttribute("data-lite",l);d.toggleAttribute("data-reduced-motion",l||r.matches)}b();r.addEventListener("change",b)})()`;
 
 export const SITE_TITLE = "Unimaps: komunikacja miejska na żywo";
 export const SITE_DESCRIPTION =

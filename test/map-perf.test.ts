@@ -31,6 +31,12 @@ describe("device performance profiling", () => {
     assert.equal(twoCores.pruneDetailLayers, true);
     assert.equal(twoCores.glWorkerCount, 1);
 
+    // "Tryb oszczędny" on a strong phone: the same budgets
+    assert.deepEqual(
+      detectDevicePerf({ cores: 8, memoryGb: 8, dpr: 3, coarsePointer: true, lite: true }),
+      p,
+    );
+
     const saved = detectDevicePerf({ cores: 8, memoryGb: 8, dpr: 2, saveData: true });
     assert.equal(saved.glPixelRatio, 2);
     assert.equal(saved.canvasPixelRatio, 2);

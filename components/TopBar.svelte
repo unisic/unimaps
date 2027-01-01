@@ -81,6 +81,7 @@
   import { getPageCity, PAGE_CITIES, switchCity, withCity } from "@/lib/client/city";
   import { isFleetCity } from "@/lib/client/fleet";
   import { IOS_INSTALL_HINT, install, promptInstall } from "@/lib/client/install";
+  import { lite, setLite } from "@/lib/client/lite";
   import { prefersReducedMotion } from "@/lib/client/motion";
   import { setSmoothMotion, smoothMotion } from "@/lib/client/smoothMotion";
   import { setThemePref, themePref } from "@/lib/client/theme";
@@ -421,6 +422,12 @@
             <Segmented label="Motyw aplikacji" value={themePref.current} options={THEME_OPTIONS} onChange={setThemePref} />
           {/snippet}
           {@render setting("Motyw", themePick)}
+          <SwitchRow
+            checked={lite.current}
+            onToggle={() => setLite(!lite.current)}
+            label="Tryb oszczędny"
+            hint="Bez rozmycia i ruchomych przejść, od następnego otwarcia także lżejsza mapa"
+          />
           {#if canNewsPush()}<NewsPushRow />{/if}
         </div>
 
